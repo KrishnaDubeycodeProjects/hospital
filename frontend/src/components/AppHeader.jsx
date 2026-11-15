@@ -538,8 +538,8 @@ export default function AppHeader({
               <span>Hospital staff login</span>
             </Link>
 
-            <Link
-              to="/asha"
+            <a
+              href="/asha/"
               onClick={() => setMobileMenuOpen(false)}
               style={{
                 display: 'flex',
@@ -557,7 +557,7 @@ export default function AppHeader({
             >
               <Users size={18} style={{ color: '#15803D' }} />
               <span>ASHA worker app</span>
-            </Link>
+            </a>
           </div>
 
           <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>

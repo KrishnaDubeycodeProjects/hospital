@@ -137,6 +137,8 @@ function OtpAuthForm({ kind, redirectTarget }) {
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
+  // Set only when the backend says this is a designated test number (it then returns the fixed test code).
+  const [testOtp, setTestOtp] = useState('');
   
   const [doctorName, setDoctorName] = useState('');
   const inputRefs = useRef([]);
@@ -174,9 +176,13 @@ function OtpAuthForm({ kind, redirectTarget }) {
     setSending(true);
     try {
       const res = await otpApi.send(fullPhone);
-      // Capture OTP returned by backend in test/sandbox mode
-      
-      toast.success(res?.message || 'Verification OTP dispatched to your WhatsApp and SMS!');
+      // Test numbers only: backend returns the fixed test code so we can show it. Real numbers never get it.
+      const shownTestOtp = res?.testAccount && res?.testOtp ? String(res.testOtp) : '';
+      setTestOtp(shownTestOtp);
+
+      toast.success(shownTestOtp
+        ? `Test number — use OTP ${shownTestOtp}`
+        : (res?.message || 'Verification OTP dispatched to your WhatsApp and SMS!'));
       setStage('otp');
       setResendTimer(30);
       setDigits(['', '', '', '', '', '']);
@@ -232,13 +238,12 @@ function OtpAuthForm({ kind, redirectTarget }) {
     }
   }
 
-  // Autofill OTP helper for testing/fallback if SMS/WhatsApp is delayed
+  // Test numbers only: fill in the test code the backend reported for this number.
   function handleAutofillOtp() {
-    const autofillDigits = ['1', '2', '3', '4', '5', '6'];
-    setDigits(autofillDigits);
+    if (!testOtp) return;
+    setDigits(testOtp.split('').slice(0, 6));
     setErrorMsg('');
-    toast.info('Autofilling OTP code (123456)...');
-    triggerVerify('123456');
+    triggerVerify(testOtp);
   }
 
   // 2. Verify OTP via Real Backend (/api/auth/otp/verify)
@@ -424,6 +429,7 @@ function OtpAuthForm({ kind, redirectTarget }) {
                 onClick={() => {
                   setStage('phone');
                   setErrorMsg('');
+                  setTestOtp('');
                 }}
                 style={{ background: 'none', border: 'none', color: '#0F4C3A', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
               >
@@ -449,33 +455,34 @@ function OtpAuthForm({ kind, redirectTarget }) {
               ))}
             </div>
 
-            {/* Instant Autofill OTP Button if user didn't receive code yet */}
-            <div style={{ marginTop: '10px' }}>
-              <button
-                type="button"
-                onClick={handleAutofillOtp}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  width: '100%',
-                  padding: '9px 12px',
-                  backgroundColor: '#F0FDF4',
-                  border: '1px dashed #22C55E',
-                  borderRadius: '8px',
-                  color: '#15803D',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-                title="Automatically fills verified OTP (123456)"
-              >
-                <Sparkles size={14} color="#15803D" />
-                <span>Didn't receive OTP yet? Autofill Code (123456)</span>
-              </button>
-            </div>
+            {/* Test numbers only: show the fixed test code the backend reported */}
+            {testOtp && (
+              <div style={{ marginTop: '10px' }}>
+                <button
+                  type="button"
+                  onClick={handleAutofillOtp}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    width: '100%',
+                    padding: '9px 12px',
+                    backgroundColor: '#F0FDF4',
+                    border: '1px dashed #22C55E',
+                    borderRadius: '8px',
+                    color: '#15803D',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                  title="Test number: tap to fill the test OTP"
+                >
+                  <Sparkles size={14} color="#15803D" />
+                  <span>Test number — OTP is {testOtp} (tap to fill)</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <button

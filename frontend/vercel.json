@@ -1,11 +1,48 @@
 {
   "rewrites": [
-    { "source": "/asha.apk", "destination": "/downloads/aarogya-flow-asha.apk" },
-    { "source": "/downloads/(.*)", "destination": "/downloads/$1" },
-    { "source": "/_expo/(.*)", "destination": "/_expo/$1" },
-    { "source": "/wa/(.*)", "destination": "/wa/$1" },
-    { "source": "/api/(.*)", "destination": "https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com/api/$1" },
-    { "source": "/actuator/(.*)", "destination": "https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com/actuator/$1" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/asha.apk",
+      "destination": "/downloads/aarogya-flow-asha.apk"
+    },
+    {
+      "source": "/asha",
+      "destination": "/asha/index.html"
+    },
+    {
+      "source": "/asha-app",
+      "destination": "/asha/index.html"
+    },
+    {
+      "source": "/asha-worker",
+      "destination": "/asha/index.html"
+    },
+    {
+      "source": "/asha/mobile",
+      "destination": "/asha/index.html"
+    },
+    {
+      "source": "/downloads/(.*)",
+      "destination": "/downloads/$1"
+    },
+    {
+      "source": "/_expo/(.*)",
+      "destination": "/_expo/$1"
+    },
+    {
+      "source": "/wa/(.*)",
+      "destination": "/wa/$1"
+    },
+    {
+      "source": "/api/(.*)",
+      "destination": "https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com/api/$1"
+    },
+    {
+      "source": "/actuator/(.*)",
+      "destination": "https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com/actuator/$1"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }

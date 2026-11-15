@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Smartphone, Globe, ArrowLeft, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
-const EXPO_INSTALL_URL = 'https://expo.dev/accounts/krishnacomp/projects/aarogya-flow/builds/3909839b-0b68-41d2-8905-0befe2a7f4fc';
-const EXPO_WEB_URL = 'https://dist-beta-lemon-24.vercel.app';
+const EXPO_INSTALL_URL = 'https://expo.dev/accounts/krishnacomp/projects/aarogya-flow/builds/937efde8-9679-4640-8f00-2b21bd218d46';
+// The ASHA app itself is hosted on this site at /asha/ (same build as the APK).
+const EXPO_WEB_URL = '/asha/';
 
 export default function AshaApp() {
   const [countdown, setCountdown] = useState(3);
-  const [autoRedirect, setAutoRedirect] = useState(true);
+  // Install page: no auto-redirect, so people can pick the Android APK.
+  const [autoRedirect, setAutoRedirect] = useState(false);
 
   // Auto-redirect to Expo app
   useEffect(() => {

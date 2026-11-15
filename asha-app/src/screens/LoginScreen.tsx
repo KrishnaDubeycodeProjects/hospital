@@ -26,6 +26,8 @@ export const LoginScreen: React.FC = () => {
   const [loadingSend, setLoadingSend] = useState(false);
   const [loadingVerify, setLoadingVerify] = useState(false);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  // Set only for designated test numbers, so testers can see the fixed test code.
+  const [testOtp, setTestOtp] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
@@ -61,7 +63,13 @@ export const LoginScreen: React.FC = () => {
       setOtpSent(true);
       setOtp('');
       setCountdown(60);
-      setStatus({ type: 'success', text: tr('OTP भेजा गया', 'OTP पाठवला', 'OTP Sent successfully') });
+      setTestOtp(result.testOtp);
+      setStatus({
+        type: 'success',
+        text: result.testOtp
+          ? tr(`टेस्ट नंबर — OTP: ${result.testOtp}`, `टेस्ट नंबर — OTP: ${result.testOtp}`, `Test number — OTP: ${result.testOtp}`)
+          : tr('OTP भेजा गया', 'OTP पाठवला', 'OTP Sent successfully'),
+      });
     } else {
       setStatus({ type: 'error', text: result.message });
     }
@@ -154,7 +162,7 @@ export const LoginScreen: React.FC = () => {
             </View>
           ) : (
             <View style={styles.gap}>
-              <Pressable onPress={() => setOtpSent(false)} accessibilityRole="button" style={styles.phoneChip}>
+              <Pressable onPress={() => { setOtpSent(false); setTestOtp(undefined); }} accessibilityRole="button" style={styles.phoneChip}>
                 <Phone size={16} color={color.accent} strokeWidth={2} />
                 <Text style={[text.label, styles.flex]}>+91 {digits}</Text>
                 <Pencil size={16} color={color.muted} strokeWidth={2} />
@@ -172,6 +180,17 @@ export const LoginScreen: React.FC = () => {
                 autoFocus
                 placeholder="• • • • • •"
               />
+              {testOtp ? (
+                <Pressable
+                  onPress={() => { setOtp(testOtp); handleVerifyOtp(testOtp); }}
+                  accessibilityRole="button"
+                  style={styles.testOtpChip}
+                >
+                  <Text style={[text.label, { color: color.greenText, textAlign: 'center' }]}>
+                    {tr(`टेस्ट नंबर — OTP ${testOtp} (भरने के लिए टैप करें)`, `टेस्ट नंबर — OTP ${testOtp} (भरण्यासाठी टॅप करा)`, `Test number — OTP ${testOtp} (tap to fill)`)}
+                  </Text>
+                </Pressable>
+              ) : null}
               <Button
                 label={tr('सत्यापित करें', 'पडताळा', 'Verify & Login')}
                 icon={ShieldCheck}
@@ -197,9 +216,9 @@ export const LoginScreen: React.FC = () => {
 
         <Text style={styles.footnote}>
           {tr(
-            'नंबर सीएचओ द्वारा पंजीकृत होता है (Universal Test OTP: 123456)',
-            'नंबर सीएचओ नोंदवतात (Universal Test OTP: 123456)',
-            'Field workers registered via CHO (Universal Test OTP: 123456)'
+            'नंबर सीएचओ द्वारा पंजीकृत होता है',
+            'नंबर सीएचओ नोंदवतात',
+            'Field workers are registered by their CHO'
           )}
         </Text>
       </ScrollView>
@@ -208,6 +227,14 @@ export const LoginScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  testOtpChip: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: color.green,
+  },
   flex: { flex: 1 },
   scroll: { flexGrow: 1, padding: space.lg, gap: space.xl, backgroundColor: color.canvas, justifyContent: 'center' },
   langRow: { flexDirection: 'row', alignSelf: 'flex-end', gap: space.sm },

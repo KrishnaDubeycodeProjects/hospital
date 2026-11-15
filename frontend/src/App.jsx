@@ -36,6 +36,12 @@ import DoctorPatients from './pages/doctor/DoctorPatients';
 
 import AshaApp from './pages/asha/AshaApp';
 
+/** The ASHA app is a separate static build served at /asha/; leave the React app to load it. */
+function OpenAshaApp() {
+  React.useEffect(() => { window.location.replace('/asha/'); }, []);
+  return null;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -59,10 +65,11 @@ export default function App() {
               <Route path="/demo/health-records" element={<HealthRecordsScreen />} />
 
               {/* Dedicated ASHA Mobile Module App as a Separate Component */}
-              <Route path="/asha" element={<AshaApp />} />
-              <Route path="/asha-app" element={<AshaApp />} />
-              <Route path="/asha-worker" element={<AshaApp />} />
-              <Route path="/asha/mobile" element={<AshaApp />} />
+              <Route path="/asha" element={<OpenAshaApp />} />
+              <Route path="/asha-app" element={<OpenAshaApp />} />
+              <Route path="/asha-worker" element={<OpenAshaApp />} />
+              <Route path="/asha/mobile" element={<OpenAshaApp />} />
+              <Route path="/asha-download" element={<AshaApp />} />
               <Route path="/asha-dashboard" element={<AshaAdminDashboard />} />
 
               {/* Hospital Admin & Counter Staff Console */}

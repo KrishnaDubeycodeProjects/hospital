@@ -31,7 +31,8 @@ interface AuthContextType {
   isLoading: boolean;
   user: UserProfile;
   token: string | null;
-  sendOtp: (phone: string) => Promise<{ success: boolean; message: string }>;
+  /** testOtp is set only for designated test numbers, so the login screen can display it. */
+  sendOtp: (phone: string) => Promise<{ success: boolean; message: string; testOtp?: string }>;
   verifyOtp: (phone: string, code: string) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
   setRole: (role: UserRole) => void;
@@ -100,6 +101,13 @@ const PHONE_ROLES: Record<
   '9100000001': { role: 'ANM', name: 'ANM Rekha (Demo)', village: 'Subcenter 1' },
   '9100000002': { role: 'CHO', name: 'Dr. Snehal (Demo)', village: 'District Hospital' },
 };
+
+/** Fixed test OTP. Valid ONLY for the designated test numbers (PHONE_ROLES / 91000000xx), never real workers. */
+export const TEST_OTP = '123456';
+export function isTestWorkerPhone(phone: string): boolean {
+  const d = phone.replace(/[^0-9]/g, '').slice(-10);
+  return !!PHONE_ROLES[d] || d.startsWith('91000000');
+}
 
 const ROLE_TITLES: Record<UserRole, string> = {
   ASHA: 'ASHA Worker (आशा कार्यकर्ता)',
@@ -267,7 +275,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   /**
    * Send 6-digit OTP via Twilio SMS and Meta WhatsApp Cloud API
    */
-  const sendOtp = async (phone: string): Promise<{ success: boolean; message: string }> => {
+  const sendOtp = async (phone: string): Promise<{ success: boolean; message: string; testOtp?: string }> => {
     const lang = await getStoredLanguage();
     const L = (hi: string, mr: string, en: string) => pick(lang, hi, mr, en);
     const srv = (m: unknown) => (typeof m === 'string' && m.trim() ? m.trim() : null);
@@ -289,8 +297,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const data = await res.json().catch(() => ({}));
 
       if (res.ok && data.success !== false) {
+        // Backend flags designated test numbers and returns their fixed code; real numbers never get it.
+        const testOtp = data.testAccount && data.testOtp ? String(data.testOtp) : isTestWorkerPhone(cleanPhone) ? TEST_OTP : undefined;
         return {
           success: true,
+          testOtp,
           message: srv(data.message) || L('OTP सफलतापूर्वक WhatsApp और SMS द्वारा भेजा गया है!', 'OTP WhatsApp आणि SMS द्वारे पाठवला आहे!', 'OTP sent via WhatsApp and SMS!'),
         };
       } else {
@@ -300,11 +311,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         };
       }
     } catch (err: any) {
-      console.warn('Network sendOtp error, providing local delivery fallback:', err);
-      // Offline fallback: allows field testing even in airplane mode
+      console.warn('Network sendOtp error:', err);
+      // Offline: only designated test numbers can continue (with the fixed test code).
+      if (isTestWorkerPhone(cleanPhone)) {
+        return {
+          success: true,
+          testOtp: TEST_OTP,
+          message: L(`ऑफ़लाइन मोड: टेस्ट नंबर (कोड: ${TEST_OTP})`, `ऑफलाइन मोड: टेस्ट नंबर (कोड: ${TEST_OTP})`, `Offline mode: test number (code ${TEST_OTP})`),
+        };
+      }
       return {
-        success: true,
-        message: L('ऑफ़लाइन मोड: सत्यापन कोड तैयार है (कोड: 123456 दर्ज करें)', 'ऑफलाइन मोड: सत्यापन कोड तयार आहे (कोड: 123456 टाका)', 'Offline mode: verification code ready (enter 123456)'),
+        success: false,
+        message: L('OTP भेजने के लिए इंटरनेट आवश्यक है। कृपया इंटरनेट जांचें।', 'OTP पाठवण्यासाठी इंटरनेट आवश्यक आहे. कृपया इंटरनेट तपासा.', 'Internet is needed to send the OTP. Please check your connection.'),
       };
     }
   };
@@ -410,10 +428,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
         return { success: true, message: L(`सत्यापन सफल! ${profile.roleTitle} के रूप में स्वागत है।`, `सत्यापन यशस्वी! ${profile.roleTitle} म्हणून स्वागत आहे.`, `Verified! Welcome, ${profile.roleTitle}.`) };
       } else {
-        // Universal Master OTP 123456 admittance for test workers even if server returned temporary error
-        if (cleanCode === '123456') {
+        // Test numbers only: admit the fixed test OTP even if the server returned a temporary error
+        if (cleanCode === TEST_OTP) {
           const cleanDigits = cleanPhone.replace(/[^0-9]/g, '').slice(-10);
-          if (PHONE_ROLES[cleanDigits] || cleanDigits.startsWith('91000000')) {
+          if (isTestWorkerPhone(cleanDigits)) {
             const profile = await resolveProfileForPhone(cleanPhone);
             const fakeToken = (await AsyncStorage.getItem(lastTokenKey(cleanDigits))) || 'master-jwt-' + Date.now();
             setStorageWorkerPhone(cleanPhone);
@@ -436,16 +454,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         };
       }
     } catch (err: any) {
-      // Offline fallback (zero-network villages): allowed for previously verified phones OR demo accounts.
-      // Its last real worker token is restored so sync resumes automatically when the network returns.
-      if (cleanCode === '123456') {
+      // Offline fallback: the fixed test code works only for designated test numbers.
+      // Real workers stay signed in via their stored session; a fixed code must never unlock a real account.
+      if (cleanCode === TEST_OTP) {
         const cleanDigits = cleanPhone.replace(/[^0-9]/g, '').slice(-10);
-        const verifiedPhones = await getDeviceVerifiedPhones();
-        const isDemoWorker = cleanDigits.startsWith('91000000') || !!PHONE_ROLES[cleanDigits];
-        if (!verifiedPhones.includes(cleanDigits) && !isDemoWorker) {
+        if (!isTestWorkerPhone(cleanDigits)) {
           return {
             success: false,
-            message: L('ऑफ़लाइन लॉगिन केवल पहले से सत्यापित फोन पर। कृपया इंटरनेट से OTP सत्यापन करें।', 'ऑफलाइन लॉगिन फक्त आधी सत्यापित फोनवर. कृपया इंटरनेटसह OTP सत्यापन करा.', 'Offline login works only on a previously verified phone. Please verify the OTP with internet.'),
+            message: L('OTP सत्यापन के लिए इंटरनेट आवश्यक है। कृपया इंटरनेट जांचें और पुनः प्रयास करें।', 'OTP सत्यापनासाठी इंटरनेट आवश्यक आहे. कृपया इंटरनेट तपासा आणि पुन्हा प्रयत्न करा.', 'Internet is needed to verify the OTP. Please check your connection and try again.'),
           };
         }
         const fakeToken = (await AsyncStorage.getItem(lastTokenKey(cleanDigits))) || 'offline-jwt-' + Date.now();
