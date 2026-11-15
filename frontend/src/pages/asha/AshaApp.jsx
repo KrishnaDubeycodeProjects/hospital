@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Smartphone, Globe, ArrowLeft, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { ASHA_WEB_URL } from '../../config/ashaApp';
 
 const EXPO_INSTALL_URL = 'https://expo.dev/accounts/krishnadubeycomp/projects/aarogya-flow/builds/7f7cf8ca-b604-4eff-9d73-17213d65b584';
-// The ASHA app itself is hosted on this site at /asha/ (same build as the APK).
-const EXPO_WEB_URL = '/asha/';
+// The deployed ASHA worker web app (same build as the APK).
+const EXPO_WEB_URL = ASHA_WEB_URL;
 
 export default function AshaApp() {
   const [countdown, setCountdown] = useState(3);

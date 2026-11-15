@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { WhatsAppIcon } from '../components/Icons';
 import AyushmanFooter from '../components/AyushmanFooter';
+import { ASHA_WEB_URL } from '../config/ashaApp';
 
 const ROLES = [
   { key: 'patient', label: 'Patient', icon: UserCheck },
@@ -812,7 +813,7 @@ function AshaAuthForm() {
 
       <button
         type="button"
-        onClick={() => window.location.href = '/asha'}
+        onClick={() => window.location.href = ASHA_WEB_URL}
         className="pro-primary-btn emerald"
         style={{ padding: '14px 18px' }}
       >

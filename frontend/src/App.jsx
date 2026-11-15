@@ -35,10 +35,11 @@ import DoctorAccess from './pages/doctor/DoctorAccess';
 import DoctorPatients from './pages/doctor/DoctorPatients';
 
 import AshaApp from './pages/asha/AshaApp';
+import { ASHA_WEB_URL } from './config/ashaApp';
 
-/** The ASHA app is a separate static build served at /asha/; leave the React app to load it. */
+/** The ASHA app is a separate deployment; send any in-app ASHA route there. */
 function OpenAshaApp() {
-  React.useEffect(() => { window.location.replace('/asha/'); }, []);
+  React.useEffect(() => { window.location.replace(ASHA_WEB_URL); }, []);
   return null;
 }
 

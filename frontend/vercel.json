@@ -5,22 +5,6 @@
       "destination": "/downloads/aarogya-flow-asha.apk"
     },
     {
-      "source": "/asha",
-      "destination": "/asha/index.html"
-    },
-    {
-      "source": "/asha-app",
-      "destination": "/asha/index.html"
-    },
-    {
-      "source": "/asha-worker",
-      "destination": "/asha/index.html"
-    },
-    {
-      "source": "/asha/mobile",
-      "destination": "/asha/index.html"
-    },
-    {
       "source": "/downloads/(.*)",
       "destination": "/downloads/$1"
     },
@@ -43,6 +27,43 @@
     {
       "source": "/(.*)",
       "destination": "/index.html"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/asha",
+      "destination": "https://dist-beta-lemon-24.vercel.app",
+      "permanent": false
+    },
+    {
+      "source": "/asha/",
+      "destination": "https://dist-beta-lemon-24.vercel.app",
+      "permanent": false
+    },
+    {
+      "source": "/asha/index.html",
+      "destination": "https://dist-beta-lemon-24.vercel.app",
+      "permanent": false
+    },
+    {
+      "source": "/asha-app",
+      "destination": "https://dist-beta-lemon-24.vercel.app",
+      "permanent": false
+    },
+    {
+      "source": "/asha-app/",
+      "destination": "https://dist-beta-lemon-24.vercel.app",
+      "permanent": false
+    },
+    {
+      "source": "/asha-worker",
+      "destination": "https://dist-beta-lemon-24.vercel.app",
+      "permanent": false
+    },
+    {
+      "source": "/asha/mobile",
+      "destination": "https://dist-beta-lemon-24.vercel.app",
+      "permanent": false
     }
   ]
 }

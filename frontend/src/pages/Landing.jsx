@@ -15,6 +15,7 @@ import {
   Ticket,
   Footprints,
 } from 'lucide-react';
+import { ASHA_WEB_URL } from '../config/ashaApp';
 
 const WHATSAPP_URL = 'https://wa.me/919120123877?text=Hi';
 
@@ -110,7 +111,7 @@ export default function Landing() {
   const staffLinks = [
     { id: 'doctor', label: 'Doctor login', icon: Stethoscope, color: '#1D4ED8', onClick: () => navigate('/login/doctor') },
     { id: 'admin', label: 'Hospital staff login', icon: Building2, color: '#0F766E', onClick: () => navigate('/login/admin') },
-    { id: 'asha', label: 'ASHA worker app', icon: Users, color: '#15803D', onClick: () => { window.location.href = '/asha'; } },
+    { id: 'asha', label: 'ASHA worker app', icon: Users, color: '#15803D', onClick: () => { window.location.href = ASHA_WEB_URL; } },
   ];
 
   return (

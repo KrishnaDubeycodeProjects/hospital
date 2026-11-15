@@ -16,6 +16,7 @@ import {
   Home,
   LogIn,
 } from 'lucide-react';
+import { ASHA_WEB_URL } from '../config/ashaApp';
 
 export default function AppHeader({
   activeNav,
@@ -539,7 +540,7 @@ export default function AppHeader({
             </Link>
 
             <a
-              href="/asha/"
+              href={ASHA_WEB_URL}
               onClick={() => setMobileMenuOpen(false)}
               style={{
                 display: 'flex',

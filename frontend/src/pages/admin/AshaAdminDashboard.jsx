@@ -15,6 +15,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import AshaFieldWorkerApp from './AshaFieldWorkerApp';
+import { ASHA_WEB_URL } from '../../config/ashaApp';
 
 export default function AshaAdminDashboard() {
   const { admin, logout } = useAuth();
@@ -285,7 +286,7 @@ export default function AshaAdminDashboard() {
             </div>
 
             <a
-              href="/asha/index.html"
+              href={ASHA_WEB_URL}
               target="_blank"
               rel="noopener noreferrer"
               style={{
