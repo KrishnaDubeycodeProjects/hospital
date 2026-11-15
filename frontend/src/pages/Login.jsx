@@ -416,6 +416,10 @@ function OtpAuthForm({ kind, redirectTarget }) {
         </form>
       )}
 
+      {stage === 'phone' && (
+        <TestNumbers kind={kind} onPick={(num) => { setErrorMsg(''); setPhone(num); }} />
+      )}
+
       {/* STAGE 2: 6-DIGIT OTP VERIFICATION CELLS */}
       {stage === 'otp' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -696,6 +700,65 @@ function AdminAuthForm({ redirectTarget }) {
 /**
  * ASHA Worker & Community Healthcare Officer Workspace Component
  */
+/**
+ * Test accounts with good live data, per role. All use OTP 123456 (test numbers only).
+ * Tap a number to fill it in.
+ */
+const TEST_NUMBERS = {
+  patient: [{ phone: '9100000099', name: 'Ramesh Kumar (Patient)' }],
+  doctor: [{ phone: '9888877777', name: 'Dr. Rajesh Sharma (Doctor)' }],
+  cho: [
+    { phone: '9876522222', name: 'Dr. Ananya Verma (CHO, Varanasi)' },
+    { phone: '9820100001', name: 'Dr. Snehal Patil (CHO, Thane)' },
+  ],
+  asha: [
+    { phone: '9876522222', name: 'CHO: Dr. Ananya Verma' },
+    { phone: '9820100001', name: 'CHO: Dr. Snehal Patil' },
+    { phone: '9876543211', name: 'ANM: Rekha Sharma' },
+    { phone: '9820100011', name: 'ANM: Sushma Pawar' },
+    { phone: '9876543210', name: 'ASHA: Sunita Devi' },
+    { phone: '9876544101', name: 'ASHA: Geeta Yadav' },
+    { phone: '9876544102', name: 'ASHA: Pooja Maurya' },
+  ],
+};
+
+function TestNumbers({ kind, onPick }) {
+  const list = TEST_NUMBERS[kind];
+  if (!list) return null;
+  return (
+    <div
+      style={{
+        marginTop: '14px',
+        padding: '10px 12px',
+        border: '1px dashed #CBD5E1',
+        borderRadius: '8px',
+        backgroundColor: '#F8FAFC',
+        fontSize: '12px',
+        color: '#475569',
+      }}
+    >
+      <div style={{ fontWeight: 700, marginBottom: '6px' }}>Test numbers (OTP: 123456)</div>
+      {list.map((t) => (
+        <div key={t.phone + t.name} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', padding: '2px 0' }}>
+          <span>{t.name}</span>
+          {onPick ? (
+            <button
+              type="button"
+              onClick={() => onPick(t.phone)}
+              style={{ background: 'none', border: 'none', padding: 0, color: '#0F4C3A', fontWeight: 700, fontSize: '12px', cursor: 'pointer', fontFamily: 'monospace' }}
+              title="Tap to fill"
+            >
+              {t.phone}
+            </button>
+          ) : (
+            <span style={{ fontWeight: 700, fontFamily: 'monospace' }}>{t.phone}</span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function AshaAuthForm() {
   const navigate = useNavigate();
 
@@ -756,6 +819,8 @@ function AshaAuthForm() {
         <Sparkles size={16} />
         <span>Open ASHA &amp; CHO Mobile Workspace &rarr;</span>
       </button>
+
+      <TestNumbers kind="asha" />
     </div>
   );
 }

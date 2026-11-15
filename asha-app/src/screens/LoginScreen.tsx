@@ -14,6 +14,17 @@ import { Button, Card, Field, IconBadge, color, radius, space, text } from '../u
 
 const LANGUAGE_STORAGE_KEY = '@asha_selected_language';
 
+/** Test accounts with good live data, per role. All use OTP 123456 (test numbers only). */
+const TEST_NUMBERS: { role: 'CHO' | 'ANM' | 'ASHA'; phone: string; name: string }[] = [
+  { role: 'CHO', phone: '9876522222', name: 'Dr. Ananya Verma' },
+  { role: 'CHO', phone: '9820100001', name: 'Dr. Snehal Patil' },
+  { role: 'ANM', phone: '9876543211', name: 'Rekha Sharma' },
+  { role: 'ANM', phone: '9820100011', name: 'Sushma Pawar' },
+  { role: 'ASHA', phone: '9876543210', name: 'Sunita Devi' },
+  { role: 'ASHA', phone: '9876544101', name: 'Geeta Yadav' },
+  { role: 'ASHA', phone: '9876544102', name: 'Pooja Maurya' },
+];
+
 export const LoginScreen: React.FC = () => {
   const { sendOtp, verifyOtp } = useAuth();
   const [lang, setLang] = useState<'hi' | 'mr' | 'en'>('hi');
@@ -214,6 +225,25 @@ export const LoginScreen: React.FC = () => {
           )}
         </Card>
 
+        {!otpSent ? (
+          <View style={styles.testBox}>
+            <Text style={[text.label, { marginBottom: space.xs }]}>
+              {tr('टेस्ट नंबर (OTP: 123456)', 'टेस्ट नंबर (OTP: 123456)', 'Test numbers (OTP: 123456)')}
+            </Text>
+            {TEST_NUMBERS.map((t) => (
+              <Pressable
+                key={t.phone}
+                onPress={() => { setStatus(null); setPhone(t.phone); }}
+                accessibilityRole="button"
+                style={styles.testRow}
+              >
+                <Text style={[text.body, styles.flex]}>{t.role}: {t.name}</Text>
+                <Text style={[text.label, { color: color.accent }]}>{t.phone}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
         <Text style={styles.footnote}>
           {tr(
             'नंबर सीएचओ द्वारा पंजीकृत होता है',
@@ -227,6 +257,15 @@ export const LoginScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  testBox: {
+    marginTop: space.lg,
+    padding: space.md,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: color.faint,
+  },
+  testRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 6 },
   testOtpChip: {
     paddingVertical: 10,
     paddingHorizontal: 12,
