@@ -28,6 +28,7 @@ import { FamilyBottomSheet } from '../components/FamilyBottomSheet';
 import { NhmCoursesCard } from '../components/NhmCoursesCard';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTr } from '../ui';
 import { FamilyMember } from '../types/storage';
 
 interface HomeScreenProps {
@@ -49,6 +50,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const { families, members, surveys, updateChildVaccine, childVaccinations, outbox, pendingSyncCount } = useOfflineData();
   const { t } = useLanguage();
+  const tr = useTr();
 
   const [activeSection, setActiveSection] = useState<MainSection>('All');
   const [viewMode, setViewMode] = useState<'grid' | 'dueList' | 'families'>('grid');
@@ -95,8 +97,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         houseNo: Number(fam.houseNumber) || fam.sequentialNumber || 1,
         familyName: fam.headName,
         totalMembers: famMembers.length || fam.totalMembers || 4,
-        lastVisited: fam.lastVisitedAt || '5 दिन पूर्व',
-        nextVisit: fam.nextVisitDate || '2 दिन शेष',
+        lastVisited: fam.lastVisitedAt || tr('5 days ago', '5 दिवसांपूर्वी'),
+        nextVisit: fam.nextVisitDate || tr('2 days remaining', '2 दिवस बाकी'),
         status: matchesSection ? status : 'noData',
         sectionData: {
           pregnancy: Boolean(hasPreg),
@@ -105,7 +107,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         },
         familyUnitId: fam.id,
         primaryPhone: fam.primaryPhone || '',
-        villageName: fam.villageName || 'चाँदपुर गाँव',
+        villageName: fam.villageName || tr('Chandpur Village', 'चांदपूर गाव'),
         membersList: famMembers.map((m) => ({
           id: m.id,
           name: m.name,
@@ -115,10 +117,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           isChild: Boolean(m.isChild || (m.age && m.age <= 5)),
           hasDisease: m.hasChronicCondition || m.isNcdPatient,
           condition: m.isPregnant
-            ? 'गर्भवती (ANC)'
+            ? tr('Pregnant (ANC)', 'गरोदर (ANC)')
             : m.isChild
-            ? 'शिशु (बाल स्वास्थ्य)'
-            : m.chronicConditionType || m.ncdDiagnosis || 'सामान्य',
+            ? tr('Infant (Child Health)', 'बाळ (बाल आरोग्य)')
+            : m.chronicConditionType || m.ncdDiagnosis || tr('General', 'सामान्य'),
         })),
       };
     });
@@ -149,20 +151,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   });
 
   const getDueVaccineForAge = (ageMonths: number): string => {
-    if (ageMonths <= 1.5) return 'BCG, OPV-0, Hep-B (जन्म)';
-    if (ageMonths <= 2.5) return 'OPV-1, Penta-1, Rota-1, fIPV-1 (6 सप्ताह)';
-    if (ageMonths <= 3.5) return 'OPV-2, Penta-2, Rota-2 (10 सप्ताह)';
-    if (ageMonths <= 9) return 'OPV-3, Penta-3, Rota-3, fIPV-2 (14 सप्ताह)';
-    if (ageMonths <= 16) return 'MR-1, PCV Booster, Vit-A (9 माह)';
-    if (ageMonths <= 24) return 'MR-2, DPT-1, OPV Booster (16-24 माह)';
-    return 'DPT-2 (5 वर्ष)';
+    if (ageMonths <= 1.5) return tr('BCG, OPV-0, Hep-B (Birth)', 'BCG, OPV-0, Hep-B (जन्म)');
+    if (ageMonths <= 2.5) return tr('OPV-1, Penta-1, Rota-1, fIPV-1 (6 weeks)', 'OPV-1, Penta-1, Rota-1, fIPV-1 (6 आठवडे)');
+    if (ageMonths <= 3.5) return tr('OPV-2, Penta-2, Rota-2 (10 weeks)', 'OPV-2, Penta-2, Rota-2 (10 आठवडे)');
+    if (ageMonths <= 9) return tr('OPV-3, Penta-3, Rota-3, fIPV-2 (14 weeks)', 'OPV-3, Penta-3, Rota-3, fIPV-2 (14 आठवडे)');
+    if (ageMonths <= 16) return tr('MR-1, PCV Booster, Vit-A (9 months)', 'MR-1, PCV Booster, Vit-A (9 महिने)');
+    if (ageMonths <= 24) return tr('MR-2, DPT-1, OPV Booster (16-24 months)', 'MR-2, DPT-1, OPV Booster (16-24 महिने)');
+    return tr('DPT-2 (5 years)', 'DPT-2 (5 वर्षे)');
   };
 
   const getFamilyInfo = (familyUnitId: string) => {
     const fam = families.find((f) => f.id === familyUnitId);
     return {
-      house: fam ? `मकान #${fam.houseNumber}` : 'मकान #1',
-      head: fam?.headName || 'परिवार मुखिया',
+      house: fam ? `${tr('House', 'घर')} #${fam.houseNumber}` : `${tr('House', 'घर')} #1`,
+      head: fam?.headName || tr('Family Head', 'कुटुंबप्रमुख'),
     };
   };
 
@@ -246,7 +248,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         >
           <Users size={15} color={viewMode === 'families' ? Colors.primary : '#64748B'} />
           <Text style={[styles.viewModeBtnText, viewMode === 'families' && styles.viewModeBtnTextActive]}>
-            परिवार सूची ({families.length})
+            {tr('Family List', 'कुटुंब यादी')} ({families.length})
           </Text>
         </TouchableOpacity>
       </View>
@@ -271,7 +273,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             {/* NHM TRAINING COURSES CARD */}
             <NhmCoursesCard />
 
-            {/* SENDER DATA MODULE (एएनएम को डेटा भेजें) */}
+            {/* SENDER DATA MODULE */}
             <View style={styles.senderDataCard}>
               <View style={styles.senderDataHeader}>
                 <View style={styles.senderDataIconWrap}>
@@ -337,10 +339,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             {/* Filter Pills */}
             <View style={styles.filterPillsRow}>
               {[
-                { key: 'all', label: `सभी (${pregnantWomen.length + children.length + otherBeneficiaries.length})` },
-                { key: 'pregnancy', label: `गर्भवती (${pregnantWomen.length})` },
-                { key: 'child', label: `बच्चे (${children.length})` },
-                { key: 'other', label: `अन्य (${otherBeneficiaries.length})` },
+                { key: 'all', label: `${tr('All', 'सर्व')} (${pregnantWomen.length + children.length + otherBeneficiaries.length})` },
+                { key: 'pregnancy', label: `${tr('Pregnant', 'गरोदर')} (${pregnantWomen.length})` },
+                { key: 'child', label: `${tr('Children', 'बालके')} (${children.length})` },
+                { key: 'other', label: `${tr('Other', 'इतर')} (${otherBeneficiaries.length})` },
               ].map((p) => (
                 <TouchableOpacity
                   key={p.key}
@@ -364,9 +366,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <View style={styles.listHeaderRow}>
               <Text style={styles.listHeaderTitle}>
-                समस्त रजिस्टर ड्यू सूची ({pregnantWomen.length + children.length + otherBeneficiaries.length})
+                {tr('Complete Register Due List', 'संपूर्ण रजिस्टर देय यादी')} ({pregnantWomen.length + children.length + otherBeneficiaries.length})
               </Text>
-              <Text style={styles.listHeaderBadge}>पंजी 18 अ / ब / स</Text>
+              <Text style={styles.listHeaderBadge}>{tr('Register 18A / 18B / 18C', 'रजिस्टर 18 अ / ब / स')}</Text>
             </View>
 
             {/* PREGNANT WOMEN */}
@@ -436,21 +438,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <View style={{ flex: 1 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                           <Text style={styles.cleanCardTitle}>{child.name}</Text>
-                          <Text style={styles.cleanCardAge}> ({ageMonths} माह)</Text>
+                          <Text style={styles.cleanCardAge}> ({ageMonths} {tr('months', 'महिने')})</Text>
                         </View>
                         <Text style={styles.cleanCardSub}>
-                          पिता: {fatherName} • {fam.house}
+                          {tr('Father:', 'वडील:')} {fatherName} • {fam.house}
                         </Text>
                       </View>
                       <View style={styles.childAgeBadge}>
-                        <Text style={styles.childAgeBadgeText}>{child.age || 1} वर्ष</Text>
+                        <Text style={styles.childAgeBadgeText}>{child.age || 1} {tr('yr', 'वर्षे')}</Text>
                       </View>
                     </View>
 
                     <View style={styles.vaccineDueNotice}>
                       <Syringe size={14} color="#0284C7" style={{ marginRight: 6 }} />
                       <Text style={styles.vaccineDueText} numberOfLines={1}>
-                        देय: {dueVaccine}
+                        {tr('Due:', 'देय:')} {dueVaccine}
                       </Text>
                     </View>
 
@@ -681,21 +683,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <View style={{ flex: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                         <Text style={styles.cleanCardTitle}>{child.name}</Text>
-                        <Text style={styles.cleanCardAge}> ({ageMonths} माह)</Text>
+                        <Text style={styles.cleanCardAge}> ({ageMonths} {tr('months', 'महिने')})</Text>
                       </View>
                       <Text style={styles.cleanCardSub}>
-                        पिता: {fatherName} • {fam.house}
+                        {tr('Father:', 'वडील:')} {fatherName} • {fam.house}
                       </Text>
                     </View>
                     <View style={styles.childAgeBadge}>
-                      <Text style={styles.childAgeBadgeText}>{child.age || 1} वर्ष</Text>
+                      <Text style={styles.childAgeBadgeText}>{child.age || 1} {tr('yr', 'वर्षे')}</Text>
                     </View>
                   </View>
 
                   <View style={styles.vaccineDueNotice}>
                     <Syringe size={14} color="#0284C7" style={{ marginRight: 6 }} />
                     <Text style={styles.vaccineDueText} numberOfLines={1}>
-                      देय: {dueVaccine}
+                      {tr('Due:', 'देय:')} {dueVaccine}
                     </Text>
                   </View>
 
@@ -826,7 +828,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Users size={16} color="#64748B" style={{ marginRight: 8 }} />
               <TextInput
                 style={{ flex: 1, fontSize: 13, color: '#0F172A', padding: 0 }}
-                placeholder="मकान नंबर, मुखिया या सदस्य के नाम से खोजें..."
+                placeholder={tr('Search by house number, head, or member name...', 'घर क्रमांक, कुटुंबप्रमुख किंवा सदस्याच्या नावाने शोधा...')}
                 placeholderTextColor="#94A3B8"
                 value={homeFamilySearch}
                 onChangeText={setHomeFamilySearch}
@@ -840,9 +842,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <View style={styles.listHeaderRow}>
               <Text style={styles.listHeaderTitle}>
-                गाँव के कुल {families.length} परिवार एवं {members.length} सदस्य
+                {tr(`Total ${families.length} families & ${members.length} members in village`, `गावातील एकूण ${families.length} कुटुंबे व ${members.length} सदस्य`)}
               </Text>
-              <Text style={styles.listHeaderBadge}>मास्टर रजिस्टर</Text>
+              <Text style={styles.listHeaderBadge}>{tr('Master Register', 'मास्टर रजिस्टर')}</Text>
             </View>
 
             {families
@@ -865,7 +867,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <View style={{ flex: 1 }}>
                         <Text style={styles.cleanCardTitle}>{fam.headName}</Text>
                         <Text style={styles.cleanCardSub}>
-                          मकान #{fam.houseNumber} • 📞 {fam.primaryPhone} • {famMembers.length || fam.totalMembers} सदस्य
+                          {tr('House', 'घर')} #{fam.houseNumber} • 📞 {fam.primaryPhone} • {famMembers.length || fam.totalMembers} {tr('members', 'सदस्य')}
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -884,7 +886,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           }
                         }}
                       >
-                        <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>सदस्य देखें</Text>
+                        <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>{tr('View members', 'सदस्य पहा')}</Text>
                         <ArrowRight size={13} color="#FFFFFF" />
                       </TouchableOpacity>
                     </View>
@@ -907,7 +909,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           }}
                         >
                           <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#1E293B' }}>{m.name}</Text>
-                          <Text style={{ fontSize: 11, color: '#64748B' }}>({m.age} वर्ष, {m.gender === 'Female' ? 'महिला' : 'पुरुष'})</Text>
+                          <Text style={{ fontSize: 11, color: '#64748B' }}>({m.age} {tr('yrs', 'वर्षे')}, {m.gender === 'Female' ? tr('Female', 'स्त्री') : tr('Male', 'पुरुष')})</Text>
                           {m.gender === 'Female' && m.isPregnant && <Text style={{ fontSize: 10 }}>🤰</Text>}
                           {(m.isChild || (m.age && m.age <= 5)) && <Text style={{ fontSize: 10 }}>👶</Text>}
                           {(m.hasChronicCondition || m.isNcdPatient) && <Text style={{ fontSize: 10 }}>🩺</Text>}

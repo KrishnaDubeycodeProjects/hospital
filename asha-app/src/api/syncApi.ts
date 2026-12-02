@@ -103,8 +103,8 @@ export interface SyncResult {
   downloadedTasksCount?: number;
 }
 
-type SyncLang = 'hi' | 'mr' | string;
-const msg = (lang: SyncLang, hi: string, mr: string, en?: string) => (lang === 'mr' ? mr : lang === 'en' ? en || hi : hi);
+type SyncLang = 'en' | 'mr' | string;
+const msg = (lang: SyncLang, en: string, mr: string) => (lang === 'mr' ? mr : en);
 
 /**
  * Auto-sync coordination (shared by heartbeat, NetInfo, browser events and manual taps):
@@ -202,22 +202,22 @@ export class SyncApi {
     const data = await res.json();
     return Array.isArray(data)
       ? data.map((w: any) => ({
-          ...w,
-          familyCount: Number(w.familyCount) || 0,
-          surveyCount: Number(w.surveyCount) || 0,
-          referralCount: Number(w.referralCount) || 0,
-          pendingReferralCount: Number(w.pendingReferralCount) || 0,
-          pregnantCount: Number(w.pregnantCount) || 0,
-          ncdCount: Number(w.ncdCount) || 0,
-          childCount: Number(w.childCount) || 0,
-          surveys7d: Number(w.surveys7d) || 0,
-          surveys30d: Number(w.surveys30d) || 0,
-          tasksDone: Number(w.tasksDone) || 0,
-          tasksOpen: Number(w.tasksOpen) || 0,
-          tasksOverdue: Number(w.tasksOverdue) || 0,
-          familiesVisited30d: Number(w.familiesVisited30d) || 0,
-          lastActive: w.lastActive || null,
-        }))
+        ...w,
+        familyCount: Number(w.familyCount) || 0,
+        surveyCount: Number(w.surveyCount) || 0,
+        referralCount: Number(w.referralCount) || 0,
+        pendingReferralCount: Number(w.pendingReferralCount) || 0,
+        pregnantCount: Number(w.pregnantCount) || 0,
+        ncdCount: Number(w.ncdCount) || 0,
+        childCount: Number(w.childCount) || 0,
+        surveys7d: Number(w.surveys7d) || 0,
+        surveys30d: Number(w.surveys30d) || 0,
+        tasksDone: Number(w.tasksDone) || 0,
+        tasksOpen: Number(w.tasksOpen) || 0,
+        tasksOverdue: Number(w.tasksOverdue) || 0,
+        familiesVisited30d: Number(w.familiesVisited30d) || 0,
+        lastActive: w.lastActive || null,
+      }))
       : [];
   }
 
@@ -264,7 +264,7 @@ export class SyncApi {
     sectionFilter: string = 'CHILD_VAX',
     options: { lang?: SyncLang; force?: boolean; role?: string } = {}
   ): Promise<SyncResult> {
-    const lang = options.lang || 'hi';
+    const lang = options.lang || 'en';
     const role = options.role || 'ASHA';
     if (inFlightSync) return inFlightSync;
 
@@ -273,7 +273,7 @@ export class SyncApi {
       return {
         success: false,
         mode: 'OFFLINE_QUEUED',
-        message: msg(lang, `${pending.length} रिकॉर्ड सुरक्षित, पुनः प्रयास शीघ्र`, `${pending.length} नोंदी सुरक्षित, लवकरच पुन्हा प्रयत्न`, `${pending.length} records safe, retrying soon`),
+        message: msg(lang, `${pending.length} records saved; retrying soon`, `${pending.length} नोंदी सुरक्षित आहेत, लवकरच पुन्हा प्रयत्न होईल`),
         syncedCount: 0,
       };
     }
@@ -313,9 +313,8 @@ export class SyncApi {
         mode: 'OFFLINE_QUEUED',
         message: msg(
           lang,
-          `ऑफलाइन: ${pendingItems.length} रिकॉर्ड सुरक्षित। नेटवर्क मिलते ही अपने आप सिंक होंगे।`,
-          `ऑफलाइन: ${pendingItems.length} नोंदी सुरक्षित. नेटवर्क मिळताच आपोआप सिंक होतील.`,
-          `Offline: ${pendingItems.length} records saved. They will sync automatically when network is available.`
+            `Offline: ${pendingItems.length} records saved. They will sync automatically when the network returns.`,
+          `ऑफलाइन: ${pendingItems.length} नोंदी सुरक्षित आहेत. नेटवर्क मिळताच आपोआप सिंक होतील.`
         ),
         syncedCount: pendingItems.length,
         qrPayload,
@@ -412,8 +411,8 @@ export class SyncApi {
             outcome = res.ok
               ? { id: approval.id, outcome: 'SYNCED' }
               : res.status === 404 || res.status === 403
-              ? { id: approval.id, outcome: 'FAILED', error: res.status === 404 ? 'NOT_IN_SECTOR' : 'NO_SECTOR' }
-              : { id: approval.id, outcome: 'RETRY', error: 'HTTP_' + res.status };
+                ? { id: approval.id, outcome: 'FAILED', error: res.status === 404 ? 'NOT_IN_SECTOR' : 'NO_SECTOR' }
+                : { id: approval.id, outcome: 'RETRY', error: 'HTTP_' + res.status };
           } catch {
             outcome = { id: approval.id, outcome: 'RETRY', error: 'NETWORK' };
           }
@@ -432,9 +431,8 @@ export class SyncApi {
             mode: 'OFFLINE_QUEUED',
             message: msg(
               lang,
-              `सत्र समाप्त — पुनः लॉगिन करें। ${retryCount} रिकॉर्ड फोन में सुरक्षित हैं।`,
-              `सत्र संपले — पुन्हा लॉगिन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`,
-              `Session expired — please log in again. ${retryCount} records are safe on the phone.`
+                `Session expired — please log in again. ${retryCount} records are safe on the phone.`,
+              `सत्र संपले — कृपया पुन्हा लॉगिन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
             ),
             syncedCount: 0,
           };
@@ -447,9 +445,8 @@ export class SyncApi {
             mode: 'OFFLINE_QUEUED',
             message: msg(
               lang,
-              `सर्वर ने अपलोड स्वीकार नहीं किया। ${retryCount} रिकॉर्ड सुरक्षित हैं, पुनः प्रयास होगा।`,
-              `सर्व्हरने अपलोड स्वीकारला नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`,
-              `Server did not accept the upload. ${retryCount} records are safe and will be retried.`
+                `Server did not accept the upload. ${retryCount} records are safe and will be retried.`,
+              `सर्व्हरने अपलोड स्वीकारला नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`
             ),
             syncedCount: 0,
           };
@@ -486,8 +483,8 @@ export class SyncApi {
                 const days = remTask.title?.includes('15')
                   ? 15
                   : remTask.title?.includes('30')
-                  ? 30
-                  : 7;
+                    ? 30
+                    : 7;
 
                 if (remTask.id == null || remTask.houseNumber == null) continue;
                 const sourceReferralId = `remote-${remTask.id}`;
@@ -495,10 +492,10 @@ export class SyncApi {
                 if (existingTasks.some((t) => String(t.sourceReferralId) === sourceReferralId)) continue;
 
                 await OfflineStorageService.ingestMissedReferral({
-                  memberName: remTask.memberName || msg(lang, 'लाभार्थी', 'लाभार्थी', 'Beneficiary'),
+                  memberName: remTask.memberName || msg(lang, 'Beneficiary', 'लाभार्थी'),
                   houseNumber: remTask.houseNumber,
                   daysOverdue: days,
-                  referralReason: remTask.title || msg(lang, 'अस्पताल रेफरल फॉलो-अप', 'रुग्णालय संदर्भ पाठपुरावा', 'Hospital referral follow-up'),
+                  referralReason: remTask.title || msg(lang, 'Hospital referral follow-up', 'रुग्णालय संदर्भ पाठपुरावा'),
                   sourceReferralId,
                 });
                 newReferralsCount++;
@@ -527,28 +524,24 @@ export class SyncApi {
 
       if (retryCount > 0) registerFailure();
       else registerSuccess();
-      const partsHi = [`सिंक सफल: ${uploadedOk} बदलाव भेजे।`];
       const partsMr = [`सिंक यशस्वी: ${uploadedOk} बदल पाठवले.`];
       const partsEn = [`Sync successful: ${uploadedOk} changes sent.`];
       if (retryCount > 0) {
-        partsHi.push(`${retryCount} पुनः प्रयास में।`);
-        partsMr.push(`${retryCount} पुन्हा प्रयत्नात.`);
+        partsMr.push(`${retryCount} पुन्हा प्रयत्नासाठी प्रलंबित.`);
         partsEn.push(`${retryCount} pending retry.`);
       }
       if (failedCount > 0) {
-        partsHi.push(`${failedCount} अस्वीकृत — जाँच आवश्यक।`);
         partsMr.push(`${failedCount} नाकारल्या — तपासणी आवश्यक.`);
         partsEn.push(`${failedCount} rejected — needs review.`);
       }
       if (newReferralsCount > 0) {
-        partsHi.push(`${newReferralsCount} नए रेफरल मिले।`);
         partsMr.push(`${newReferralsCount} नवीन संदर्भ मिळाले.`);
         partsEn.push(`${newReferralsCount} new referrals received.`);
       }
       return {
         success: failedCount === 0 && retryCount === 0,
         mode: 'ONLINE_SYNCED',
-        message: msg(lang, partsHi.join(' '), partsMr.join(' '), partsEn.join(' ')),
+        message: msg(lang, partsEn.join(' '), partsMr.join(' ')),
         syncedCount: uploadedOk,
         downloadedTasksCount: newReferralsCount,
       };
@@ -558,7 +551,7 @@ export class SyncApi {
       return {
         success: false,
         mode: 'OFFLINE_QUEUED',
-        message: msg(lang, 'सिंक बाधित। डेटा फोन में सुरक्षित है।', 'सिंक खंडित. डेटा फोनमध्ये सुरक्षित आहे.', 'Sync interrupted. Data is safe on the phone.'),
+        message: msg(lang, 'Sync interrupted. Data is safe on the phone.', 'सिंक खंडित झाले. डेटा फोनमध्ये सुरक्षित आहे.'),
         syncedCount: 0,
       };
     }

@@ -409,18 +409,21 @@ export const Field: React.FC<{
   voice?: VoiceKind;
 }> = ({ label, value, onChangeText, keyboardType, error, helper, maxLength, placeholder, multiline, autoFocus, right, voice }) => {
   const tr = useTr();
-  const [vs, setVs] = useState<VoiceState>({ listening: false, partial: null, notUnderstood: false });
+  const [vs, setVs] = useState<VoiceState>({ listening: false, partial: null, notUnderstood: false, error: null });
   const voiceLine = vs.listening
     ? vs.partial
-      ? `${tr('सुन रहे हैं', 'ऐकत आहे', 'Listening')}: ${vs.partial}`
-      : tr('बोलिए…', 'बोला…', 'Speak…')
-    : vs.notUnderstood
-    ? tr('समझ नहीं आया, फिर से बोलें', 'समजले नाही, पुन्हा बोला', 'Didn\'t catch that, please speak again')
-    : null;
+        ? `${tr('Listening', 'ऐकत आहे')}: ${vs.partial}`
+        : tr('Speak…', 'बोला…')
+    : vs.error
+        ? vs.error
+        : vs.notUnderstood
+            ? tr("Didn't catch that, please speak again", 'समजले नाही, कृपया पुन्हा बोला')
+            : null;
+  const hasVoiceError = !vs.listening && !!(vs.error || vs.notUnderstood);
   return (
     <View style={styles.field}>
       <Text style={text.label}>{label}</Text>
-      <View style={[styles.inputWrap, error ? styles.inputError : null, vs.listening ? styles.inputListening : null]}>
+      <View style={[styles.inputWrap, (error || hasVoiceError) ? styles.inputError : null, vs.listening ? styles.inputListening : null]}>
         <TextInput
           value={value}
           onChangeText={onChangeText}
@@ -439,13 +442,13 @@ export const Field: React.FC<{
             kind={voice}
             value={value}
             onChangeText={(v) => onChangeText(maxLength ? v.slice(0, maxLength) : v)}
-            label={`${label} — ${tr('बोलकर भरें', 'बोलून भरा', 'Fill by voice')}`}
+            label={`${label} — ${tr('Fill by voice', 'बोलून भरा')}`}
             onStateChange={setVs}
           />
         ) : null}
       </View>
       {voiceLine ? (
-        <Text style={[text.caption, vs.notUnderstood && !vs.listening ? styles.errorText : null]} accessibilityLiveRegion="polite">
+        <Text style={[text.caption, hasVoiceError ? styles.errorText : null]} accessibilityLiveRegion="polite">
           {voiceLine}
         </Text>
       ) : error ? (

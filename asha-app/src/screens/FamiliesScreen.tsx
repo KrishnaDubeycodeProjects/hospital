@@ -4,12 +4,13 @@
  * so one tap reaches the member (to start a survey or a referral).
  */
 import { normalizePhone, validateHouseNumber, validateName, validatePhone } from '../services/formValidation';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
-import { Search, Mic, X, Plus, Users, ClipboardPlus, Route, HousePlus, ChevronRight, UserRound } from 'lucide-react-native';
+import { Search, Mic, Square, X, Plus, Users, ClipboardPlus, Route, HousePlus, ChevronRight, UserRound } from 'lucide-react-native';
 import { StatusBadge } from '../components/StatusBadge';
-import { VoiceRecognition } from '../voice/speechEngine';
+import { Dictation } from '../voice/dictation';
 import { extractSearchQuery } from '../voice/smartExtract';
+import { getVoiceErrorMessage } from '../voice/voiceFeedback';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
@@ -57,6 +58,9 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [isListening, setIsListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceSessionRef = useRef<number | null>(null);
+  const manualStopRef = useRef(false);
 
   // New family form
   const [showAddModal, setShowAddModal] = useState(false);
@@ -70,16 +74,44 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
     if (autoOpenCreate) setShowAddModal(true);
   }, [autoOpenCreate]);
 
+  useEffect(() => () => {
+    if (voiceSessionRef.current !== null) Dictation.cancel(voiceSessionRef.current);
+  }, []);
+
   const startVoiceSearch = () => {
+    if (isListening) {
+      manualStopRef.current = true;
+      Dictation.stop();
+      setIsListening(false);
+      return;
+    }
+    manualStopRef.current = false;
+    setVoiceError(null);
     setIsListening(true);
-    VoiceRecognition.start(
-      localeCode,
-      (spoken) => {
-        setSearchQuery(extractSearchQuery(spoken));
-        setIsListening(false);
+    let errMsg: string | null = null;
+    voiceSessionRef.current = Dictation.start(localeCode, {
+      onPartial: (partial) => {
+        const cleaned = extractSearchQuery(partial);
+        if (cleaned) setSearchQuery(cleaned);
       },
-      () => setIsListening(false)
-    );
+      onFinal: (spoken) => {
+        setSearchQuery(extractSearchQuery(spoken));
+        errMsg = null;
+      },
+      onError: (code) => {
+        if (code === 'aborted') return;
+        errMsg = getVoiceErrorMessage(code, localeCode);
+      },
+      onEnd: (heardSomething) => {
+        voiceSessionRef.current = null;
+        setIsListening(false);
+        if (errMsg) {
+          setVoiceError(errMsg);
+        } else if (!heardSomething && !manualStopRef.current) {
+          setVoiceError(getVoiceErrorMessage('no-speech', localeCode));
+        }
+      },
+    });
   };
 
   const closeForm = () => {
@@ -165,7 +197,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
         <Pressable
           onPress={() => onSelectFamily(house, family.headName)}
           accessibilityRole="button"
-          accessibilityLabel={`${tr('घर', 'घर', 'House')} ${house}, ${family.headName}`}
+          accessibilityLabel={`${tr('House', 'घर')} ${house}, ${family.headName}`}
           style={({ pressed }) => [styles.familyCard, pressed && styles.pressed]}
         >
           <View style={[styles.houseNo, { backgroundColor: statusTone.bg }]}>
@@ -178,7 +210,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             <View style={styles.metaRow}>
               <Users size={14} color={color.muted} strokeWidth={2} />
               <Text style={text.caption}>
-                {fm.length || family.totalMembers} {tr('सदस्य', 'सदस्य', 'Members')}
+                {fm.length || family.totalMembers} {tr((fm.length || family.totalMembers) === 1 ? 'Member' : 'Members', 'सदस्य')}
               </Text>
             </View>
             <StatusBadge type={family.status} />
@@ -234,24 +266,38 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
               <ClipboardPlus size={20} color={intentPalette.fg} strokeWidth={2} />
             )}
             <Text style={[text.label, { color: intentPalette.text }]}>
-              {intent === 'referral' ? tr('सदस्य चुनें — रेफरल', 'सदस्य निवडा — संदर्भ', 'Choose member — referral') : tr('सदस्य चुनें — जांच', 'सदस्य निवडा — तपासणी', 'Choose member — check')}
+              {intent === 'referral' ? tr('Select member — referral', 'सदस्य निवडा — संदर्भ') : tr('Select member — check-up', 'सदस्य निवडा — तपासणी')}
             </Text>
           </View>
         ) : null}
 
-        <View style={styles.searchRow}>
+        <View style={[styles.searchRow, isListening && { borderColor: color.red }]}>
           <Search size={20} color={color.muted} strokeWidth={2} />
           <TextInput
             style={styles.searchInput}
             value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder={isListening ? tr('सुन रहे हैं…', 'ऐकत आहे…', 'Listening…') : tr('नाम या घर नंबर', 'नाव किंवा घर क्रमांक', 'Name or house number')}
+            onChangeText={(v) => {
+              setSearchQuery(v);
+              if (voiceError) setVoiceError(null);
+            }}
+            placeholder={isListening ? tr('Listening…', 'ऐकत आहे…') : tr('Name or house number', 'नाव किंवा घर क्रमांक')}
             placeholderTextColor={color.faint}
-            accessibilityLabel={tr('खोजें', 'शोधा', 'Search')}
+            accessibilityLabel={tr('Search', 'शोधा')}
           />
-          {searchQuery ? <IconButton icon={X} label={tr('साफ़ करें', 'साफ करा', 'Clear')} onPress={() => setSearchQuery('')} /> : null}
-          <IconButton icon={Mic} tone="accent" filled={isListening} label={tr('बोलकर खोजें', 'बोलून शोधा', 'Search by voice')} onPress={startVoiceSearch} />
+          {searchQuery ? <IconButton icon={X} label={tr('Clear', 'साफ करा')} onPress={() => setSearchQuery('')} /> : null}
+          <IconButton
+            icon={isListening ? Square : Mic}
+            tone={isListening ? 'red' : 'accent'}
+            filled={isListening}
+            label={isListening ? tr('Stop voice search', 'व्हॉइस शोध थांबवा') : tr('Search by voice', 'बोलून शोधा')}
+            onPress={startVoiceSearch}
+          />
         </View>
+        {voiceError ? (
+          <Text style={[text.caption, { color: color.redText, fontWeight: '700' }]} accessibilityLiveRegion="polite">
+            {voiceError}
+          </Text>
+        ) : null}
 
         <View style={styles.filterRow}>
           <View style={styles.flex}>
@@ -259,17 +305,17 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
               value={filter}
               onChange={setFilter}
               options={[
-                { key: 'all', label: tr('सभी', 'सर्व', 'All'), count: families.length },
-                { key: 'due', label: tr('देय', 'देय', 'Due'), count: counts.due, tone: 'amber' },
-                { key: 'visited', label: tr('पूर्ण', 'पूर्ण', 'Done'), count: counts.visited, tone: 'green' },
-                { key: 'new', label: tr('नए', 'नवीन', 'New'), count: counts.fresh, tone: 'neutral' },
+                { key: 'all', label: tr('All', 'सर्व'), count: families.length },
+                { key: 'due', label: tr('Due', 'देय'), count: counts.due, tone: 'amber' },
+                { key: 'visited', label: tr('Done', 'पूर्ण'), count: counts.visited, tone: 'green' },
+                { key: 'new', label: tr('New', 'नवीन'), count: counts.fresh, tone: 'neutral' },
               ]}
             />
           </View>
           <Pressable
             onPress={() => setShowAddModal(true)}
             accessibilityRole="button"
-            accessibilityLabel={tr('नया परिवार', 'नवीन कुटुंब', 'New family')}
+            accessibilityLabel={tr('New family', 'नवीन कुटुंब')}
             style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
           >
             <Plus size={24} color={color.white} strokeWidth={2.4} />
@@ -292,10 +338,10 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             <EmptyState
               icon={searchQuery ? Search : HousePlus}
               tone={searchQuery ? 'neutral' : 'accent'}
-              title={searchQuery ? tr('कोई परिवार नहीं मिला', 'कुटुंब सापडले नाही', 'No family found') : tr('अभी कोई परिवार नहीं', 'अद्याप कुटुंब नाही', 'No families yet')}
+              title={searchQuery ? tr('No matching family found', 'कुटुंब सापडले नाही') : tr('No families yet', 'अद्याप कुटुंब नोंदवलेले नाही')}
               action={
                 searchQuery ? undefined : (
-                  <Button label={tr('नया परिवार', 'नवीन कुटुंब', 'New family')} icon={Plus} full={false} onPress={() => setShowAddModal(true)} />
+                  <Button label={tr('New family', 'नवीन कुटुंब')} icon={Plus} full={false} onPress={() => setShowAddModal(true)} />
                 )
               }
             />
@@ -305,31 +351,31 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
 
       {/* New family form */}
       <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={closeForm}>
-        <Pressable style={styles.scrim} onPress={closeForm} accessibilityLabel={tr('बंद करें', 'बंद करा', 'Close')} />
+        <Pressable style={styles.scrim} onPress={closeForm} accessibilityLabel={tr('Close', 'बंद करा')} />
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.sheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <Text style={text.title}>{tr('नया परिवार', 'नवीन कुटुंब', 'New family')}</Text>
-              <IconButton icon={X} label={tr('बंद करें', 'बंद करा', 'Close')} onPress={closeForm} />
+              <Text style={text.title}>{tr('New family', 'नवीन कुटुंब')}</Text>
+              <IconButton icon={X} label={tr('Close', 'बंद करा')} onPress={closeForm} />
             </View>
             <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-              <Field label={tr('मुखिया का नाम', 'कुटुंबप्रमुखाचे नाव', 'Head of family name')} voice="name" value={newHeadName} onChangeText={(v) => { setNewHeadName(v); setFormError(null); }} autoFocus />
-              <Field label={tr('घर नंबर', 'घर क्रमांक', 'House number')} voice="house" value={newHouseNo} onChangeText={(v) => { setNewHouseNo(v.replace(/[^0-9A-Za-z/-]/g, '')); setFormError(null); }} keyboardType="number-pad" maxLength={6} />
+              <Field label={tr('Head of family name', 'कुटुंबप्रमुखाचे नाव')} voice="name" value={newHeadName} onChangeText={(v) => { setNewHeadName(v); setFormError(null); }} autoFocus />
+              <Field label={tr('House number', 'घर क्रमांक')} voice="house" value={newHouseNo} onChangeText={(v) => { setNewHouseNo(v.replace(/[^0-9A-Za-z/-]/g, '')); setFormError(null); }} keyboardType="number-pad" maxLength={6} />
               <Field
-                label={tr('मोबाइल (वैकल्पिक)', 'मोबाईल (ऐच्छिक)', 'Mobile (optional)')} voice="phone"
+                label={tr('Mobile (optional)', 'मोबाईल (ऐच्छिक)')} voice="phone"
                 value={newPhone}
                 onChangeText={(v) => { setNewPhone(v.replace(/[^0-9]/g, '')); setFormError(null); }}
                 keyboardType="phone-pad"
                 maxLength={10}
-                helper={tr('सभी सदस्य यही नंबर उपयोग करेंगे', 'सर्व सदस्य हाच क्रमांक वापरतील', 'All members will use this number')}
+                helper={tr('All members will use this number', 'सर्व सदस्य हाच क्रमांक वापरतील')}
               />
               {formError ? (
                 <Card tone="red">
                   <Text style={[text.label, { color: color.redText }]}>{formError}</Text>
                 </Card>
               ) : null}
-              <Button label={tr('सहेजें', 'जतन करा', 'Save')} icon={HousePlus} loading={saving} onPress={handleCreateFamily} />
+              <Button label={tr('Save', 'जतन करा')} icon={HousePlus} loading={saving} onPress={handleCreateFamily} />
             </ScrollView>
           </View>
         </KeyboardAvoidingView>

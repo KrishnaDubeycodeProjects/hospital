@@ -164,7 +164,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         return {
           success: false,
           mode: 'OFFLINE_QUEUED',
-          message: languageRef.current === 'mr' ? 'लॉगिननंतर सिंक होईल' : languageRef.current === 'en' ? 'Will sync after login' : 'लॉगिन के बाद सिंक होगा',
+          message: languageRef.current === 'mr' ? 'लॉगिननंतर सिंक होईल' : 'Will sync after login',
           syncedCount: 0,
         };
       }
@@ -292,14 +292,14 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   ): Promise<FamilyUnit> => {
     const created = await OfflineStorageService.saveFamily(family);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
     return created;
   };
 
   const deleteFamily = async (id: string): Promise<void> => {
     await OfflineStorageService.deleteFamily(id);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
   };
 
   const addMember = async (
@@ -307,14 +307,14 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   ): Promise<FamilyMember> => {
     const created = await OfflineStorageService.saveMember(member);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
     return created;
   };
 
   const deleteMember = async (memberId: string): Promise<void> => {
     await OfflineStorageService.deleteMember(memberId);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
   };
 
   const submitSurvey = async (
@@ -322,14 +322,14 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   ): Promise<SurveyResponse> => {
     const created = await OfflineStorageService.saveSurveyResponse(survey);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
     return created;
   };
 
   const toggleFollowUp = async (id: string) => {
     await OfflineStorageService.toggleFollowUp(id);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
   };
 
   const simulateMissedReferral = async (
@@ -360,7 +360,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   ) => {
     await OfflineStorageService.updateVaccineStatus(childMemberId, vaccineName, status);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
   };
 
   const saveMeeting = async (
@@ -368,7 +368,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   ): Promise<AshaMeetingRecord> => {
     const created = await OfflineStorageService.saveMeeting(meeting);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
     return created;
   };
 
@@ -395,7 +395,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!existingFamily) return;
 
     const intervalDays = priority === '7days' ? 7 : priority === '15days' ? 15 : 30;
-    const priorityLabel = priority === '7days' ? 'गंभीर (Severe)' : priority === '15days' ? 'मध्यम (Medium)' : 'सामान्य (Normal)';
+    const priorityLabel = priority === '7days' ? 'Urgent (7 days)' : priority === '15days' ? 'Moderate (14 days)' : 'Routine (30 days)';
     const nextDateFormatted = new Date(Date.now() + intervalDays * 86400000).toISOString().split('T')[0];
 
     const updated: FamilyUnit = {
@@ -403,13 +403,13 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       status: 'visited',
       visitIntervalDays: intervalDays,
       nextVisitDate: nextDateFormatted,
-      lastVisitedAt: 'आज (Today)',
+      lastVisitedAt: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
       updatedAt: new Date().toISOString(),
     };
 
     await OfflineStorageService.saveFamily(updated);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
   };
 
   const createReferralToCho = async (params: {
@@ -428,14 +428,14 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   }) => {
     const task = await OfflineStorageService.createReferralToCho(params);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
     return task;
   };
 
   const approveReferralByCho = async (taskId: string, advice?: string) => {
     const updated = await OfflineStorageService.approveReferralByCho(taskId, advice);
     await refreshData();
-    syncIfOnline().catch(() => {});
+    syncIfOnline().catch(() => { });
     return updated;
   };
 

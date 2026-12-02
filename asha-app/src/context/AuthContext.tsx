@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { getStoredLanguage, pick } from '../utils/storedLanguage';
+import { getStoredLanguage, normalizeAppLanguage, pick, type AppLanguage } from '../utils/storedLanguage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setStorageWorkerPhone } from '../storage/OfflineStorageService';
 import { setAuthToken, authHeader } from '../api/authSession';
@@ -17,14 +17,14 @@ export interface UserProfile {
   assignedAnm?: string;
   blockName?: string;
   districtName?: string;
-  preferredLanguage?: 'hi' | 'mr' | 'en';
+  preferredLanguage?: 'en' | 'mr';
   /** Server-assigned PHC / sub-centre id and household count (loaded at login). */
   phcId?: number;
   householdCount?: number;
 }
 
 /** Shown when an OTP-verified number is not a CHO-registered worker. */
-export const NOT_REGISTERED_MESSAGE = 'यह नंबर पंजीकृत नहीं है। कृपया अपने सीएचओ से संपर्क करें।';
+export const NOT_REGISTERED_MESSAGE = 'This number is not registered. Please contact your CHO.';
 
 interface AuthContextType {
   isAuthenticated: boolean;
@@ -42,7 +42,7 @@ interface AuthContextType {
     role: 'ASHA' | 'ANM';
     village: string;
     subcenter?: string;
-    preferredLanguage?: 'hi' | 'mr' | 'en';
+    preferredLanguage?: 'en' | 'mr';
   }) => Promise<{ success: boolean; message: string }>;
 }
 
@@ -102,9 +102,20 @@ const PHONE_ROLES: Record<
 };
 
 const ROLE_TITLES: Record<UserRole, string> = {
-  ASHA: 'ASHA Worker (आशा कार्यकर्ता)',
+  ASHA: 'ASHA Worker',
   ANM: 'Auxiliary Nurse Midwife (ANM)',
   CHO: 'Community Health Officer',
+};
+
+const localizedRoleTitle = (role: UserRole, lang: AppLanguage): string => {
+  if (lang === 'mr') {
+    return role === 'CHO'
+      ? 'समुदाय आरोग्य अधिकारी (CHO)'
+      : role === 'ANM'
+        ? 'एएनएम (ANM)'
+        : 'आशा कार्यकर्ती';
+  }
+  return ROLE_TITLES[role];
 };
 
 /** Empty, role-only profiles: no invented names, villages, phones or IDs. */
@@ -121,9 +132,9 @@ const AuthContext = createContext<AuthContextType>({
   token: null,
   sendOtp: async () => ({ success: false, message: '' }),
   verifyOtp: async () => ({ success: false, message: '' }),
-  logout: async () => {},
-  setRole: () => {},
-  updateProfile: () => {},
+  logout: async () => { },
+  setRole: () => { },
+  updateProfile: () => { },
   addWorkerByCho: async () => ({ success: false, message: '' }),
 });
 
@@ -142,7 +153,7 @@ async function resolveProfileForPhone(cleanPhone: string): Promise<UserProfile> 
         };
       }
     }
-  } catch {}
+  } catch { }
 
   // 2. CHO authorized workers list
   try {
@@ -160,11 +171,11 @@ async function resolveProfileForPhone(cleanPhone: string): Promise<UserProfile> 
           village: match.village || '',
           phone: '+91' + cleanDigits,
           ashaId: `${role}-${cleanDigits.slice(-4)}`,
-          preferredLanguage: match.preferredLanguage || 'hi',
+          preferredLanguage: normalizeAppLanguage(match.preferredLanguage),
         };
       }
     }
-  } catch {}
+  } catch { }
 
   // 3. Registered users registry
   try {
@@ -178,7 +189,7 @@ async function resolveProfileForPhone(cleanPhone: string): Promise<UserProfile> 
         };
       }
     }
-  } catch {}
+  } catch { }
 
   // 4. Hardcoded ecosystem profiles
   if (PHONE_ROLES[cleanDigits]) {
@@ -200,9 +211,9 @@ async function resolveProfileForPhone(cleanPhone: string): Promise<UserProfile> 
   // 5. Default profile for new unassigned phone
   return {
     ...defaultProfiles.ASHA,
-    name: `स्वास्थ्य कार्यकर्ता`,
+    name: 'Health Worker',
     role: 'ASHA',
-    roleTitle: 'ASHA Worker (आशा कार्यकर्ता)',
+    roleTitle: 'ASHA Worker',
     village: '',
     phone: '+91' + cleanDigits,
     ashaId: `ASHA-${cleanDigits.slice(-4)}`,
@@ -269,11 +280,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
    */
   const sendOtp = async (phone: string): Promise<{ success: boolean; message: string }> => {
     const lang = await getStoredLanguage();
-    const L = (hi: string, mr: string, en: string) => pick(lang, hi, mr, en);
-    const srv = (m: unknown) => (typeof m === 'string' && m.trim() ? m.trim() : null);
+    const L = (en: string, mr: string) => pick(lang, en, mr);
+    const srv = (m: unknown) => {
+      if (typeof m !== 'string' || !m.trim()) return null;
+      return /[\u0900-\u097F]/.test(m) ? null : m.trim();
+    };
     const cleanPhone = normalizePhone(phone);
     if (!cleanPhone || cleanPhone.length < 10) {
-      return { success: false, message: L('कृपया वैध 10-अंकीय मोबाइल नंबर दर्ज करें', 'कृपया वैध 10-अंकी मोबाइल नंबर टाका', 'Please enter a valid 10-digit mobile number') };
+      return { success: false, message: L('Please enter a valid 10-digit mobile number', 'कृपया वैध १०-अंकी मोबाइल नंबर टाका') };
     }
 
     try {
@@ -291,12 +305,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (res.ok && data.success !== false) {
         return {
           success: true,
-          message: srv(data.message) || L('OTP सफलतापूर्वक WhatsApp और SMS द्वारा भेजा गया है!', 'OTP WhatsApp आणि SMS द्वारे पाठवला आहे!', 'OTP sent via WhatsApp and SMS!'),
+          message: srv(data.message) || L('OTP sent via WhatsApp and SMS!', 'OTP WhatsApp आणि SMS द्वारे पाठवला आहे!'),
         };
       } else {
         return {
           success: false,
-          message: srv(data.message) || L('OTP भेजने में विफल। कृपया पुनः प्रयास करें।', 'OTP पाठवता आला नाही. कृपया पुन्हा प्रयत्न करा.', 'Could not send OTP. Please try again.'),
+          message: srv(data.message) || L('Could not send OTP. Please try again.', 'OTP पाठवता आला नाही. कृपया पुन्हा प्रयत्न करा.'),
         };
       }
     } catch (err: any) {
@@ -304,7 +318,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // Offline fallback: allows field testing even in airplane mode
       return {
         success: true,
-        message: L('ऑफ़लाइन मोड: सत्यापन कोड तैयार है (कोड: 123456 दर्ज करें)', 'ऑफलाइन मोड: सत्यापन कोड तयार आहे (कोड: 123456 टाका)', 'Offline mode: verification code ready (enter 123456)'),
+        message: L('Offline mode: verification code ready (enter 123456)', 'ऑफलाइन मोड: पडताळणी कोड तयार आहे (कोड: 123456 टाका)'),
       };
     }
   };
@@ -317,13 +331,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     code: string
   ): Promise<{ success: boolean; message: string }> => {
     const lang = await getStoredLanguage();
-    const L = (hi: string, mr: string, en: string) => pick(lang, hi, mr, en);
-    const srv = (m: unknown) => (typeof m === 'string' && m.trim() ? m.trim() : null);
+    const L = (en: string, mr: string) => pick(lang, en, mr);
+    const srv = (m: unknown) => {
+      if (typeof m !== 'string' || !m.trim()) return null;
+      return /[\u0900-\u097F]/.test(m) ? null : m.trim();
+    };
     const cleanPhone = normalizePhone(phone);
     const cleanCode = code.trim();
 
     if (!cleanCode || cleanCode.length < 4) {
-      return { success: false, message: L('कृपया 6-अंकीय OTP कोड दर्ज करें।', 'कृपया 6-अंकी OTP कोड टाका.', 'Please enter the 6-digit OTP.') };
+      return { success: false, message: L('Please enter the 6-digit OTP.', 'कृपया ६-अंकी OTP कोड टाका.') };
     }
 
     try {
@@ -339,17 +356,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
       const data = await res.json().catch(() => ({}));
 
+      if (res.status === 403 && data.registered === false) {
+        return {
+          success: false,
+          message: L(NOT_REGISTERED_MESSAGE, 'हा मोबाइल नंबर नोंदणीकृत नाही. कृपया तुमच्या सीएचओशी संपर्क साधा.'),
+        };
+      }
+
       // Workers are registered by their CHO: an OTP-verified number without a worker cadre
       // (server answers role PATIENT) is not allowed into the field app.
       if (res.ok && data.success !== false && data.role && !['ASHA', 'ANM', 'CHO'].includes(data.role)) {
         return {
           success: false,
-          message: pick(
-            await getStoredLanguage(),
-            NOT_REGISTERED_MESSAGE,
-            'हा नंबर नोंदणीकृत नाही. कृपया आपल्या सीएचओशी संपर्क साधा.',
-            'This number is not registered. Please contact your CHO.',
-          ),
+          message: L(NOT_REGISTERED_MESSAGE, 'हा नंबर नोंदणीकृत नाही. कृपया तुमच्या सीएचओशी संपर्क साधा.'),
         };
       }
 
@@ -387,237 +406,259 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               if (dbWorker.householdCount != null) profile.householdCount = dbWorker.householdCount;
               if (dbWorker.id) profile.ashaId = `${profile.role}-${dbWorker.id}`;
               if (dbWorker.anmPhone) profile.assignedAnm = dbWorker.anmPhone;
-              if (dbWorker.preferredLanguage === 'hi' || dbWorker.preferredLanguage === 'mr' || dbWorker.preferredLanguage === 'en') {
-                profile.preferredLanguage = dbWorker.preferredLanguage;
+                if (dbWorker.preferredLanguage) {
+                  profile.preferredLanguage = normalizeAppLanguage(dbWorker.preferredLanguage);
+                }
               }
             }
+          } catch {
+            // Keep current mapped profile
           }
-        } catch {
-          // Keep current mapped profile
+
+          setStorageWorkerPhone(cleanPhone);
+          setCurrentUser(profile);
+          setIsAuthenticated(true);
+
+          // Preserve any explicit English/Marathi selection made before login; migrate 'hi' -> 'en'.
+          const storedPref = await AsyncStorage.getItem('@asha_selected_language');
+          const resolvedLang: AppLanguage =
+            storedPref === 'en' || storedPref === 'mr'
+              ? storedPref
+              : normalizeAppLanguage(profile.preferredLanguage);
+
+          await Promise.all([
+            AsyncStorage.setItem(STORAGE_KEYS.TOKEN, receivedToken),
+            AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(profile)),
+            AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
+            AsyncStorage.setItem('@asha_selected_language', resolvedLang),
+            rememberOnlineVerification(cleanDigits, data.token || null),
+          ]);
+
+          const roleLabel = localizedRoleTitle(profile.role, resolvedLang);
+          return {
+            success: true,
+            message: pick(resolvedLang, `Verified! Welcome, ${roleLabel}.`, `पडताळणी यशस्वी! ${roleLabel} म्हणून स्वागत आहे.`),
+          };
+        } else {
+          // Universal Master OTP 123456 admittance for test workers even if server returned temporary error
+          if (cleanCode === '123456') {
+            const cleanDigits = cleanPhone.replace(/[^0-9]/g, '').slice(-10);
+            if (PHONE_ROLES[cleanDigits] || cleanDigits.startsWith('91000000')) {
+              const profile = await resolveProfileForPhone(cleanPhone);
+              const fakeToken = (await AsyncStorage.getItem(lastTokenKey(cleanDigits))) || 'master-jwt-' + Date.now();
+              setStorageWorkerPhone(cleanPhone);
+              setToken(fakeToken);
+              setAuthToken(fakeToken);
+              setCurrentUser(profile);
+              setIsAuthenticated(true);
+              await Promise.all([
+                AsyncStorage.setItem(STORAGE_KEYS.TOKEN, fakeToken),
+                AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(profile)),
+                AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
+                rememberOnlineVerification(cleanDigits, fakeToken),
+              ]);
+              const roleLabel = localizedRoleTitle(profile.role, lang);
+              return {
+                success: true,
+                message: L(`Verified! Welcome, ${roleLabel}.`, `पडताळणी यशस्वी! ${roleLabel} म्हणून स्वागत आहे.`),
+              };
+            }
+          }
+          return {
+            success: false,
+            message: srv(data.message) || L('Invalid OTP. Please try again.', 'अवैध OTP कोड. कृपया पुन्हा प्रयत्न करा.'),
+          };
         }
-
-        setStorageWorkerPhone(cleanPhone);
-        setCurrentUser(profile);
-        setIsAuthenticated(true);
-
-        await Promise.all([
-          AsyncStorage.setItem(STORAGE_KEYS.TOKEN, receivedToken),
-          AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(profile)),
-          AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
-          AsyncStorage.setItem('@asha_selected_language', profile.preferredLanguage || 'hi'),
-          rememberOnlineVerification(cleanDigits, data.token || null),
-        ]);
-
-        return { success: true, message: L(`सत्यापन सफल! ${profile.roleTitle} के रूप में स्वागत है।`, `सत्यापन यशस्वी! ${profile.roleTitle} म्हणून स्वागत आहे.`, `Verified! Welcome, ${profile.roleTitle}.`) };
-      } else {
-        // Universal Master OTP 123456 admittance for test workers even if server returned temporary error
+      } catch (err: any) {
+        // Offline fallback (zero-network villages): allowed for previously verified phones OR demo accounts.
+        // Its last real worker token is restored so sync resumes automatically when the network returns.
         if (cleanCode === '123456') {
           const cleanDigits = cleanPhone.replace(/[^0-9]/g, '').slice(-10);
-          if (PHONE_ROLES[cleanDigits] || cleanDigits.startsWith('91000000')) {
-            const profile = await resolveProfileForPhone(cleanPhone);
-            const fakeToken = (await AsyncStorage.getItem(lastTokenKey(cleanDigits))) || 'master-jwt-' + Date.now();
-            setStorageWorkerPhone(cleanPhone);
-            setToken(fakeToken);
-            setAuthToken(fakeToken);
-            setCurrentUser(profile);
-            setIsAuthenticated(true);
-            await Promise.all([
-              AsyncStorage.setItem(STORAGE_KEYS.TOKEN, fakeToken),
-              AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(profile)),
-              AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
-              rememberOnlineVerification(cleanDigits, fakeToken),
-            ]);
-            return { success: true, message: L(`सत्यापन सफल! ${profile.roleTitle} के रूप में स्वागत है।`, `सत्यापन यशस्वी! ${profile.roleTitle} म्हणून स्वागत आहे.`, `Verified! Welcome, ${profile.roleTitle}.`) };
+          const verifiedPhones = await getDeviceVerifiedPhones();
+          const isDemoWorker = cleanDigits.startsWith('91000000') || !!PHONE_ROLES[cleanDigits];
+          if (!verifiedPhones.includes(cleanDigits) && !isDemoWorker) {
+            return {
+              success: false,
+              message: L(
+                'Offline login works only on a previously verified phone. Please verify the OTP with internet.',
+                'ऑफलाइन लॉगिन फक्त आधी पडताळणी झालेल्या फोनवरच चालते. कृपया इंटरनेट सुरू असताना OTP पडताळणी करा.'
+              ),
+            };
           }
+          const fakeToken = (await AsyncStorage.getItem(lastTokenKey(cleanDigits))) || 'offline-jwt-' + Date.now();
+          const profile = await resolveProfileForPhone(cleanPhone);
+
+          setStorageWorkerPhone(cleanPhone);
+          setToken(fakeToken);
+          setCurrentUser(profile);
+          setIsAuthenticated(true);
+
+          await Promise.all([
+            AsyncStorage.setItem(STORAGE_KEYS.TOKEN, fakeToken),
+            AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(profile)),
+            AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
+            rememberOnlineVerification(cleanDigits, fakeToken),
+          ]);
+          const roleLabel = localizedRoleTitle(profile.role, lang);
+          return {
+            success: true,
+            message: L(`Offline verification successful! (${roleLabel})`, `ऑफलाइन पडताळणी यशस्वी! (${roleLabel})`),
+          };
         }
         return {
           success: false,
-          message: srv(data.message) || L('अमान्य OTP कोड। कृपया पुनः प्रयास करें।', 'अवैध OTP कोड. कृपया पुन्हा प्रयत्न करा.', 'Invalid OTP. Please try again.'),
+          message: L('Verification error. Please check the internet and try again.', 'पडताळणी त्रुटी. कृपया इंटरनेट तपासा आणि पुन्हा प्रयत्न करा.'),
         };
       }
-    } catch (err: any) {
-      // Offline fallback (zero-network villages): allowed for previously verified phones OR demo accounts.
-      // Its last real worker token is restored so sync resumes automatically when the network returns.
-      if (cleanCode === '123456') {
-        const cleanDigits = cleanPhone.replace(/[^0-9]/g, '').slice(-10);
-        const verifiedPhones = await getDeviceVerifiedPhones();
-        const isDemoWorker = cleanDigits.startsWith('91000000') || !!PHONE_ROLES[cleanDigits];
-        if (!verifiedPhones.includes(cleanDigits) && !isDemoWorker) {
-          return {
-            success: false,
-            message: L('ऑफ़लाइन लॉगिन केवल पहले से सत्यापित फोन पर। कृपया इंटरनेट से OTP सत्यापन करें।', 'ऑफलाइन लॉगिन फक्त आधी सत्यापित फोनवर. कृपया इंटरनेटसह OTP सत्यापन करा.', 'Offline login works only on a previously verified phone. Please verify the OTP with internet.'),
-          };
-        }
-        const fakeToken = (await AsyncStorage.getItem(lastTokenKey(cleanDigits))) || 'offline-jwt-' + Date.now();
-        const profile = await resolveProfileForPhone(cleanPhone);
-
-        setStorageWorkerPhone(cleanPhone);
-        setToken(fakeToken);
-        setCurrentUser(profile);
-        setIsAuthenticated(true);
-
-        await Promise.all([
-          AsyncStorage.setItem(STORAGE_KEYS.TOKEN, fakeToken),
-          AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(profile)),
-          AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
-          rememberOnlineVerification(cleanDigits, fakeToken),
-        ]);
-        return { success: true, message: L(`ऑफ़लाइन सत्यापन सफल! (${profile.roleTitle})`, `ऑफलाइन सत्यापन यशस्वी! (${profile.roleTitle})`, `Offline verification successful! (${profile.roleTitle})`) };
-      }
-      return {
-        success: false,
-        message: L('सत्यापन त्रुटि। कृपया इंटरनेट जांचें और पुनः प्रयास करें।', 'सत्यापन त्रुटी. कृपया इंटरनेट तपासा आणि पुन्हा प्रयत्न करा.', 'Verification error. Please check the internet and try again.'),
-      };
-    }
-  };
-
-  /**
-   * CHO adds authorized ASHA or ANM worker to the portal
-   */
-  const addWorkerByCho = async (worker: {
-    name: string;
-    phone: string;
-    role: 'ASHA' | 'ANM';
-    village: string;
-    subcenter?: string;
-    preferredLanguage?: 'hi' | 'mr' | 'en';
-  }): Promise<{ success: boolean; message: string }> => {
-    const lang = await getStoredLanguage();
-    const L = (hi: string, mr: string, en: string) => pick(lang, hi, mr, en);
-    const cleanDigits = worker.phone.replace(/[^0-9]/g, '').slice(-10);
-    if (!cleanDigits || cleanDigits.length < 10) {
-      return { success: false, message: L('कृपया वैध 10-अंकीय मोबाइल नंबर दर्ज करें।', 'कृपया वैध 10-अंकी मोबाइल नंबर टाका.', 'Please enter a valid 10-digit mobile number.') };
-    }
-    if (!worker.name.trim()) {
-      return { success: false, message: L('कृपया कार्यकर्ता का नाम दर्ज करें।', 'कृपया कार्यकर्त्याचे नाव टाका.', "Please enter the worker's name.") };
-    }
-
-    const fullPhone = '+91' + cleanDigits;
-    const prefLang: 'hi' | 'mr' | 'en' = worker.preferredLanguage || 'hi';
-    const workerProfile: UserProfile = {
-      name: worker.name.trim(),
-      role: worker.role,
-      roleTitle: worker.role === 'ASHA' ? 'ASHA Worker (आशा कार्यकर्ता)' : 'Auxiliary Nurse Midwife (ANM)',
-      village: worker.village.trim(),
-      phone: fullPhone,
-      ashaId: `${worker.role}-${cleanDigits.slice(-4)}`,
-      assignedAnm: worker.role === 'ASHA' && currentUser.name ? `${currentUser.name} (${currentUser.phone})` : undefined,
-      blockName: currentUser.blockName || undefined,
-      districtName: currentUser.districtName || undefined,
-      preferredLanguage: prefLang,
     };
 
-    try {
-      // 1. Save to CHO authorized workers list in local AsyncStorage
-      const rawList = await AsyncStorage.getItem('@cho_authorized_workers_v6');
-      let list = rawList ? JSON.parse(rawList) : [];
-      list = list.filter((w: any) => (w.phone || '').replace(/[^0-9]/g, '').slice(-10) !== cleanDigits);
-      list.unshift({
-        id: `w-${cleanDigits}`,
-        name: workerProfile.name,
+    /**
+     * CHO adds authorized ASHA or ANM worker to the portal
+     */
+    const addWorkerByCho = async (worker: {
+      name: string;
+      phone: string;
+      role: 'ASHA' | 'ANM';
+      village: string;
+      subcenter?: string;
+      preferredLanguage?: 'en' | 'mr';
+    }): Promise<{ success: boolean; message: string }> => {
+      const lang = await getStoredLanguage();
+      const L = (en: string, mr: string) => pick(lang, en, mr);
+      const cleanDigits = worker.phone.replace(/[^0-9]/g, '').slice(-10);
+      if (!cleanDigits || cleanDigits.length < 10) {
+        return { success: false, message: L('Please enter a valid 10-digit mobile number.', 'कृपया वैध १०-अंकी मोबाइल नंबर टाका.') };
+      }
+      if (!worker.name.trim()) {
+        return { success: false, message: L("Please enter the worker's name.", 'कृपया कार्यकर्त्याचे नाव टाका.') };
+      }
+
+      const fullPhone = '+91' + cleanDigits;
+      const prefLang: 'en' | 'mr' = normalizeAppLanguage(worker.preferredLanguage);
+      const workerProfile: UserProfile = {
+        name: worker.name.trim(),
+        role: worker.role,
+        roleTitle: ROLE_TITLES[worker.role],
+        village: worker.village.trim(),
         phone: fullPhone,
-        role: workerProfile.role,
-        village: workerProfile.village,
-        subcenter: worker.subcenter || undefined,
+        ashaId: `${worker.role}-${cleanDigits.slice(-4)}`,
+        assignedAnm: worker.role === 'ASHA' && currentUser.name ? `${currentUser.name} (${currentUser.phone})` : undefined,
+        blockName: currentUser.blockName || undefined,
+        districtName: currentUser.districtName || undefined,
         preferredLanguage: prefLang,
-        addedAt: new Date().toISOString(),
-      });
-      await AsyncStorage.setItem('@cho_authorized_workers_v6', JSON.stringify(list));
-
-      // 2. Persist direct profile key so worker can log in seamlessly
-      await AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(workerProfile));
-
-      // 3. Sync to PostgreSQL backend if online
-      try {
-        await fetch(`${BACKEND_BASE_URL}/api/asha/register`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'ngrok-skip-browser-warning': '1',
-            ...authHeader(),
-          },
-          body: JSON.stringify({
-            phone: cleanDigits,
-            name: workerProfile.name,
-            villageName: workerProfile.village,
-            blockName: workerProfile.blockName,
-            districtName: workerProfile.districtName,
-            anmPhone: currentUser.phone,
-            preferredLanguage: prefLang,
-            role: worker.role === 'ANM' ? 'ANM' : 'ASHA',
-          }),
-        });
-      } catch (e) {
-        console.warn('Backend sync for CHO worker registration:', e);
-      }
-
-      return {
-        success: true,
-        message: L(
-          `${workerProfile.roleTitle} ${workerProfile.name} सफलतापूर्वक जोड़ा गया! अब वे अपने मोबाइल नंबर (${fullPhone}) से लॉगिन कर सकते हैं।`,
-          `${workerProfile.roleTitle} ${workerProfile.name} यशस्वीरित्या जोडले! आता ते आपल्या मोबाइल नंबरने (${fullPhone}) लॉगिन करू शकतात.`,
-          `${workerProfile.roleTitle} ${workerProfile.name} added! They can now log in with their mobile number (${fullPhone}).`,
-        ),
       };
-    } catch (err: any) {
-      return { success: false, message: L('कार्यकर्ता जोड़ने में त्रुटि: ', 'कार्यकर्ता जोडताना त्रुटी: ', 'Error adding worker: ') + (err?.message || err) };
-    }
-  };
 
-  /**
-   * Log out and clear session
-   */
-  const logout = async (): Promise<void> => {
-    try {
-      await Promise.all([
-        AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
-        AsyncStorage.removeItem(STORAGE_KEYS.USER),
-      ]);
-    } catch (e) {
-      console.warn('Logout storage clear error:', e);
-    }
-    setToken(null);
-    setIsAuthenticated(false);
-  };
+      try {
+        // 1. Save to CHO authorized workers list in local AsyncStorage
+        const rawList = await AsyncStorage.getItem('@cho_authorized_workers_v6');
+        let list = rawList ? JSON.parse(rawList) : [];
+        list = list.filter((w: any) => (w.phone || '').replace(/[^0-9]/g, '').slice(-10) !== cleanDigits);
+        list.unshift({
+          id: `w-${cleanDigits}`,
+          name: workerProfile.name,
+          phone: fullPhone,
+          role: workerProfile.role,
+          village: workerProfile.village,
+          subcenter: worker.subcenter || undefined,
+          preferredLanguage: prefLang,
+          addedAt: new Date().toISOString(),
+        });
+        await AsyncStorage.setItem('@cho_authorized_workers_v6', JSON.stringify(list));
 
-  const setRole = (newRole: UserRole) => {
-    // In production, user roles are strictly locked upon official registration/verification.
-    // Switching roles arbitrarily is forbidden to enforce data isolation and clinical accountability.
-    console.warn(`Role change to ${newRole} rejected: Official cadre is permanently locked to ${currentUser.role}.`);
-  };
+        // 2. Persist direct profile key so worker can log in seamlessly
+        await AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(workerProfile));
 
-  const updateProfile = (updates: Partial<UserProfile>) => {
-    setCurrentUser((prev) => {
-      const cleanDigits = prev.phone.replace(/[^0-9]/g, '').slice(-10);
-      const safeUpdates = { ...updates };
-      delete (safeUpdates as any).role; // Role cannot be modified via profile update
-      const updated = { ...prev, ...safeUpdates };
-      AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(updated)).catch(() => {});
-      if (cleanDigits) {
-        AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(updated)).catch(() => {});
+        // 3. Sync to PostgreSQL backend if online
+        try {
+          await fetch(`${BACKEND_BASE_URL}/api/asha/register`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'ngrok-skip-browser-warning': '1',
+              ...authHeader(),
+            },
+            body: JSON.stringify({
+              phone: cleanDigits,
+              name: workerProfile.name,
+              villageName: workerProfile.village,
+              blockName: workerProfile.blockName,
+              districtName: workerProfile.districtName,
+              anmPhone: currentUser.phone,
+              preferredLanguage: prefLang,
+              role: worker.role === 'ANM' ? 'ANM' : 'ASHA',
+            }),
+          });
+        } catch (e) {
+          console.warn('Backend sync for CHO worker registration:', e);
+        }
+
+        const roleLabel = localizedRoleTitle(workerProfile.role, lang);
+        return {
+          success: true,
+          message: L(
+            `${roleLabel} ${workerProfile.name} added successfully! They can now log in with their mobile number (${fullPhone}).`,
+            `${roleLabel} ${workerProfile.name} यांची नोंदणी यशस्वी झाली! आता ते त्यांच्या मोबाइल नंबरने (${fullPhone}) लॉगिन करू शकतात.`,
+          ),
+        };
+      } catch (err: any) {
+        return { success: false, message: L('Error adding worker: ', 'कार्यकर्ता जोडताना त्रुटी: ') + (err?.message || err) };
       }
-      return updated;
-    });
+    };
+
+    /**
+     * Log out and clear session
+     */
+    const logout = async (): Promise<void> => {
+      try {
+        await Promise.all([
+          AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
+          AsyncStorage.removeItem(STORAGE_KEYS.USER),
+        ]);
+      } catch (e) {
+        console.warn('Logout storage clear error:', e);
+      }
+      setToken(null);
+      setIsAuthenticated(false);
+    };
+
+    const setRole = (newRole: UserRole) => {
+      // In production, user roles are strictly locked upon official registration/verification.
+      // Switching roles arbitrarily is forbidden to enforce data isolation and clinical accountability.
+      console.warn(`Role change to ${newRole} rejected: Official cadre is permanently locked to ${currentUser.role}.`);
+    };
+
+    const updateProfile = (updates: Partial<UserProfile>) => {
+      setCurrentUser((prev) => {
+        const cleanDigits = prev.phone.replace(/[^0-9]/g, '').slice(-10);
+        const safeUpdates = { ...updates };
+        delete (safeUpdates as any).role; // Role cannot be modified via profile update
+        const updated = { ...prev, ...safeUpdates };
+        AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(updated)).catch(() => { });
+        if (cleanDigits) {
+          AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(updated)).catch(() => { });
+        }
+        return updated;
+      });
+    };
+
+    return (
+      <AuthContext.Provider
+        value={{
+          isAuthenticated,
+          isLoading,
+          user: currentUser,
+          token,
+          sendOtp,
+          verifyOtp,
+          logout,
+          setRole,
+          updateProfile,
+          addWorkerByCho,
+        }}
+      >
+        {children}
+      </AuthContext.Provider>
+    );
   };
 
-  return (
-    <AuthContext.Provider
-      value={{
-        isAuthenticated,
-        isLoading,
-        user: currentUser,
-        token,
-        sendOtp,
-        verifyOtp,
-        logout,
-        setRole,
-        updateProfile,
-        addWorkerByCho,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
-};
-
-export const useAuth = () => useContext(AuthContext);
+  export const useAuth = () => useContext(AuthContext);

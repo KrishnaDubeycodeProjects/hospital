@@ -1,15 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Volume2, VolumeX } from 'lucide-react-native';
 import { Colors } from '../theme/colors';
 import { useLanguage } from '../context/LanguageContext';
 import { SpeechEngine } from '../voice/speechEngine';
+import { emitVoiceNotice, getTtsDisabledMessage } from '../voice/voiceFeedback';
 
 export interface VoiceGuideBannerProps {
   sectionTitle?: string;
   sectionName?: string;
-  guideTextHi?: string;
-  explanationHi?: string;
   guideTextEn?: string;
   explanationEn?: string;
   guideTextMr?: string;
@@ -19,8 +18,6 @@ export interface VoiceGuideBannerProps {
 export const VoiceGuideBanner: React.FC<VoiceGuideBannerProps> = ({
   sectionTitle,
   sectionName,
-  guideTextHi,
-  explanationHi,
   guideTextEn,
   explanationEn,
   guideTextMr,
@@ -29,17 +26,14 @@ export const VoiceGuideBanner: React.FC<VoiceGuideBannerProps> = ({
   const { language, localeCode, ttsEnabled } = useLanguage();
   const [isSpeaking, setIsSpeaking] = useState(false);
 
-  const title = sectionTitle || sectionName || 'आवाज़ मार्गदर्शन';
-  const hiText = guideTextHi || explanationHi || '';
+  useEffect(() => () => SpeechEngine.stop(), []);
+
+  const defaultTitle = language === 'mr' ? 'आवाज मार्गदर्शन' : 'Voice Guide';
+  const title = sectionTitle || sectionName || defaultTitle;
   const enText = guideTextEn || explanationEn || '';
   const mrText = guideTextMr || explanationMr || '';
 
-  const spokenText =
-    language === 'hi'
-      ? hiText
-      : language === 'mr'
-      ? mrText
-      : enText;
+  const spokenText = language === 'mr' ? mrText || enText : enText;
 
   const handleToggleSpeak = () => {
     if (isSpeaking) {
@@ -47,7 +41,12 @@ export const VoiceGuideBanner: React.FC<VoiceGuideBannerProps> = ({
       setIsSpeaking(false);
       return;
     }
-    if (!ttsEnabled || !spokenText) return;
+    if (!spokenText) return;
+    if (!ttsEnabled) {
+      const msg = getTtsDisabledMessage(localeCode);
+      emitVoiceNotice(msg.title, msg.message, 'amber', true);
+      return;
+    }
     SpeechEngine.speak(
       spokenText,
       localeCode,
@@ -64,6 +63,12 @@ export const VoiceGuideBanner: React.FC<VoiceGuideBannerProps> = ({
         style={[styles.speakerBtn, isSpeaking && styles.speakerBtnSpeaking]}
         onPress={handleToggleSpeak}
         activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel={
+          isSpeaking
+            ? language === 'mr' ? 'आवाज थांबवा' : 'Stop voice guide'
+            : language === 'mr' ? 'आवाज मार्गदर्शन ऐका' : 'Listen to voice guide'
+        }
       >
         {isSpeaking ? (
           <VolumeX size={16} color="#FFFFFF" />

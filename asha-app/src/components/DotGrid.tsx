@@ -61,125 +61,125 @@ export const DotGrid: React.FC<DotGridProps> = ({ dots, onDotPress, selectedDotI
 
   const statusLabel = (s: HouseholdDot['status']) =>
     s === '7days'
-      ? tr('7 दिन', '7 दिवस', '7 days')
-      : s === '15days'
-      ? tr('15 दिन', '15 दिवस', '15 days')
-      : s === '30days'
-      ? tr('30 दिन', '30 दिवस', '30 days')
-      : s === 'visited'
-      ? tr('भेंट पूर्ण', 'भेट पूर्ण', 'Visit done')
-      : tr('जानकारी नहीं', 'माहिती नाही', 'No data');
+        ? tr('7 days', '७ दिवस')
+        : s === '15days'
+            ? tr('15 days', '१५ दिवस')
+            : s === '30days'
+                ? tr('30 days', '३० दिवस')
+                : s === 'visited'
+      ?tr('Visit done', 'भेट पूर्ण')
+      : tr('No data', 'माहिती नाही');
 
-  const legend: { tone: Tone; label: string }[] = [
-    { tone: 'red', label: tr('7 दिन', '7 दिवस', '7 days') },
-    { tone: 'amber', label: tr('15 दिन', '15 दिवस', '15 days') },
-    { tone: 'neutral', label: tr('30 दिन', '30 दिवस', '30 days') },
-    { tone: 'green', label: tr('भेंट पूर्ण', 'भेट पूर्ण', 'Visit done') },
-  ];
+const legend: { tone: Tone; label: string }[] = [
+  { tone: 'red', label: tr('7 days', '७ दिवस') },
+  { tone: 'amber', label: tr('15 days', '१५ दिवस') },
+  { tone: 'neutral', label: tr('30 days', '३० दिवस') },
+  { tone: 'green', label: tr('Visit done', 'भेट पूर्ण') },
+];
 
-  if (villageDots.length === 0) {
-    return (
-      <Card>
-        <Text style={[text.body, styles.center]}>{tr('अभी कोई घर नहीं', 'अद्याप घर नाही', 'No houses yet')}</Text>
-      </Card>
-    );
-  }
-
+if (villageDots.length === 0) {
   return (
-    <View style={styles.wrap}>
-      <Card>
-        <View style={styles.grid} accessibilityRole="list">
-          {villageDots.map((dot) => {
-            const tone = toneFor(dot.status);
-            const p = tonePalette(tone);
-            const selected = activeDot?.id === dot.id;
-            const filled = tone === 'red' || tone === 'amber' || tone === 'green';
-            return (
-              <Pressable
-                key={dot.id}
-                onPress={() => onDotPress(dot)}
-                accessibilityRole="button"
-                accessibilityLabel={`${tr('घर', 'घर', 'House')} ${dot.houseNo}, ${statusLabel(dot.status)}`}
-                accessibilityState={{ selected }}
-                style={({ pressed }) => [
-                  styles.cell,
-                  { backgroundColor: filled ? p.fg : color.lineSoft, borderColor: filled ? p.fg : color.line },
-                  selected && styles.cellSelected,
-                  pressed && styles.cellPressed,
-                ]}
-              >
-                <Text style={[styles.cellNo, { color: filled ? color.white : color.text }]}>{pad(dot.houseNo)}</Text>
-                <View style={styles.cellIcons}>
-                  {dot.sectionData?.pregnancy ? <Baby size={12} color={filled ? color.white : color.muted} strokeWidth={2} /> : null}
-                  {dot.sectionData?.child ? <Syringe size={12} color={filled ? color.white : color.muted} strokeWidth={2} /> : null}
-                  {dot.sectionData?.disease ? <HeartPulse size={12} color={filled ? color.white : color.muted} strokeWidth={2} /> : null}
-                </View>
-              </Pressable>
-            );
-          })}
+    <Card>
+      <Text style={[text.body, styles.center]}>{tr('No houses yet', 'अद्याप कोणतेही घर नाही')}</Text>
+    </Card>
+  );
+}
+
+return (
+  <View style={styles.wrap}>
+    <Card>
+      <View style={styles.grid} accessibilityRole="list">
+        {villageDots.map((dot) => {
+          const tone = toneFor(dot.status);
+          const p = tonePalette(tone);
+          const selected = activeDot?.id === dot.id;
+          const filled = tone === 'red' || tone === 'amber' || tone === 'green';
+          return (
+            <Pressable
+              key={dot.id}
+              onPress={() => onDotPress(dot)}
+              accessibilityRole="button"
+              accessibilityLabel={`${tr('House', 'घर')} ${dot.houseNo}, ${statusLabel(dot.status)}`}
+              accessibilityState={{ selected }}
+              style={({ pressed }) => [
+                styles.cell,
+                { backgroundColor: filled ? p.fg : color.lineSoft, borderColor: filled ? p.fg : color.line },
+                selected && styles.cellSelected,
+                pressed && styles.cellPressed,
+              ]}
+            >
+              <Text style={[styles.cellNo, { color: filled ? color.white : color.text }]}>{pad(dot.houseNo)}</Text>
+              <View style={styles.cellIcons}>
+                {dot.sectionData?.pregnancy ? <Baby size={12} color={filled ? color.white : color.muted} strokeWidth={2} /> : null}
+                {dot.sectionData?.child ? <Syringe size={12} color={filled ? color.white : color.muted} strokeWidth={2} /> : null}
+                {dot.sectionData?.disease ? <HeartPulse size={12} color={filled ? color.white : color.muted} strokeWidth={2} /> : null}
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View style={styles.legend}>
+        {legend.map((l) => (
+          <View key={l.tone} style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: l.tone === 'neutral' ? color.line : tonePalette(l.tone).fg }]} />
+            <Text style={text.micro}>{l.label}</Text>
+          </View>
+        ))}
+      </View>
+    </Card>
+
+    {activeDot ? (
+      <Card tone={toneFor(activeDot.status)}>
+        <View style={styles.headRow}>
+          <View style={[styles.houseBadge, { backgroundColor: tonePalette(toneFor(activeDot.status)).bg }]}>
+            <Text style={[text.display, { color: tonePalette(toneFor(activeDot.status)).text }]}>{pad(activeDot.houseNo)}</Text>
+          </View>
+          <View style={styles.headText}>
+            <Text style={text.heading} numberOfLines={1}>
+              {activeDot.familyName}
+            </Text>
+            <Text style={text.caption} numberOfLines={1}>
+              {[activeDot.villageName, `${activeDot.totalMembers} ${tr(activeDot.totalMembers === 1 ? 'Member' : 'Members', 'सदस्य')}`].filter(Boolean).join(' • ')}
+            </Text>
+            <StatusPill tone={toneFor(activeDot.status)} label={statusLabel(activeDot.status)} />
+          </View>
+          {activeDot.primaryPhone ? (
+            <IconButton
+              icon={Phone}
+              tone="accent"
+              filled
+              label={tr('Call', 'कॉल करा')}
+              onPress={() => Linking.openURL(`tel:${activeDot.primaryPhone}`)}
+            />
+          ) : null}
         </View>
 
-        <View style={styles.legend}>
-          {legend.map((l) => (
-            <View key={l.tone} style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: l.tone === 'neutral' ? color.line : tonePalette(l.tone).fg }]} />
-              <Text style={text.micro}>{l.label}</Text>
-            </View>
-          ))}
+        <View style={styles.flags}>
+          {activeDot.sectionData?.pregnancy ? <StatusPill tone="accent" icon={Baby} label={tr('Pregnant', 'गरोदर')} /> : null}
+          {activeDot.sectionData?.child ? <StatusPill tone="amber" icon={Syringe} label={tr('Infant', 'बाळ')} /> : null}
+          {activeDot.sectionData?.disease ? <StatusPill tone="red" icon={HeartPulse} label="NCD" /> : null}
+        </View>
+
+        <View style={styles.actions}>
+          <Button
+            label={tr('Open family', 'कुटुंब उघडा')}
+            icon={FolderOpen}
+            onPress={() => (onViewFamilyDetail ? onViewFamilyDetail(activeDot) : onDotPress(activeDot))}
+          />
+          {onMarkVisited && activeDot.familyUnitId && activeDot.status !== 'visited' ? (
+            <Button
+              label={tr('Visit done', 'भेट पूर्ण')}
+              icon={CircleCheck}
+              variant="secondary"
+              onPress={() => onMarkVisited(activeDot.familyUnitId as string)}
+            />
+          ) : null}
         </View>
       </Card>
-
-      {activeDot ? (
-        <Card tone={toneFor(activeDot.status)}>
-          <View style={styles.headRow}>
-            <View style={[styles.houseBadge, { backgroundColor: tonePalette(toneFor(activeDot.status)).bg }]}>
-              <Text style={[text.display, { color: tonePalette(toneFor(activeDot.status)).text }]}>{pad(activeDot.houseNo)}</Text>
-            </View>
-            <View style={styles.headText}>
-              <Text style={text.heading} numberOfLines={1}>
-                {activeDot.familyName}
-              </Text>
-              <Text style={text.caption} numberOfLines={1}>
-                {[activeDot.villageName, `${activeDot.totalMembers} ${tr('सदस्य', 'सदस्य', 'Members')}`].filter(Boolean).join(' • ')}
-              </Text>
-              <StatusPill tone={toneFor(activeDot.status)} label={statusLabel(activeDot.status)} />
-            </View>
-            {activeDot.primaryPhone ? (
-              <IconButton
-                icon={Phone}
-                tone="accent"
-                filled
-                label={tr('कॉल करें', 'कॉल करा', 'Call')}
-                onPress={() => Linking.openURL(`tel:${activeDot.primaryPhone}`)}
-              />
-            ) : null}
-          </View>
-
-          <View style={styles.flags}>
-            {activeDot.sectionData?.pregnancy ? <StatusPill tone="accent" icon={Baby} label={tr('गर्भवती', 'गरोदर', 'Pregnant')} /> : null}
-            {activeDot.sectionData?.child ? <StatusPill tone="amber" icon={Syringe} label={tr('शिशु', 'बाळ', 'Infant')} /> : null}
-            {activeDot.sectionData?.disease ? <StatusPill tone="red" icon={HeartPulse} label={tr('NCD', 'NCD', 'NCD')} /> : null}
-          </View>
-
-          <View style={styles.actions}>
-            <Button
-              label={tr('परिवार खोलें', 'कुटुंब उघडा', 'Open family')}
-              icon={FolderOpen}
-              onPress={() => (onViewFamilyDetail ? onViewFamilyDetail(activeDot) : onDotPress(activeDot))}
-            />
-            {onMarkVisited && activeDot.familyUnitId && activeDot.status !== 'visited' ? (
-              <Button
-                label={tr('भेंट पूर्ण', 'भेट पूर्ण', 'Visit done')}
-                icon={CircleCheck}
-                variant="secondary"
-                onPress={() => onMarkVisited(activeDot.familyUnitId as string)}
-              />
-            ) : null}
-          </View>
-        </Card>
-      ) : null}
-    </View>
-  );
+    ) : null}
+  </View>
+);
 };
 
 const styles = StyleSheet.create({

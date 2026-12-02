@@ -1,24 +1,18 @@
 import { useCallback } from 'react';
-import { useLanguage } from '../context/LanguageContext';
-import { TR_ENGLISH_DICT } from './trDictionary';
+import { LanguageCode, useLanguage } from '../context/LanguageContext';
 
 /**
- * Trilingual copy helper: `tr('हिंदी', 'मराठी', 'English')`.
+ * Bilingual text picker for non-hook modules (`clinicalSummary`, `formValidation`, etc.).
+ */
+export const pickLanguageText = (language: LanguageCode, en: string, mr: string): string =>
+  language === 'mr' ? mr : en;
+
+/**
+ * Bilingual copy helper: `tr('English', 'मराठी')`.
  * - 'mr' -> Marathi
- * - 'en' -> English (uses explicit `en`, or automatically translates via TR_ENGLISH_DICT)
- * - 'hi' -> Hindi
+ * - 'en' -> English (default and fallback)
  */
 export function useTr() {
   const { language } = useLanguage();
-  return useCallback(
-    (hi: string, mr: string, en?: string) => {
-      if (language === 'mr') return mr;
-      if (language === 'en') {
-        if (en && en.trim().length > 0) return en;
-        return TR_ENGLISH_DICT[hi] || TR_ENGLISH_DICT[mr] || hi;
-      }
-      return hi;
-    },
-    [language]
-  );
+  return useCallback((en: string, mr: string) => (language === 'mr' ? mr : en), [language]);
 }

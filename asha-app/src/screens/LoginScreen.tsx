@@ -2,7 +2,7 @@
  * Login — phone + OTP only. Workers are registered by their CHO; the profile loads from the
  * server after verification. Unregistered numbers get AuthContext's NOT_REGISTERED_MESSAGE.
  *
- * Rendered before LanguageProvider mounts, so the hi/mr/en choice is kept locally here and saved
+ * Rendered before LanguageProvider mounts, so the en/mr choice is kept locally here and saved
  * to the same storage key the LanguageProvider reads after login.
  */
 import React, { useEffect, useState } from 'react';
@@ -16,8 +16,8 @@ const LANGUAGE_STORAGE_KEY = '@asha_selected_language';
 
 export const LoginScreen: React.FC = () => {
   const { sendOtp, verifyOtp } = useAuth();
-  const [lang, setLang] = useState<'hi' | 'mr' | 'en'>('hi');
-  const tr = (hi: string, mr: string, en?: string) => (lang === 'mr' ? mr : lang === 'en' ? (en || hi) : hi);
+  const [lang, setLang] = useState<'en' | 'mr'>('en');
+  const tr = (en: string, mr: string) => (lang === 'mr' ? mr : en);
 
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
@@ -30,7 +30,12 @@ export const LoginScreen: React.FC = () => {
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
       .then((v) => {
-        if (v === 'hi' || v === 'mr' || v === 'en') setLang(v as any);
+        if (v === 'mr' || v === 'en') {
+          setLang(v);
+        } else if (v === 'hi') {
+          setLang('en');
+          AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, 'en').catch(() => {});
+        }
       })
       .catch(() => {});
   }, []);
@@ -41,7 +46,7 @@ export const LoginScreen: React.FC = () => {
     return () => clearTimeout(timer);
   }, [countdown]);
 
-  const switchLang = (next: 'hi' | 'mr' | 'en') => {
+  const switchLang = (next: 'en' | 'mr') => {
     setLang(next);
     AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, next).catch(() => {});
   };
@@ -51,7 +56,7 @@ export const LoginScreen: React.FC = () => {
   const handleSendOtp = async () => {
     setStatus(null);
     if (digits.length !== 10) {
-      setStatus({ type: 'error', text: tr('10 अंकों का मोबाइल नंबर डालें', '10 अंकी मोबाइल नंबर टाका', 'Enter 10-digit mobile number') });
+      setStatus({ type: 'error', text: tr('Enter a 10-digit mobile number', '10 अंकी मोबाइल नंबर टाका') });
       return;
     }
     setLoadingSend(true);
@@ -61,7 +66,7 @@ export const LoginScreen: React.FC = () => {
       setOtpSent(true);
       setOtp('');
       setCountdown(60);
-      setStatus({ type: 'success', text: tr('OTP भेजा गया', 'OTP पाठवला', 'OTP Sent successfully') });
+      setStatus({ type: 'success', text: tr('OTP sent successfully', 'OTP यशस्वीरित्या पाठवला') });
     } else {
       setStatus({ type: 'error', text: result.message });
     }
@@ -71,7 +76,7 @@ export const LoginScreen: React.FC = () => {
     if (loadingVerify) return;
     setStatus(null);
     if (code.replace(/[^0-9]/g, '').length < 6) {
-      setStatus({ type: 'error', text: tr('6 अंकों का OTP डालें', '6 अंकी OTP टाका', 'Enter 6-digit OTP') });
+      setStatus({ type: 'error', text: tr('Enter the 6-digit OTP', '6 अंकी OTP टाका') });
       return;
     }
     setLoadingVerify(true);
@@ -90,7 +95,7 @@ export const LoginScreen: React.FC = () => {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         {/* Language Selection */}
         <View style={styles.langRow} accessibilityRole="tablist">
-          {(['hi', 'mr', 'en'] as const).map((l) => (
+          {(['en', 'mr'] as const).map((l) => (
             <Pressable
               key={l}
               onPress={() => switchLang(l)}
@@ -99,7 +104,7 @@ export const LoginScreen: React.FC = () => {
               style={[styles.langChip, lang === l && styles.langChipActive]}
             >
               <Text style={[styles.langText, lang === l && styles.langTextActive]}>
-                {l === 'hi' ? 'हिंदी' : l === 'mr' ? 'मराठी' : 'English'}
+                {l === 'mr' ? 'मराठी' : 'English'}
               </Text>
             </Pressable>
           ))}
@@ -110,14 +115,14 @@ export const LoginScreen: React.FC = () => {
           <View style={styles.logoSquircle}>
             <Image source={logoSource} style={styles.logo} resizeMode="contain" />
           </View>
-          <Text style={text.title}>{tr('आरोग्य फ्लो', 'आरोग्य फ्लो', 'Aarogya Flow')}</Text>
-          <Text style={text.caption}>{tr('आशा • एएनएम • सीएचओ', 'आशा • एएनएम • सीएचओ', 'ASHA • ANM • CHO')}</Text>
+          <Text style={text.title}>{tr('Aarogya Flow', 'आरोग्य फ्लो')}</Text>
+          <Text style={text.caption}>{tr('ASHA • ANM • CHO', 'आशा • एएनएम • सीएचओ')}</Text>
         </View>
 
         <Card>
           <View style={styles.cardHead}>
             <IconBadge icon={otpSent ? MessageSquare : ShieldCheck} tone="accent" />
-            <Text style={text.heading}>{otpSent ? tr('OTP डालें', 'OTP टाका', 'Enter OTP') : tr('लॉगिन करें', 'लॉगिन करा', 'Worker Login')}</Text>
+            <Text style={text.heading}>{otpSent ? tr('Enter OTP', 'OTP टाका') : tr('Worker Login', 'लॉगिन करा')}</Text>
           </View>
 
           {status ? (
@@ -136,7 +141,7 @@ export const LoginScreen: React.FC = () => {
           {!otpSent ? (
             <View style={styles.gap}>
               <Field
-                label={tr('मोबाइल नंबर', 'मोबाइल नंबर', 'Mobile Number')}
+                label={tr('Mobile Number', 'मोबाइल नंबर')}
                 value={phone}
                 onChangeText={(v) => setPhone(v.replace(/[^0-9]/g, '').slice(0, 10))}
                 keyboardType="number-pad"
@@ -145,7 +150,7 @@ export const LoginScreen: React.FC = () => {
                 right={<Phone size={20} color={color.faint} strokeWidth={2} />}
               />
               <Button
-                label={tr('OTP भेजें', 'OTP पाठवा', 'Send OTP')}
+                label={tr('Send OTP', 'OTP पाठवा')}
                 icon={ArrowRight}
                 loading={loadingSend}
                 disabled={digits.length !== 10}
@@ -160,7 +165,7 @@ export const LoginScreen: React.FC = () => {
                 <Pencil size={16} color={color.muted} strokeWidth={2} />
               </Pressable>
               <Field
-                label={tr('6 अंकों का OTP', '6 अंकी OTP', '6-Digit OTP')}
+                label={tr('6-Digit OTP', '6 अंकी OTP')}
                 value={otp}
                 onChangeText={(v) => {
                   const next = v.replace(/[^0-9]/g, '').slice(0, 6);
@@ -173,7 +178,7 @@ export const LoginScreen: React.FC = () => {
                 placeholder="• • • • • •"
               />
               <Button
-                label={tr('सत्यापित करें', 'पडताळा', 'Verify & Login')}
+                label={tr('Verify & Log In', 'पडताळणी करून लॉगिन करा')}
                 icon={ShieldCheck}
                 loading={loadingVerify}
                 disabled={otp.length < 6}
@@ -182,8 +187,8 @@ export const LoginScreen: React.FC = () => {
               <Button
                 label={
                   countdown > 0
-                    ? `${tr('पुनः भेजें', 'पुन्हा पाठवा', 'Resend')} (${countdown}s)`
-                    : tr('पुनः भेजें', 'पुन्हा पाठवा', 'Resend OTP')
+                    ? `${tr('Resend', 'पुन्हा पाठवा')} (${countdown}s)`
+                    : tr('Resend OTP', 'OTP पुन्हा पाठवा')
                 }
                 icon={RotateCcw}
                 variant="secondary"
@@ -197,9 +202,8 @@ export const LoginScreen: React.FC = () => {
 
         <Text style={styles.footnote}>
           {tr(
-            'नंबर सीएचओ द्वारा पंजीकृत होता है (Universal Test OTP: 123456)',
-            'नंबर सीएचओ नोंदवतात (Universal Test OTP: 123456)',
-            'Field workers registered via CHO (Universal Test OTP: 123456)'
+            'Mobile numbers are registered by your CHO (Universal Test OTP: 123456)',
+            'मोबाइल नंबर सीएचओमार्फत नोंदवला जातो (Universal Test OTP: 123456)'
           )}
         </Text>
       </ScrollView>

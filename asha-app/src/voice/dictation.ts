@@ -24,6 +24,7 @@ interface Session extends DictationHandlers {
   latest: string;
   finalSent: boolean;
   ended: boolean;
+  started: boolean;
 }
 
 let current: Session | null = null;
@@ -47,7 +48,7 @@ function finish(session: Session) {
 }
 
 export const speechLocale = (language: string) =>
-  language === 'mr' ? 'mr-IN' : language === 'en' ? 'en-IN' : 'hi-IN';
+  language === 'mr' ? 'mr-IN' : 'en-IN';
 
 export const Dictation = {
   /** Start listening for a field. Returns the session id. */
@@ -63,12 +64,23 @@ export const Dictation = {
       }
       finish(prev);
     }
-    const session: Session = { ...handlers, id: ++seq, latest: '', finalSent: false, ended: false };
+    const session: Session = { ...handlers, id: ++seq, latest: '', finalSent: false, ended: false, started: false };
     current = session;
     notify();
 
-    ExpoSpeechRecognitionModule.requestPermissionsAsync()
-      .then(async (perm) => {
+    Promise.resolve()
+      .then(async () => {
+        if (current !== session) return;
+        if (
+          typeof ExpoSpeechRecognitionModule.isRecognitionAvailable === 'function' &&
+          !ExpoSpeechRecognitionModule.isRecognitionAvailable()
+        ) {
+          session.onError?.('speech-unsupported');
+          finish(session);
+          return;
+        }
+
+        const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
         if (current !== session) return;
         if (!perm.granted) {
           session.onError?.('not-allowed');
@@ -103,19 +115,21 @@ export const Dictation = {
         };
 
         // On-device when the model is installed; 'unsupported' phones (Android ≤ 12) use the standard recognizer.
+        session.started = true;
         try {
           ExpoSpeechRecognitionModule.start(
             pack === 'ready'
               ? { ...base, requiresOnDeviceRecognition: true }
               : { ...base, requiresOnDeviceRecognition: false }
           );
-        } catch (startErr) {
-          // Robust fallback
+        } catch {
+          // Fallback to online/standard recognizer if on-device initialization failed
           ExpoSpeechRecognitionModule.start({ ...base, requiresOnDeviceRecognition: false });
         }
       })
       .catch((err) => {
         if (current !== session) return;
+        session.started = false;
         session.onError?.(err?.message || 'start-failed');
         finish(session);
       });
@@ -124,6 +138,11 @@ export const Dictation = {
 
   /** Stop listening; the final transcript (if any) is still delivered. */
   stop() {
+    if (!current) return;
+    if (!current.started) {
+      finish(current);
+      return;
+    }
     try {
       ExpoSpeechRecognitionModule.stop();
     } catch {
@@ -180,8 +199,10 @@ export const Dictation = {
   _error(code: string) {
     const s = current;
     if (!s) return;
-    if (code !== 'no-speech' && code !== 'aborted') s.onError?.(code);
-    // The recognizer always emits 'end' after 'error'; _end() closes the session.
+    if (code === 'aborted') return;
+    if ((code === 'no-speech' || code === 'speech-timeout') && s.latest.trim()) return;
+    s.onError?.(code);
+    // The recognizer emits 'end' after 'error'; _end() closes the session.
   },
 };
 

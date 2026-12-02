@@ -7,12 +7,12 @@ import { downloadVoicePack, VoicePackState } from './languagePack';
 
 const pickFor = (locale: string) => {
   const l = locale.toLowerCase();
-  const lang = l.startsWith('mr') ? 'mr' : l.startsWith('en') ? 'en' : 'hi';
-  return (hi: string, mr: string, en: string) => (lang === 'mr' ? mr : lang === 'en' ? en : hi);
+  const lang = l.startsWith('mr') ? 'mr' : 'en';
+  return (en: string, mr: string) => (lang === 'mr' ? mr : en);
 };
 
 /** Name of the language as the worker reads it in her own UI language. */
-export const voiceLanguageName = (locale: string) => pickFor(locale)('हिंदी', 'मराठी', 'English');
+export const voiceLanguageName = (locale: string) => pickFor(locale)('English', 'मराठी');
 
 export function promptVoicePack(locale: string, state: VoicePackState): void {
   const L = pickFor(locale);
@@ -20,28 +20,26 @@ export function promptVoicePack(locale: string, state: VoicePackState): void {
 
   if (state === 'downloading') {
     Alert.alert(
-      L('डाउनलोड चल रहा है', 'डाउनलोड सुरू आहे', 'Downloading'),
+      L('Downloading', 'डाउनलोड सुरू आहे'),
       L(
-        `${name} आवाज़ पैक डाउनलोड हो रहा है। पूरा होने पर ऊपर संदेश दिखेगा, फिर माइक दबाएँ।`,
-        `${name} आवाज पॅक डाउनलोड होत आहे. पूर्ण झाल्यावर वर संदेश दिसेल, मग माइक दाबा.`,
-        `The ${name} voice pack is downloading. A message will show at the top when it is done — then tap the mic.`
+          `The ${name} voice pack is downloading. A message will appear at the top when it is ready — then tap the mic.`,
+        `${name} आवाज पॅक डाउनलोड होत आहे. पूर्ण झाल्यावर वर संदेश दिसेल, मग माइक दाबा.`
       ),
-      [{ text: L('ठीक है', 'ठीक आहे', 'OK') }]
+      [{ text: L('OK', 'ठीक आहे') }]
     );
     return;
   }
 
   if (state === 'scheduled') {
     Alert.alert(
-      L('Wi-Fi का इंतज़ार', 'Wi-Fi ची वाट', 'Waiting for Wi-Fi'),
+      L('Waiting for Wi-Fi', 'Wi-Fi ची प्रतीक्षा आहे'),
       L(
-        'फ़ोन Wi-Fi मिलने पर पैक डाउनलोड करेगा। अभी करना हो तो दोबारा कोशिश करें।',
-        'फोन Wi-Fi मिळाल्यावर पॅक डाउनलोड करेल. आत्ता हवे असल्यास पुन्हा प्रयत्न करा.',
-        'The phone will download the pack on Wi-Fi. Try again to start it now.'
+        'The phone will download the voice pack when connected to Wi-Fi. Try again to start now.',
+        'फोन Wi-Fi मिळाल्यावर आवाज पॅक डाउनलोड करेल. आत्ता सुरू करण्यासाठी पुन्हा प्रयत्न करा.'
       ),
       [
-        { text: L('ठीक है', 'ठीक आहे', 'OK'), style: 'cancel' },
-        { text: L('फिर कोशिश', 'पुन्हा प्रयत्न', 'Try again'), onPress: () => void downloadVoicePack(locale) },
+        { text: L('OK', 'ठीक आहे'), style: 'cancel' },
+        { text: L('Try again', 'पुन्हा प्रयत्न करा'), onPress: () => void downloadVoicePack(locale) },
       ]
     );
     return;
@@ -49,15 +47,14 @@ export function promptVoicePack(locale: string, state: VoicePackState): void {
 
   // missing / failed
   Alert.alert(
-    L('भाषा डाउनलोड करें', 'भाषा डाउनलोड करा', 'Download language'),
+    L('Download voice pack', 'आवाज पॅक डाउनलोड करा'),
     L(
-      `बोलकर लिखने के लिए ${name} आवाज़ पैक एक बार डाउनलोड करें। इंटरनेट चालू रखें।${state === 'failed' ? ' पिछली बार डाउनलोड पूरा नहीं हुआ।' : ''}`,
-      `बोलून लिहिण्यासाठी ${name} आवाज पॅक एकदा डाउनलोड करा. इंटरनेट चालू ठेवा.${state === 'failed' ? ' मागच्या वेळी डाउनलोड पूर्ण झाले नाही.' : ''}`,
-      `To type by voice, download the ${name} voice pack once. Keep internet on.${state === 'failed' ? ' The last download did not finish.' : ''}`
+        `To type by voice, download the ${name} voice pack once. Keep internet on.${state === 'failed' ? ' The previous download did not finish.' : ''}`,
+      `बोलून लिहिण्यासाठी ${name} आवाज पॅक एकदाच डाउनलोड करा. इंटरनेट सुरू ठेवा.${state === 'failed' ? ' मागील डाउनलोड पूर्ण झाले नाही.' : ''}`
     ),
     [
-      { text: L('बाद में', 'नंतर', 'Later'), style: 'cancel' },
-      { text: L('डाउनलोड करें', 'डाउनलोड करा', 'Download'), onPress: () => void downloadVoicePack(locale) },
+      { text: L('Later', 'नंतर'), style: 'cancel' },
+      { text: L('Download', 'डाउनलोड करा'), onPress: () => void downloadVoicePack(locale) },
     ]
   );
 }

@@ -100,7 +100,7 @@ class OfflineStorageServiceImpl {
             if (legacyFollowups) initialFollowups = JSON.parse(legacyFollowups);
             const legacySurveys = await AsyncStorage.getItem('@asha_surveys_v5');
             if (legacySurveys) initialSurveys = JSON.parse(legacySurveys);
-          } catch {}
+          } catch { }
         }
 
         await Promise.all([
@@ -565,7 +565,7 @@ class OfflineStorageServiceImpl {
       referralReason: params.reason,
       vitals: params.vitals,
       dueDate: new Date(Date.now() + 7 * 86400000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      urgencyDays: params.urgencyDays || 'गंभीर (Severe)',
+      urgencyDays: params.urgencyDays || 'Urgent (7 days)',
       prescriptionDetails: params.prescriptionDetails,
       prescriptionDeadline: params.prescriptionDeadline || '7 days',
       isCompleted: false,
@@ -1103,7 +1103,7 @@ class OfflineStorageServiceImpl {
     // 1. Merge Families
     const localFamilies = await this.getFamilies();
     const delFamSet = new Set(deletedFamilyIds.map(String));
-    
+
     // Filter out deleted families. Tombstones are server ids (legacy) or client UUIDs (v2);
     // they are compared to local id / serverId only — never to house sequence numbers.
     let activeFamilies = localFamilies.filter(
@@ -1121,12 +1121,12 @@ class OfflineStorageServiceImpl {
       const remKey = remFam.clientUuid ? String(remFam.clientUuid) : String(remFam.id);
       const existingIdx = activeFamilies.findIndex(
         f => f.id === remKey ||
-             (remFam.id != null && f.serverId != null && String(f.serverId) === String(remFam.id)) ||
-             (!remFam.clientUuid && (
-               String(f.id) === String(remFam.id) ||
-               (f.houseNumber && String(f.houseNumber) === houseNo) ||
-               (f.sequentialNumber && remFam.sequentialNumber && f.sequentialNumber === remFam.sequentialNumber)
-             ))
+          (remFam.id != null && f.serverId != null && String(f.serverId) === String(remFam.id)) ||
+          (!remFam.clientUuid && (
+            String(f.id) === String(remFam.id) ||
+            (f.houseNumber && String(f.houseNumber) === houseNo) ||
+            (f.sequentialNumber && remFam.sequentialNumber && f.sequentialNumber === remFam.sequentialNumber)
+          ))
       );
 
       const mappedFamily: FamilyUnit = {
@@ -1181,8 +1181,8 @@ class OfflineStorageServiceImpl {
       const familyUnitId = localFamily ? localFamily.id : String(remMem.familyClientUuid || remMem.familyUnitId);
       const existingIdx = activeMembers.findIndex(
         m => m.id === memId ||
-             (remMem.id != null && m.serverId != null && String(m.serverId) === String(remMem.id)) ||
-             (!remMem.clientUuid && m.name === remMem.name && String(m.familyUnitId) === familyUnitId)
+          (remMem.id != null && m.serverId != null && String(m.serverId) === String(remMem.id)) ||
+          (!remMem.clientUuid && m.name === remMem.name && String(m.familyUnitId) === familyUnitId)
       );
 
       const mappedMember: FamilyMember = {

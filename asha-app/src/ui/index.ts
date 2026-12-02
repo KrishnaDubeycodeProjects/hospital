@@ -1,4 +1,4 @@
 export * from './theme';
 export * from './components';
-export { useTr } from './useTr';
-export { TR_ENGLISH_DICT } from './trDictionary';
+export { useTr, pickLanguageText } from './useTr';
+export { EN_MR_GLOSSARY } from './trDictionary';

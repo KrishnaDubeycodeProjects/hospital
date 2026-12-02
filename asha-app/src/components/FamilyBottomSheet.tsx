@@ -17,31 +17,31 @@ export const FamilyBottomSheet: React.FC<FamilyBottomSheetProps> = ({ dot, onClo
   if (!dot) return null;
 
   return (
-    <Sheet visible={!!dot} onClose={onClose} closeLabel={tr('बंद करें', 'बंद करा', 'Close')} title={`${tr('घर', 'घर', 'House')} ${dot.houseNo}`}>
-      <View style={styles.head}>
-        <IconBadge icon={Home} tone="accent" size="lg" />
-        <View style={styles.headText}>
-          <Text style={text.title} numberOfLines={1}>
-            {dot.familyName}
-          </Text>
-          <StatusBadge type={dot.status} />
+      <Sheet visible={!!dot} onClose={onClose} closeLabel={tr('Close', 'बंद करा')} title={`${tr('House', 'घर')} ${dot.houseNo}`}>
+        <View style={styles.head}>
+          <IconBadge icon={Home} tone="accent" size="lg" />
+          <View style={styles.headText}>
+            <Text style={text.title} numberOfLines={1}>
+              {dot.familyName}
+            </Text>
+            <StatusBadge type={dot.status} />
+          </View>
         </View>
-      </View>
 
-      <View style={styles.rows}>
-        <ListRow icon={Users} tone="neutral" title={tr('सदस्य', 'सदस्य', 'Members')} right={<Text style={text.heading}>{dot.totalMembers}</Text>} />
-        <ListRow icon={CalendarCheck} tone="neutral" title={tr('पिछली भेंट', 'मागील भेट', 'Last visit')} right={<Text style={styles.value}>{dot.lastVisited || '—'}</Text>} />
-        <ListRow icon={CalendarClock} tone="neutral" title={tr('अगली भेंट', 'पुढील भेट', 'Next visit')} right={<Text style={styles.value}>{dot.nextVisit || '—'}</Text>} />
-      </View>
+        <View style={styles.rows}>
+          <ListRow icon={Users} tone="neutral" title={tr('Members', 'सदस्य')} right={<Text style={text.heading}>{dot.totalMembers}</Text>} />
+          <ListRow icon={CalendarCheck} tone="neutral" title={tr('Last visit', 'मागील भेट')} right={<Text style={styles.value}>{dot.lastVisited || '—'}</Text>} />
+          <ListRow icon={CalendarClock} tone="neutral" title={tr('Next visit', 'पुढील भेट')} right={<Text style={styles.value}>{dot.nextVisit || '—'}</Text>} />
+        </View>
 
-      <Button label={tr('सदस्य देखें', 'सदस्य पहा', 'View members')} icon={ChevronRight} onPress={() => onViewMembers(dot)} />
-    </Sheet>
-  );
+        <Button label={tr('View members', 'सदस्य पहा')} icon={ChevronRight} onPress={() => onViewMembers(dot)} />
+      </Sheet>
+      );
 };
 
-const styles = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  headText: { flex: 1, gap: space.sm },
-  rows: { gap: space.sm },
-  value: { ...text.label, color: color.text, maxWidth: 140, textAlign: 'right' },
+      const styles = StyleSheet.create({
+        head: {flexDirection: 'row', alignItems: 'center', gap: space.md },
+      headText: {flex: 1, gap: space.sm },
+      rows: {gap: space.sm },
+      value: {...text.label, color: color.text, maxWidth: 140, textAlign: 'right' },
 });
