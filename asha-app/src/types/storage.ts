@@ -100,6 +100,43 @@ export interface AshaMeetingRecord {
   createdAt: string;
 }
 
+export interface DailyWorkLog {
+  id: string; // UUID (offlineId)
+  serverId?: number;
+  ashaWorkerPhone: string;
+  ashaWorkerName?: string;
+  villageOrWard: string; // Supports village or MBMC urban ward/zone
+  logDate: string; // YYYY-MM-DD
+  visitsConducted: number;
+  surveysCompleted: number;
+  followUpsResolved: number;
+  referralsIssued: number;
+  workSummary: string;
+  challengesFaced?: string;
+  voiceNoteTranscript?: string;
+  syncedToCho: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type BroadcastPriority = 'NORMAL' | 'URGENT' | 'CAMPAIGN';
+
+export interface ChoBroadcast {
+  id: string; // UUID or server id string
+  serverId?: number;
+  choPhone: string;
+  choName: string;
+  title: string;
+  message: string;
+  priority: BroadcastPriority;
+  targetArea: string; // e.g., MBMC Ward / Urban Zone / All
+  dueDate?: string;
+  acknowledgedByMe: boolean;
+  acknowledgedAt?: string;
+  acknowledgedCount?: number;
+  createdAt: string;
+}
+
 export interface SurveyResponse {
   id: string; // UUID (offlineId)
   familyUnitId: string;
@@ -159,7 +196,11 @@ export type OutboxAction =
   | 'SEND_TO_ANM'
   | 'CREATE_REFERRAL'
   | 'APPROVE_REFERRAL'
-  | 'CHO_APPROVE_REFERRAL'; // CHO sector validation of a server referral (physical triage / transport)
+  | 'CHO_APPROVE_REFERRAL' // CHO sector validation of a server referral (physical triage / transport)
+  | 'LOG_DAILY_WORK'
+  | 'PUBLISH_CHO_BROADCAST'
+  | 'ACK_CHO_BROADCAST'
+  | 'SUBMIT_DAILY_WORK_LOG';
 
 export interface OutboxItem {
   id: string;

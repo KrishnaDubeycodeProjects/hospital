@@ -58,6 +58,10 @@ type WorkerRow = {
   families: number;
   surveys: number;
   referrals: number;
+  todayVisits?: number;
+  todaySurveys?: number;
+  totalWorkLogs?: number;
+  lastLogDate?: string | null;
   isChoAdded: boolean;
 };
 
@@ -102,9 +106,30 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
     }
   };
 
+  const [dailyLogs, setDailyLogs] = useState<any[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [showDailyLogsSheet, setShowDailyLogsSheet] = useState(false);
+  const [logFilterPhone, setLogFilterPhone] = useState<string | null>(null);
+
+  const loadDailyLogs = async (phone?: string) => {
+    setLogsLoading(true);
+    try {
+      const api = SyncApi as any;
+      if (typeof api.getChoDailyLogs === 'function') {
+        const rows = await api.getChoDailyLogs({ phone });
+        setDailyLogs(Array.isArray(rows) ? rows : []);
+      }
+    } catch {
+      // Keep existing cached logs if offline
+    } finally {
+      setLogsLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadAuthorizedWorkers();
     loadSectorWorkers();
+    loadDailyLogs();
   }, []);
 
   const resetAddForm = () => {
@@ -189,16 +214,20 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
   const tenDigits = (p: string) => (p || '').replace(/[^0-9]/g, '').slice(-10);
   const serverPhones = new Set(sectorWorkers.map((w) => tenDigits(w.phone)));
 
-  const allWorkers: WorkerRow[] = [
-    ...sectorWorkers.map((w) => ({
+const allWorkers: WorkerRow[] = [
+    ...sectorWorkers.map((w: any) => ({
       id: `s-${tenDigits(w.phone)}`,
       name: w.name,
       role: (String(w.role).toUpperCase() === 'ANM' ? 'ANM' : 'ASHA') as 'ASHA' | 'ANM',
-      village: w.villageName || '',
+      village: w.villageName || w.village_name || '',
       phone: w.phone,
-      families: w.familyCount,
-      surveys: w.surveyCount,
-      referrals: w.pendingReferralCount,
+      families: w.familyCount ?? w.family_count ?? 0,
+      surveys: w.surveyCount ?? w.survey_count ?? 0,
+      referrals: w.pendingReferralCount ?? w.referral_missed_count ?? 0,
+      todayVisits: Number(w.todayVisits ?? w.today_visits ?? 0),
+      todaySurveys: Number(w.todaySurveys ?? w.today_surveys ?? 0),
+      totalWorkLogs: Number(w.totalWorkLogs ?? w.total_work_logs ?? 0),
+      lastLogDate: w.lastLogDate ?? w.last_log_date ?? null,
       isChoAdded: false,
     })),
     // Workers this CHO just authorized on this device that the server list doesn't show yet.
@@ -236,6 +265,17 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
 
         {/* NHM work messages to the sector (compose · read / done counts · withdraw) */}
         <ChoBroadcastPanel />
+
+        <Button
+          label={tr('दैनिक कार्य लॉग', 'दैनिक काम लॉग', 'Daily work logs')}
+          icon={ClipboardList}
+          variant="secondary"
+          onPress={() => {
+            setLogFilterPhone(null);
+            loadDailyLogs();
+            setShowDailyLogsSheet(true);
+          }}
+        />
 
         <SectionTitle label={tr('कार्यकर्ता', 'कार्यकर्ते', 'Workers')} count={allWorkers.length} />
         {workersError ? (
@@ -352,6 +392,67 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
               onChange={setNewLang}
             />
             <Button label={tr('अधिकृत करें', 'अधिकृत करा', 'Authorise')} icon={ShieldCheck} loading={addLoading} onPress={handleAddWorker} />
+          </ScrollView>
+        </Sheet>
+
+        {/* Daily work logs */}
+        <Sheet
+          visible={showDailyLogsSheet}
+          onClose={() => {
+            setShowDailyLogsSheet(false);
+            setLogFilterPhone(null);
+          }}
+          title={tr('दैनिक कार्य लॉग', 'दैनिक काम लॉग', 'Daily work logs')}
+          closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+        >
+          <ScrollView contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
+            {logsLoading ? (
+              <Text style={text.caption}>{tr('लोड हो रहा है...', 'लोड होत आहे...', 'Loading...')}</Text>
+            ) : null}
+            {(logFilterPhone
+              ? dailyLogs.filter((l) => tenDigits(l.asha_worker_phone || l.ashaWorkerPhone || '') === tenDigits(logFilterPhone))
+              : dailyLogs
+            ).length === 0 && !logsLoading ? (
+              <EmptyState
+                icon={ClipboardList}
+                title={tr('कोई दैनिक लॉग नहीं मिला', 'कोणताही दैनिक लॉग आढळला नाही', 'No daily work logs found')}
+              />
+            ) : (
+              (logFilterPhone
+                ? dailyLogs.filter((l) => tenDigits(l.asha_worker_phone || l.ashaWorkerPhone || '') === tenDigits(logFilterPhone))
+                : dailyLogs
+              ).map((item: any, idx: number) => (
+                <Card key={item.id ?? item.offline_id ?? idx}>
+                  <View style={styles.refHead}>
+                    <View style={styles.flex}>
+                      <Text style={text.heading}>
+                        {item.worker_name || item.asha_worker_name || item.asha_worker_phone || tr('आशा कार्यकर्ता', 'आशा कार्यकर्ती', 'ASHA Worker')}
+                      </Text>
+                      <Text style={text.caption}>
+                        {[item.log_date || item.logDate, item.village_or_ward || item.villageOrWard].filter(Boolean).join(' • ')}
+                      </Text>
+                    </View>
+                    <StatusPill
+                      tone="accent"
+                      label={`${tr('भेंट', 'भेटी', 'Visits')}: ${item.visits_conducted ?? item.visitsConducted ?? 0}`}
+                    />
+                  </View>
+                  <View style={styles.statRow}>
+                    <Stat value={item.visits_conducted ?? item.visitsConducted ?? 0} label={tr('भेंट', 'भेटी', 'Visits')} />
+                    <Stat value={item.surveys_completed ?? item.surveysCompleted ?? 0} label={tr('सर्वे', 'सर्वे', 'Surveys')} />
+                    <Stat value={item.follow_ups_resolved ?? item.followUpsResolved ?? 0} label={tr('फॉलो-अप', 'फॉलो-अप', 'Follow-ups')} />
+                  </View>
+                  {item.work_summary || item.workSummary ? (
+                    <Text style={[text.body, styles.reason]}>{item.work_summary || item.workSummary}</Text>
+                  ) : null}
+                  {item.challenges_faced || item.challengesFaced ? (
+                    <Text style={[text.caption, styles.reason]}>
+                      {tr('चुनौती', 'आव्हान', 'Challenge')}: {item.challenges_faced || item.challengesFaced}
+                    </Text>
+                  ) : null}
+                </Card>
+              ))
+            )}
           </ScrollView>
         </Sheet>
       </Screen>

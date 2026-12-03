@@ -111,3 +111,55 @@ ALTER TABLE family_members ADD COLUMN IF NOT EXISTS chronic_condition_type VARCH
 ALTER TABLE family_members ADD COLUMN IF NOT EXISTS last_survey_date TIMESTAMP;
 ALTER TABLE family_members ADD COLUMN IF NOT EXISTS follow_up_due_date DATE;
 ALTER TABLE family_members ADD COLUMN IF NOT EXISTS follow_up_reason VARCHAR(200);
+
+-- 8. Daily Work / Progress Logs (Subtask #5 — ASHA daily logging & CHO tracking)
+CREATE TABLE IF NOT EXISTS daily_work_logs (
+  id                     SERIAL PRIMARY KEY,
+  asha_worker_phone      VARCHAR(50) NOT NULL,
+  asha_worker_name       VARCHAR(100),
+  village_or_ward        VARCHAR(200) NOT NULL,
+  log_date               DATE NOT NULL,
+  visits_conducted       INT NOT NULL DEFAULT 0,
+  surveys_completed      INT NOT NULL DEFAULT 0,
+  follow_ups_resolved    INT NOT NULL DEFAULT 0,
+  referrals_issued       INT NOT NULL DEFAULT 0,
+  work_summary           TEXT NOT NULL,
+  challenges_faced       TEXT,
+  voice_note_transcript  TEXT,
+  synced_to_cho          BOOLEAN NOT NULL DEFAULT TRUE,
+  offline_id             VARCHAR(50),
+  created_at             TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at             TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_dwl_asha_date ON daily_work_logs (asha_worker_phone, log_date DESC);
+CREATE INDEX IF NOT EXISTS idx_dwl_ward_date ON daily_work_logs (village_or_ward, log_date DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dwl_offline
+  ON daily_work_logs (offline_id) WHERE offline_id IS NOT NULL;
+
+-- 9. CHO Initiative Broadcasts (Subtask #5 — CHO announcements & drives)
+CREATE TABLE IF NOT EXISTS cho_broadcasts (
+  id                     SERIAL PRIMARY KEY,
+  cho_phone              VARCHAR(50) NOT NULL,
+  cho_name               VARCHAR(100) NOT NULL,
+  title                  VARCHAR(200) NOT NULL,
+  message                TEXT NOT NULL,
+  priority               VARCHAR(20) NOT NULL DEFAULT 'NORMAL',
+  target_area            VARCHAR(200) NOT NULL DEFAULT 'ALL',
+  due_date               DATE,
+  offline_id             VARCHAR(50),
+  created_at             TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_cb_created ON cho_broadcasts (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cb_area ON cho_broadcasts (target_area);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cb_offline
+  ON cho_broadcasts (offline_id) WHERE offline_id IS NOT NULL;
+
+-- 10. CHO Broadcast Acknowledgments (Subtask #5 — ASHA read/action receipts)
+CREATE TABLE IF NOT EXISTS cho_broadcast_acks (
+  id                     SERIAL PRIMARY KEY,
+  broadcast_id           INT NOT NULL REFERENCES cho_broadcasts(id) ON DELETE CASCADE,
+  asha_worker_phone      VARCHAR(50) NOT NULL,
+  acknowledged_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (broadcast_id, asha_worker_phone)
+);
+CREATE INDEX IF NOT EXISTS idx_cba_asha ON cho_broadcast_acks (asha_worker_phone);

@@ -41,6 +41,8 @@ export interface BuiltUpload {
   choApprovals: OutboxItem[];
   /** Obsolete/unknown actions that can never be uploaded. */
   unsupportedIds: string[];
+  /** Daily work log items, sent to POST /api/asha/daily-work-logs. */
+dailyWorkLogs: OutboxItem[];
 }
 
 export interface LocalLedger {
@@ -97,7 +99,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
   };
   const uploadedIds: string[] = [];
   const anmSends: OutboxItem[] = [];
-  const choApprovals: OutboxItem[] = [];
+  const choApprovals: OutboxItem[] = []; const dailyWorkLogs: OutboxItem[] = [];
   const unsupportedIds: string[] = [];
 
   for (const item of pending) {
@@ -268,13 +270,16 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
         if (Number.isInteger(p.serverTaskId) && p.serverTaskId > 0) choApprovals.push(item);
         else unsupportedIds.push(item.id);
         break;
+        case 'SUBMIT_DAILY_WORK_LOG':
+  dailyWorkLogs.push(item);
+  break;
       default:
         // e.g. legacy RECORD_TELECONSULT items (teleconsultation is out of scope)
         unsupportedIds.push(item.id);
     }
   }
 
-  return { body, uploadedIds, anmSends, choApprovals, unsupportedIds };
+  return { body, uploadedIds, anmSends, choApprovals, dailyWorkLogs, unsupportedIds };
 }
 
 /**

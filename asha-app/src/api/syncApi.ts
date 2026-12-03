@@ -93,7 +93,38 @@ export interface ChoWorkerActivity {
 const NGROK_HEADERS: Record<string, string> = {
   'ngrok-skip-browser-warning': '1',
 };
+export interface DailyWorkLogRecord {
+  id?: number;
+  asha_worker_phone?: string;
+  asha_worker_name?: string;
+  worker_name?: string;
+  village_or_ward?: string;
+  log_date?: string;
+  visits_conducted?: number;
+  surveys_completed?: number;
+  follow_ups_resolved?: number;
+  referrals_issued?: number;
+  work_summary?: string;
+  challenges_faced?: string | null;
+  voice_note_transcript?: string | null;
+  offline_id?: string | null;
+  created_at?: string;
+}
 
+export interface ChoBroadcastItem {
+  id: number;
+  cho_phone?: string;
+  cho_name?: string;
+  title: string;
+  message: string;
+  priority?: string;
+  target_area?: string;
+  due_date?: string | null;
+  acknowledged_by_me?: boolean;
+  acknowledged_at?: string | null;
+  acknowledged_count?: number;
+  created_at?: string;
+}
 export interface SyncResult {
   success: boolean;
   mode: 'ONLINE_SYNCED' | 'OFFLINE_QUEUED' | 'QR_PREPARED';
@@ -234,6 +265,97 @@ export class SyncApi {
         : [],
       recent: Array.isArray(data?.recent) ? data.recent : [],
     };
+  }
+  /** CHO: fetch daily work logs from /api/cho/daily-logs (with fallback if needed). */
+  static async getChoDailyLogs(params?: { date?: string; ward?: string; phone?: string }): Promise<DailyWorkLogRecord[]> {
+    const query = new URLSearchParams();
+    if (params?.date) query.set('date', params.date);
+    if (params?.ward) query.set('ward', params.ward);
+    if (params?.phone) query.set('phone', params.phone);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await fetch(`${BACKEND_BASE_URL}/api/cho/daily-logs${qs}`, {
+      headers: { ...NGROK_HEADERS, ...authHeader() },
+    });
+    if (!res.ok) throw new Error(`cho daily logs ${res.status}`);
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  }
+
+  /** ASHA: fetch own daily work logs from /api/asha/daily-work-logs. */
+  static async getMyDailyWorkLogs(limit: number = 30): Promise<DailyWorkLogRecord[]> {
+    const res = await fetch(`${BACKEND_BASE_URL}/api/asha/daily-work-logs?limit=${limit}`, {
+      headers: { 'X-ASHA-Phone': getStorageWorkerPhone(), ...NGROK_HEADERS, ...authHeader() },
+    });
+    if (!res.ok) throw new Error(`my daily logs ${res.status}`);
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  }
+
+  /** ASHA: submit/upsert a daily work log online, or queue in offline outbox if offline. */
+  static async submitDailyWorkLog(payload: {
+    ashaWorkerName?: string;
+    villageOrWard?: string;
+    logDate: string;
+    visitsConducted: number;
+    surveysCompleted: number;
+    followUpsResolved: number;
+    referralsIssued?: number;
+    workSummary: string;
+    challengesFaced?: string;
+    voiceNoteTranscript?: string;
+    offlineId?: string;
+  }): Promise<{ syncedOnline: boolean; record?: any }> {
+    const offlineId = payload.offlineId || `dwl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const body = { ...payload, offlineId };
+    const isOnline = await this.pingServer();
+
+    if (isOnline) {
+      try {
+        const res = await fetch(`${BACKEND_BASE_URL}/api/asha/daily-work-logs`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-ASHA-Phone': getStorageWorkerPhone(),
+            ...NGROK_HEADERS,
+            ...authHeader(),
+          },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) {
+          const saved = await res.json().catch(() => null);
+          return { syncedOnline: true, record: saved };
+        }
+      } catch {
+        // Fall through to offline outbox
+      }
+    }
+
+    await OfflineStorageService.addToOutbox('SUBMIT_DAILY_WORK_LOG' as any, body);
+    return { syncedOnline: false, record: body };
+  }
+
+  /** ASHA: fetch CHO broadcasts from /api/asha/broadcasts. */
+  static async getAshaBroadcasts(area?: string): Promise<ChoBroadcastItem[]> {
+    const qs = area ? `?area=${encodeURIComponent(area)}` : '';
+    const res = await fetch(`${BACKEND_BASE_URL}/api/asha/broadcasts${qs}`, {
+      headers: { 'X-ASHA-Phone': getStorageWorkerPhone(), ...NGROK_HEADERS, ...authHeader() },
+    });
+    if (!res.ok) throw new Error(`asha broadcasts ${res.status}`);
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  }
+
+  /** ASHA: acknowledge a CHO broadcast via /api/asha/broadcasts/{id}/ack. */
+  static async acknowledgeBroadcast(broadcastId: number): Promise<boolean> {
+    try {
+      const res = await fetch(`${BACKEND_BASE_URL}/api/asha/broadcasts/${broadcastId}/ack`, {
+        method: 'POST',
+        headers: { 'X-ASHA-Phone': getStorageWorkerPhone(), ...NGROK_HEADERS, ...authHeader() },
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -419,7 +541,31 @@ export class SyncApi {
           }
           outcomes.push(outcome);
         }
-
+// Daily work logs submitted while offline → POST /api/asha/daily-work-logs.
+        for (const logItem of built.dailyWorkLogs) {
+          let outcome: OutboxOutcome;
+          try {
+            const payload = { ...(logItem.payload || {}), offlineId: logItem.payload?.offlineId || logItem.id };
+            const res = await fetch(`${BACKEND_BASE_URL}/api/asha/daily-work-logs`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-ASHA-Phone': ashaPhone,
+                ...NGROK_HEADERS,
+                ...authHeader(),
+              },
+              body: JSON.stringify(payload),
+            });
+            outcome = res.ok
+              ? { id: logItem.id, outcome: 'SYNCED' }
+              : res.status === 401 || res.status === 403
+              ? { id: logItem.id, outcome: 'FAILED', error: 'AUTH_' + res.status }
+              : { id: logItem.id, outcome: 'RETRY', error: 'HTTP_' + res.status };
+          } catch {
+            outcome = { id: logItem.id, outcome: 'RETRY', error: 'NETWORK' };
+          }
+          outcomes.push(outcome);
+        }
         await OfflineStorageService.applyOutboxOutcomes(outcomes);
         uploadedOk = outcomes.filter((o) => o.outcome === 'SYNCED').length;
         failedCount = outcomes.filter((o) => o.outcome === 'FAILED').length;

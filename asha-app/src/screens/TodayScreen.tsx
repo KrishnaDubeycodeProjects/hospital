@@ -3,17 +3,19 @@
  * Merges the old Home due-lists, follow-ups and the village house grid (सूची ↔ ग्रिड toggle).
  * Every row is computed from recorded data only; nothing is invented.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BroadcastInbox } from '../components/BroadcastInbox';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import {
   AlertTriangle,
   Baby,
+  ClipboardList,
   HeartPulse,
   Home,
   LayoutGrid,
   List,
   Route,
+  Send,
   Syringe,
   CircleCheck,
   type LucideIcon,
@@ -22,6 +24,7 @@ import { useOfflineData } from '../context/OfflineDataContext';
 import { FamilyMember, FamilyUnit } from '../types/storage';
 import { DotGrid, HouseholdDot } from '../components/DotGrid';
 import { parseClinicalDate } from '../services/maternalMath';
+import { SyncApi, DailyWorkLogRecord } from '../api/syncApi';
 import {
   Screen,
   Card,
@@ -33,6 +36,9 @@ import {
   SectionTitle,
   EmptyState,
   SkeletonRows,
+  Button,
+  Field,
+  Sheet,
   Tone,
   color,
   space,
@@ -63,10 +69,81 @@ const DAY = 86400000;
 
 export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMember, onOpenFollowUps }) => {
   const tr = useTr();
-  const { families, members, followUps, childVaccinations, isLoading, markFamilyVisited, lastSyncResult } = useOfflineData();
+  const { families, members, followUps, childVaccinations, surveys, isLoading, markFamilyVisited, lastSyncResult } = useOfflineData();
   const [mode, setMode] = useState<'list' | 'grid'>('list');
   const [filter, setFilter] = useState<'all' | 'red' | 'amber'>('all');
   const [selectedDot, setSelectedDot] = useState<number | undefined>();
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [showLogSheet, setShowLogSheet] = useState(false);
+  const [logDate, setLogDate] = useState(todayIso);
+  const [villageOrWard, setVillageOrWard] = useState('');
+  const doneCount = families.filter((f) => f.status === 'visited').length;
+  const [visitsConducted, setVisitsConducted] = useState(String(doneCount));
+  const [surveysCompleted, setSurveysCompleted] = useState(String(surveys.length));
+  const [followUpsResolved, setFollowUpsResolved] = useState('0');
+  const [referralsIssued, setReferralsIssued] = useState('0');
+  const [workSummary, setWorkSummary] = useState('');
+  const [challengesFaced, setChallengesFaced] = useState('');
+  const [submittingLog, setSubmittingLog] = useState(false);
+  const [logFeedback, setLogFeedback] = useState<string | null>(null);
+  const [myLogs, setMyLogs] = useState<DailyWorkLogRecord[]>([]);
+
+  const loadMyLogs = async () => {
+    try {
+      const rows = await SyncApi.getMyDailyWorkLogs(10);
+      setMyLogs(rows);
+    } catch {
+      // Keep local/empty list if offline
+    }
+  };
+
+  useEffect(() => {
+    loadMyLogs();
+  }, [lastSyncResult]);
+
+  const openDailyLogSheet = () => {
+    const resolvedCount = followUps.filter((f) => f.isCompleted).length;
+    const referralCount = followUps.filter((f) => f.referredToCho).length;
+    const defaultWard = families.find((f) => f.villageName)?.villageName || '';
+    setLogDate(todayIso);
+    setVillageOrWard(defaultWard);
+    setVisitsConducted(String(doneCount));
+    setSurveysCompleted(String(surveys.length));
+    setFollowUpsResolved(String(resolvedCount));
+    setReferralsIssued(String(referralCount));
+    setLogFeedback(null);
+    loadMyLogs();
+    setShowLogSheet(true);
+  };
+
+  const handleSubmitDailyLog = async () => {
+    setSubmittingLog(true);
+    setLogFeedback(null);
+    try {
+      const res = await SyncApi.submitDailyWorkLog({
+        logDate: logDate.trim() || todayIso,
+        villageOrWard: villageOrWard.trim() || undefined,
+        visitsConducted: Number.parseInt(visitsConducted, 10) || 0,
+        surveysCompleted: Number.parseInt(surveysCompleted, 10) || 0,
+        followUpsResolved: Number.parseInt(followUpsResolved, 10) || 0,
+        referralsIssued: Number.parseInt(referralsIssued, 10) || 0,
+        workSummary: workSummary.trim(),
+        challengesFaced: challengesFaced.trim() || undefined,
+      });
+      setLogFeedback(
+        res.syncedOnline
+          ? tr('दैनिक कार्य लॉग सहेजा गया', 'दैनिक काम लॉग जतन केला', 'Daily work log saved')
+          : tr('ऑफलाइन सहेजा गया — सिंक पर भेजा जाएगा', 'ऑफलाइन जतन — सिंकवर पाठवला जाईल', 'Saved offline — will sync when online')
+      );
+      setWorkSummary('');
+      setChallengesFaced('');
+      await loadMyLogs();
+    } catch {
+      setLogFeedback(tr('लॉग सहेजने में त्रुटि', 'लॉग जतन करताना त्रुटी', 'Could not save log'));
+    } finally {
+      setSubmittingLog(false);
+    }
+  };
 
   const familyById = useMemo(() => new Map(families.map((f) => [f.id, f])), [families]);
   const houseOf = (f?: FamilyUnit) => (f ? Number(f.houseNumber) || f.sequentialNumber : 0);
@@ -161,7 +238,6 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
 
   const redCount = tasks.filter((t) => t.tone === 'red').length;
   const amberCount = tasks.filter((t) => t.tone === 'amber').length;
-  const doneCount = families.filter((f) => f.status === 'visited').length;
   const visible = tasks.filter((t) => filter === 'all' || t.tone === filter);
 
   const dots: HouseholdDot[] = useMemo(
@@ -281,6 +357,65 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
           ) : null}
         </>
       )}
+      <Button
+        label={tr('दैनिक कार्य लॉग', 'दैनिक काम लॉग', 'Daily work log')}
+        icon={ClipboardList}
+        variant="secondary"
+        onPress={openDailyLogSheet}
+      />
+      <Sheet
+        visible={showLogSheet}
+        onClose={() => setShowLogSheet(false)}
+        title={tr('दैनिक कार्य लॉग', 'दैनिक काम लॉग', 'Daily work log')}
+        closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+      >
+        <ScrollView contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
+          <Field label={tr('तारीख', 'तारीख', 'Date')} value={logDate} onChangeText={setLogDate} placeholder="YYYY-MM-DD" />
+          <Field label={tr('गाँव / वार्ड', 'गाव / वॉर्ड', 'Village / ward')} voice="text" value={villageOrWard} onChangeText={setVillageOrWard} />
+          <Field label={tr('भेंट पूर्ण', 'भेटी पूर्ण', 'Visits conducted')} value={visitsConducted} onChangeText={setVisitsConducted} keyboardType="number-pad" />
+          <Field label={tr('सर्वे पूर्ण', 'सर्वे पूर्ण', 'Surveys completed')} value={surveysCompleted} onChangeText={setSurveysCompleted} keyboardType="number-pad" />
+          <Field label={tr('फॉलो-अप पूर्ण', 'फॉलो-अप पूर्ण', 'Follow-ups resolved')} value={followUpsResolved} onChangeText={setFollowUpsResolved} keyboardType="number-pad" />
+          <Field label={tr('रेफरल जारी', 'रेफरल जारी', 'Referrals issued')} value={referralsIssued} onChangeText={setReferralsIssued} keyboardType="number-pad" />
+          <Field
+            label={tr('आज का कार्य विवरण', 'आजच्या कामाचा तपशील', 'Work summary')}
+            voice="long"
+            value={workSummary}
+            onChangeText={setWorkSummary}
+            multiline
+          />
+          <Field
+            label={tr('चुनौतियाँ (यदि कोई हों)', 'आव्हाने (असल्यास)', 'Challenges faced')}
+            voice="long"
+            value={challengesFaced}
+            onChangeText={setChallengesFaced}
+            multiline
+          />
+          {logFeedback ? <Text style={text.caption}>{logFeedback}</Text> : null}
+          <Button
+            label={tr('लॉग भेजें', 'लॉग पाठवा', 'Submit log')}
+            icon={Send}
+            loading={submittingLog}
+            onPress={handleSubmitDailyLog}
+          />
+
+          {myLogs.length > 0 ? (
+            <View style={styles.list}>
+              <SectionTitle label={tr('हाल के लॉग', 'अलीकडील लॉग', 'Recent logs')} count={myLogs.length} />
+              {myLogs.map((item, idx) => (
+                <Card key={item.id ?? item.offline_id ?? idx}>
+                  <Text style={text.heading}>
+                    {[item.log_date, item.village_or_ward].filter(Boolean).join(' • ') || tr('दैनिक लॉग', 'दैनिक लॉग', 'Daily log')}
+                  </Text>
+                  <Text style={text.caption}>
+                    {`${tr('भेंट', 'भेटी', 'Visits')}: ${item.visits_conducted ?? 0} • ${tr('सर्वे', 'सर्वे', 'Surveys')}: ${item.surveys_completed ?? 0}`}
+                  </Text>
+                  {item.work_summary ? <Text style={text.body}>{item.work_summary}</Text> : null}
+                </Card>
+              ))}
+            </View>
+          ) : null}
+        </ScrollView>
+      </Sheet>
     </Screen>
   );
 };
@@ -290,4 +425,5 @@ const styles = StyleSheet.create({
   vr: { width: 1, alignSelf: 'stretch', backgroundColor: color.line },
   list: { gap: space.sm },
   legend: { ...text.caption, textAlign: 'center' },
+  sheetBody: { gap: space.lg, paddingBottom: space.lg },
 });
