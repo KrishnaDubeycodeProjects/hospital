@@ -1,9 +1,9 @@
+
 import React, { useEffect, useState } from 'react';
 import { fetchAsObjectUrl, queueApi } from '../api/client';
 import { Button, StatusBadge, fmtDateTime, fmtMinutes } from './ui';
 import { useToast } from '../context/ToastContext';
 
-/** Full status view of one token -- position, ETA, QR, "share location" / "will I make it" actions. Reused by the public token page and the patient portal's own-token view. */
 export default function TokenCard({ token, onRefresh }) {
   const [sharing, setSharing] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -11,18 +11,16 @@ export default function TokenCard({ token, onRefresh }) {
   const [qrObjectUrl, setQrObjectUrl] = useState(null);
   const toast = useToast();
 
-  // Plain <img src="..."> can't carry the ngrok-skip-browser-warning header axios
-  // attaches for VITE_API_URL pointed at an ngrok tunnel -- ngrok then serves its
-  // HTML interstitial instead of the PNG, and the <img> just shows broken. Route
-  // the QR fetch through the same authed/headered axios client used elsewhere for
-  // protected binary routes and hand the browser an object URL instead.
   useEffect(() => {
     let cancelled = false;
     let objectUrl = null;
     setQrObjectUrl(null);
     fetchAsObjectUrl(queueApi.qrUrl(token.id))
       .then((url) => {
-        if (cancelled) return;
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
         objectUrl = url;
         setQrObjectUrl(url);
       })
@@ -34,7 +32,6 @@ export default function TokenCard({ token, onRefresh }) {
   }, [token.id]);
 
   const terminal = ['completed', 'missed', 'rejected'].includes(token.status);
-  // Patient-facing alphanumeric code (e.g. AF-GM01, AF-CA02), never raw integer ID like 210
   const displayCode = token.tokenCode || token.displayTokenCode || `AF-${String(token.dailyNumber || ((token.id - 1) % 99) + 1).padStart(2, '0')}`;
   const displayNumber = displayCode;
 
@@ -86,7 +83,6 @@ export default function TokenCard({ token, onRefresh }) {
     );
   }
 
-  // Calculate Date and Slot window
   const dateObj = token.createdAt ? new Date(token.createdAt) : new Date();
   const dateStr = dateObj.toLocaleDateString('en-IN', {
     day: '2-digit',
@@ -94,10 +90,15 @@ export default function TokenCard({ token, onRefresh }) {
     year: 'numeric',
   });
 
+  const waitMins = token.treatmentRemainingMinutes ?? (token.position ? (token.position - 1) * 10 : 0);
+  const startTime = new Date(Date.now() + waitMins * 60000);
+  const endTime = new Date(startTime.getTime() + 10 * 60000);
+  const formatTime = (d) =>
+    d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+  const slotStr = `${formatTime(startTime)} - ${formatTime(endTime)}`;
 
   return (
     <div>
-      {/* Registration Summary Banner */}
       <div className="callout callout-ok" style={{ display: 'block', margin: '0 0 20px', padding: '18px' }}>
         <div style={{ fontWeight: 800, fontSize: '16px', color: '#047857', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span>✅ Registration Confirmed</span>
@@ -106,6 +107,7 @@ export default function TokenCard({ token, onRefresh }) {
         <dl className="detail-list" style={{ margin: 0 }}>
           {token.hospitalName && <Row label="🏛️ Hospital" value={token.hospitalName} />}
           <Row label="📅 Booking Date" value={dateStr} />
+          <Row label="⏰ Estimated Time Slot" value={slotStr} />
           <Row label="🎟️ Token Number" value={`#${displayNumber}`} />
           {token.name && <Row label="👤 Patient Name" value={token.name} />}
           {token.category && <Row label="🏥 Department" value={token.category} />}
@@ -125,6 +127,10 @@ export default function TokenCard({ token, onRefresh }) {
 
       <dl className="detail-list">
         <Row label="Current Token Running" value={token.currentServingTokenCode || (token.currentServing ? `#${token.currentServing}` : 'None (Queue Waiting)')} />
+        {token.travelMinutes != null && <Row label="Your travel ETA" value={fmtMinutes(token.travelMinutes)} />}
+        {token.treatmentRemainingMinutes != null && (
+          <Row label="Estimated wait" value={fmtMinutes(token.treatmentRemainingMinutes)} />
+        )}
         {token.anomalyControlUntil && <Row label="Please arrive by" value={fmtDateTime(token.anomalyControlUntil)} />}
         <Row label="Checked in" value={fmtDateTime(token.createdAt)} />
       </dl>
@@ -143,12 +149,8 @@ export default function TokenCard({ token, onRefresh }) {
       {feasibility && (
         <div className={`callout ${feasibility.canMakeIt === false ? 'callout-warn' : 'callout-ok'}`} style={{ marginTop: '16px' }}>
           {feasibility.canMakeIt === false
-            ? `You may not make it in time — about ${fmtMinutes(feasibility.travelMinutes)} away, ${fmtMinutes(
-                feasibility.minutesUntilClose
-              )} left before closing.`
-            : `You're on track — about ${fmtMinutes(feasibility.travelMinutes)} away, ${fmtMinutes(
-                feasibility.minutesUntilClose
-              )} left before closing.`}
+            ? `You may not make it in time — about ${fmtMinutes(feasibility.travelMinutes)} away, ${fmtMinutes(feasibility.minutesUntilClose)} left before closing.`
+            : `You're on track — about ${fmtMinutes(feasibility.travelMinutes)} away, ${fmtMinutes(feasibility.minutesUntilClose)} left before closing.`}
         </div>
       )}
 
