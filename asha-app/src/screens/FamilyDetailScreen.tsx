@@ -9,10 +9,14 @@ import {
   normalizePhone,
   validateAge,
   validateAgeMatchesDob,
+  validateBuildingName,
   validateDob,
+  validateFlatUnitNumber,
+  validateFloor,
   validateName,
   validatePhone,
   validatePregnancyAge,
+  validateWing,
 } from '../services/formValidation';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Linking } from 'react-native';
@@ -33,6 +37,8 @@ import {
   ChevronRight,
   UserPlus,
   CircleCheck,
+  Pencil,
+  Building2,
 } from 'lucide-react-native';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
@@ -85,7 +91,7 @@ const toneOfStatus = (s?: string): Tone =>
 
 export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo, familyName, onBack, onSelectMember }) => {
   const tr = useTr();
-  const { families, members, childVaccinations, addMember, markFamilyVisited, deleteMember, deleteFamily } = useOfflineData();
+  const { families, members, childVaccinations, addMember, updateFamily, markFamilyVisited, deleteMember, deleteFamily } = useOfflineData();
 
   const currentFamily =
     families.find((f) => String(f.houseNumber) === String(houseNo)) ||
@@ -291,13 +297,79 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     }
   };
 
+  // Edit family form
+  const [showEditFamily, setShowEditFamily] = useState(false);
+  const [editHeadName, setEditHeadName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editBuildingName, setEditBuildingName] = useState('');
+  const [editWing, setEditWing] = useState('');
+  const [editFloor, setEditFloor] = useState('');
+  const [editFlatUnitNumber, setEditFlatUnitNumber] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingFamily, setSavingFamily] = useState(false);
+
+  const openEditFamily = () => {
+    if (!currentFamily) return;
+    setEditHeadName(currentFamily.headName || '');
+    setEditPhone(currentFamily.primaryPhone || '');
+    setEditBuildingName(currentFamily.buildingName || '');
+    setEditWing(currentFamily.wing || '');
+    setEditFloor(currentFamily.floor || '');
+    setEditFlatUnitNumber(currentFamily.flatUnitNumber || '');
+    setEditError(null);
+    setShowEditFamily(true);
+  };
+
+  const handleSaveFamily = async () => {
+    if (!currentFamily) return;
+    const head = editHeadName.trim().replace(/\s+/g, ' ');
+    const phoneDigits = normalizePhone(editPhone);
+    const error =
+      validateName(head, tr) ||
+      validatePhone(editPhone, tr) ||
+      validateBuildingName(editBuildingName, tr) ||
+      validateWing(editWing, tr) ||
+      validateFloor(editFloor, tr) ||
+      validateFlatUnitNumber(editFlatUnitNumber, tr);
+    if (error) {
+      setEditError(error);
+      return;
+    }
+    setSavingFamily(true);
+    try {
+      await updateFamily({
+        ...currentFamily,
+        headName: head,
+        primaryPhone: phoneDigits,
+        buildingName: editBuildingName.trim().replace(/\s+/g, ' ') || undefined,
+        wing: editWing.trim().replace(/\s+/g, ' ') || undefined,
+        floor: editFloor.trim().replace(/\s+/g, ' ') || undefined,
+        flatUnitNumber: editFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
+      });
+      setShowEditFamily(false);
+      flash(tr('परिवार विवरण अपडेट हुआ', 'कुटुंबाचा तपशील अपडेट झाला', 'Family details updated'));
+    } finally {
+      setSavingFamily(false);
+    }
+  };
+
   const status = currentFamily?.status;
   const statusTone = tonePalette(toneOfStatus(status));
   const visited = status === 'visited';
   const urgent = status === '7days' || !!currentFamily?.nextVisitDate?.includes('Missed Referral');
   const headPhone = currentFamily?.primaryPhone;
 
+  const structuredAddress = [
+    currentFamily?.flatUnitNumber,
+    currentFamily?.floor ? `${tr('मंजिल', 'मजला', 'Floor')} ${currentFamily.floor}` : null,
+    currentFamily?.wing ? `${tr('विंग', 'विंग', 'Wing')} ${currentFamily.wing}` : null,
+    currentFamily?.buildingName,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   const infoRows = [
+    { icon: Building2, label: tr('पता / इमारत', 'पत्ता / इमारत', 'Building / unit'), value: structuredAddress || undefined },
     { icon: Bath, label: tr('शौचालय', 'शौचालय', 'Toilet'), value: currentFamily?.toiletType },
     { icon: Droplets, label: tr('पेयजल', 'पिण्याचे पाणी', 'Drinking water'), value: currentFamily?.waterSource },
     {
@@ -325,7 +397,14 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         subtitle={`${tr('घर', 'घर', 'House')} ${houseNo}`}
         onBack={onBack}
         backLabel={tr('वापस', 'मागे', 'Back')}
-        right={<IconButton icon={UserPlus} tone="accent" label={tr('सदस्य जोड़ें', 'सदस्य जोडा', 'Add member')} onPress={() => setShowAdd(true)} />}
+        right={
+          <View style={styles.headerActions}>
+            {currentFamily ? (
+              <IconButton icon={Pencil} tone="neutral" label={tr('परिवार संपादित करें', 'कुटुंब संपादित करा', 'Edit family')} onPress={openEditFamily} />
+            ) : null}
+            <IconButton icon={UserPlus} tone="accent" label={tr('सदस्य जोड़ें', 'सदस्य जोडा', 'Add member')} onPress={() => setShowAdd(true)} />
+          </View>
+        }
       />
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -543,6 +622,89 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         </View>
       </Sheet>
 
+      {/* Edit family */}
+      <Sheet
+        visible={showEditFamily}
+        onClose={() => {
+          setShowEditFamily(false);
+          setEditError(null);
+        }}
+        title={tr('परिवार संपादित करें', 'कुटुंब संपादित करा', 'Edit family')}
+        closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+      >
+        <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+          <Field
+            label={tr('मुखिया का नाम', 'कुटुंबप्रमुखाचे नाव', 'Head of family name')}
+            voice="name"
+            value={editHeadName}
+            onChangeText={(v) => { setEditHeadName(v); setEditError(null); }}
+          />
+          <Field
+            label={tr('मोबाइल (वैकल्पिक)', 'मोबाईल (ऐच्छिक)', 'Mobile (optional)')}
+            voice="phone"
+            value={editPhone}
+            onChangeText={(v) => { setEditPhone(v.replace(/[^0-9]/g, '')); setEditError(null); }}
+            keyboardType="phone-pad"
+            maxLength={10}
+          />
+          <Field
+            label={tr('इमारत का नाम (वैकल्पिक)', 'इमारतीचे नाव (ऐच्छिक)', 'Building name (optional)')}
+            voice="text"
+            value={editBuildingName}
+            onChangeText={(v) => { setEditBuildingName(v); setEditError(null); }}
+            maxLength={LIMITS.buildingNameMax}
+          />
+          <View style={styles.twoCol}>
+            <View style={styles.flex}>
+              <Field
+                label={tr('विंग (वैकल्पिक)', 'विंग (ऐच्छिक)', 'Wing (optional)')}
+                voice="text"
+                value={editWing}
+                onChangeText={(v) => { setEditWing(v); setEditError(null); }}
+                maxLength={LIMITS.wingMax}
+              />
+            </View>
+            <View style={styles.flex}>
+              <Field
+                label={tr('मंजिल (वैकल्पिक)', 'मजला (ऐच्छिक)', 'Floor (optional)')}
+                voice="text"
+                value={editFloor}
+                onChangeText={(v) => { setEditFloor(v); setEditError(null); }}
+                maxLength={LIMITS.floorMax}
+              />
+            </View>
+          </View>
+          <Field
+            label={tr('फ्लैट / यूनिट नंबर (वैकल्पिक)', 'फ्लॅट / युनिट क्रमांक (ऐच्छिक)', 'Flat / unit number (optional)')}
+            voice="text"
+            value={editFlatUnitNumber}
+            onChangeText={(v) => { setEditFlatUnitNumber(v); setEditError(null); }}
+            maxLength={LIMITS.flatUnitMax}
+            helper={
+              currentFamily
+                ? [
+                    `${tr('घर', 'घर', 'House')} ${currentFamily.houseNumber}`,
+                    currentFamily.villageName || null,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')
+                : undefined
+            }
+          />
+          {editError ? (
+            <Card tone="red">
+              <Text style={[text.label, { color: color.redText }]}>{editError}</Text>
+            </Card>
+          ) : null}
+          <Button
+            label={tr('सहेजें', 'जतन करा', 'Save')}
+            icon={CircleCheck}
+            loading={savingFamily}
+            onPress={handleSaveFamily}
+          />
+        </ScrollView>
+      </Sheet>
+
       {/* Add member */}
       <Sheet
         visible={showAdd}
@@ -729,6 +891,7 @@ const styles = StyleSheet.create({
   priorityDot: { width: 16, height: 16, borderRadius: 8 },
   form: { gap: space.lg, paddingBottom: space.lg },
   twoCol: { flexDirection: 'row', gap: space.md },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   flagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   flag: {
     flexDirection: 'row',

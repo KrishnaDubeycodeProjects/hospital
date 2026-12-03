@@ -116,6 +116,10 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           headName: p.headName || null,
           villageName: p.villageName || null,
           houseNumber: p.houseNumber != null ? String(p.houseNumber) : null,
+          buildingName: p.buildingName ?? '',
+          wing: p.wing ?? '',
+          floor: p.floor ?? '',
+          flatUnitNumber: p.flatUnitNumber ?? '',
           sequentialNumber: p.sequentialNumber ?? null,
           visitIntervalDays: days,
           nextVisitDate:

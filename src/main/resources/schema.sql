@@ -652,6 +652,10 @@ ALTER TABLE family_units ADD COLUMN IF NOT EXISTS visit_interval_days INT;
 ALTER TABLE family_units ADD COLUMN IF NOT EXISTS next_visit_date DATE;
 ALTER TABLE family_units ADD COLUMN IF NOT EXISTS asha_worker_phone VARCHAR(50);
 ALTER TABLE family_units ADD COLUMN IF NOT EXISTS last_visited_at TIMESTAMP;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS building_name VARCHAR(100);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS wing VARCHAR(50);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS floor VARCHAR(20);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS flat_unit_number VARCHAR(50);
 
 CREATE INDEX IF NOT EXISTS idx_fu_asha ON family_units (asha_worker_phone);
 CREATE INDEX IF NOT EXISTS idx_fu_seq ON family_units (sequential_number);

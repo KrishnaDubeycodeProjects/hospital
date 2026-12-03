@@ -1101,7 +1101,35 @@ class OfflineStorageServiceImpl {
     await this.initialize();
 
     // 1. Merge Families
-    const localFamilies = await this.getFamilies();
+    const [localFamilies, outbox] = await Promise.all([
+      this.getFamilies(),
+      this.getOutbox(),
+    ]);
+    const unresolvedFamilyIds = new Set<string>();
+    const unresolvedFamilyServerIds = new Set<string>();
+    for (const item of outbox) {
+      const isUnresolved = item.status === 'PENDING' || item.status === 'FAILED';
+      if (isUnresolved && (item.action === 'CREATE_FAMILY' || item.action === 'UPDATE_FAMILY')) {
+        if (item.payload?.id != null) unresolvedFamilyIds.add(String(item.payload.id));
+        if (item.payload?.clientUuid != null) unresolvedFamilyIds.add(String(item.payload.clientUuid));
+        if (item.payload?.serverId != null) unresolvedFamilyServerIds.add(String(item.payload.serverId));
+      }
+    }
+    const resolveAddressField = (
+      remObj: Record<string, any>,
+      key: 'buildingName' | 'wing' | 'floor' | 'flatUnitNumber',
+      localVal: string | undefined,
+      hasPending: boolean
+    ): string | undefined => {
+      if (hasPending) return localVal;
+      if (!remObj || !Object.prototype.hasOwnProperty.call(remObj, key)) {
+        return localVal;
+      }
+      const raw = remObj[key];
+      if (raw == null) return undefined;
+      const trimmed = String(raw).trim();
+      return trimmed || undefined;
+    };
     const delFamSet = new Set(deletedFamilyIds.map(String));
     
     // Filter out deleted families. Tombstones are server ids (legacy) or client UUIDs (v2);
@@ -1137,6 +1165,10 @@ class OfflineStorageServiceImpl {
         headName: remFam.headName || '',
         primaryPhone: remFam.primaryPhone || '',
         villageName: remFam.villageName || '',
+        buildingName: remFam.buildingName ? String(remFam.buildingName) : undefined,
+        wing: remFam.wing ? String(remFam.wing) : undefined,
+        floor: remFam.floor ? String(remFam.floor) : undefined,
+        flatUnitNumber: remFam.flatUnitNumber ? String(remFam.flatUnitNumber) : undefined,
         visitIntervalDays: [7, 15, 30].includes(Number(remFam.visitIntervalDays)) ? (Number(remFam.visitIntervalDays) as 7 | 15 | 30) : null,
         nextVisitDate: remFam.nextVisitDate || '',
         lastVisitedAt: remFam.lastVisitedAt || null,
@@ -1150,11 +1182,19 @@ class OfflineStorageServiceImpl {
       };
 
       if (existingIdx >= 0) {
+        const local = activeFamilies[existingIdx];
+        const hasUnresolvedLocalChanges =
+          unresolvedFamilyIds.has(String(local.id)) ||
+          (local.serverId != null && unresolvedFamilyServerIds.has(String(local.serverId)));
         activeFamilies[existingIdx] = {
           ...mappedFamily,
-          ...activeFamilies[existingIdx],
-          headName: activeFamilies[existingIdx].headName || mappedFamily.headName,
-          serverId: mappedFamily.serverId ?? activeFamilies[existingIdx].serverId,
+          ...local,
+          headName: local.headName || mappedFamily.headName,
+          serverId: mappedFamily.serverId ?? local.serverId,
+          buildingName: resolveAddressField(remFam, 'buildingName', local.buildingName, hasUnresolvedLocalChanges),
+          wing: resolveAddressField(remFam, 'wing', local.wing, hasUnresolvedLocalChanges),
+          floor: resolveAddressField(remFam, 'floor', local.floor, hasUnresolvedLocalChanges),
+          flatUnitNumber: resolveAddressField(remFam, 'flatUnitNumber', local.flatUnitNumber, hasUnresolvedLocalChanges),
         };
       } else {
         activeFamilies.push(mappedFamily);

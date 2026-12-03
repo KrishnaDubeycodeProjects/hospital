@@ -3,7 +3,16 @@
  * From the ＋ sheet: `autoOpenCreate` opens the new-family form; `intent` shows members inline
  * so one tap reaches the member (to start a survey or a referral).
  */
-import { normalizePhone, validateHouseNumber, validateName, validatePhone } from '../services/formValidation';
+import {
+  normalizePhone,
+  validateBuildingName,
+  validateFlatUnitNumber,
+  validateFloor,
+  validateHouseNumber,
+  validateName,
+  validatePhone,
+  validateWing,
+} from '../services/formValidation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { Search, Mic, X, Plus, Users, ClipboardPlus, Route, HousePlus, ChevronRight, UserRound } from 'lucide-react-native';
@@ -63,6 +72,10 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
   const [newHeadName, setNewHeadName] = useState('');
   const [newHouseNo, setNewHouseNo] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  const [newBuildingName, setNewBuildingName] = useState('');
+  const [newWing, setNewWing] = useState('');
+  const [newFloor, setNewFloor] = useState('');
+  const [newFlatUnitNumber, setNewFlatUnitNumber] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -94,7 +107,11 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
     const error =
       validateName(head, tr) ||
       validateHouseNumber(house, tr) ||
-      validatePhone(newPhone, tr);
+      validatePhone(newPhone, tr) ||
+      validateBuildingName(newBuildingName, tr) ||
+      validateWing(newWing, tr) ||
+      validateFloor(newFloor, tr) ||
+      validateFlatUnitNumber(newFlatUnitNumber, tr);
     if (error) {
       setFormError(error);
       return;
@@ -108,6 +125,10 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
         headName: head,
         primaryPhone: phoneDigits, // optional — members share the head's phone
         villageName: user?.village || '',
+        buildingName: newBuildingName.trim().replace(/\s+/g, ' ') || undefined,
+        wing: newWing.trim().replace(/\s+/g, ' ') || undefined,
+        floor: newFloor.trim().replace(/\s+/g, ' ') || undefined,
+        flatUnitNumber: newFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
         visitIntervalDays: 15,
         nextVisitDate: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
         lastVisitedAt: null,
@@ -122,6 +143,10 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
       setNewHeadName('');
       setNewHouseNo('');
       setNewPhone('');
+      setNewBuildingName('');
+      setNewWing('');
+      setNewFloor('');
+      setNewFlatUnitNumber('');
       closeForm();
     } finally {
       setSaving(false);
@@ -324,6 +349,40 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
                 maxLength={10}
                 helper={tr('सभी सदस्य यही नंबर उपयोग करेंगे', 'सर्व सदस्य हाच क्रमांक वापरतील', 'All members will use this number')}
               />
+              <Field
+                label={tr('इमारत का नाम (वैकल्पिक)', 'इमारतीचे नाव (ऐच्छिक)', 'Building name (optional)')}
+                voice="text"
+                value={newBuildingName}
+                onChangeText={(v) => { setNewBuildingName(v); setFormError(null); }}
+                maxLength={100}
+              />
+              <View style={styles.twoCol}>
+                <View style={styles.flex}>
+                  <Field
+                    label={tr('विंग (वैकल्पिक)', 'विंग (ऐच्छिक)', 'Wing (optional)')}
+                    voice="text"
+                    value={newWing}
+                    onChangeText={(v) => { setNewWing(v); setFormError(null); }}
+                    maxLength={20}
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <Field
+                    label={tr('मंजिल (वैकल्पिक)', 'मजला (ऐच्छिक)', 'Floor (optional)')}
+                    voice="text"
+                    value={newFloor}
+                    onChangeText={(v) => { setNewFloor(v); setFormError(null); }}
+                    maxLength={15}
+                  />
+                </View>
+              </View>
+              <Field
+                label={tr('फ्लैट / यूनिट नंबर (वैकल्पिक)', 'फ्लॅट / युनिट क्रमांक (ऐच्छिक)', 'Flat / unit number (optional)')}
+                voice="text"
+                value={newFlatUnitNumber}
+                onChangeText={(v) => { setNewFlatUnitNumber(v); setFormError(null); }}
+                maxLength={20}
+              />
               {formError ? (
                 <Card tone="red">
                   <Text style={[text.label, { color: color.redText }]}>{formError}</Text>
@@ -424,4 +483,5 @@ const styles = StyleSheet.create({
   sheetHandle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: color.line, marginTop: space.sm },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: space.sm },
   form: { gap: space.lg, paddingBottom: space.lg },
+  twoCol: { flexDirection: 'row', gap: space.md },
 });
