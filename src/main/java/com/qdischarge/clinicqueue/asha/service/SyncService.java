@@ -674,7 +674,7 @@ public class SyncService {
                         " visit_status, outcome, notes, visit_date, created_at) " +
                         "VALUES (:oid, :ashaPhone, :fid, :mid, :bid, :bldg, :wing, :floor, :flat, " +
                         " :startTs, :endTs, :dur, :status, :outcome, :notes, CAST(:vDate AS date), NOW()) " +
-                        "ON CONFLICT (offline_id) DO NOTHING RETURNING id",
+                        "ON CONFLICT (offline_id) WHERE offline_id IS NOT NULL DO NOTHING RETURNING id",
                 params);
 
         Integer savedId;

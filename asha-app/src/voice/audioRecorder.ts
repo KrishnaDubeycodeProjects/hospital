@@ -31,9 +31,17 @@ let activeNativeSound: any = null;
 
 function getOptionalExpoAv(): any | null {
   try {
-    // Dynamic lookup avoids hard native module coupling when expo-av is absent from binary.
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     return require('expo-av')?.Audio ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function getOptionalFileSystem(): any | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('expo-file-system');
   } catch {
     return null;
   }
@@ -147,9 +155,16 @@ export async function stopAudioRecording(): Promise<RecordedClip | null> {
     await rec.stopAndUnloadAsync();
     const uri = rec.getURI();
     if (!uri) return null;
-    const response = await fetch(uri);
-    const blob = await response.blob();
-    const base64Audio = await blobToBase64(blob);
+    const FS = getOptionalFileSystem();
+    let base64Audio: string | null = null;
+    if (FS?.readAsStringAsync) {
+      base64Audio = await FS.readAsStringAsync(uri, { encoding: FS.EncodingType?.Base64 || 'base64' });
+    }
+    if (!base64Audio) {
+      const response = await fetch(uri);
+      const blob = await response.blob();
+      base64Audio = await blobToBase64(blob);
+    }
     return { base64Audio, contentType: 'audio/mp4', durationSec, previewUri: uri };
   } catch {
     return null;
@@ -232,7 +247,19 @@ export async function playBroadcastVoiceNote(
     if (!dataUrl) {
       return { played: false, reason: 'AUDIO_UNAVAILABLE' };
     }
-    const ok = await playAudioUri(dataUrl, onEnd);
+    let playTarget = dataUrl;
+    if (Platform.OS !== 'web') {
+      const FS = getOptionalFileSystem();
+      const comma = dataUrl.indexOf(',');
+      if (FS?.writeAsStringAsync && FS?.cacheDirectory && comma >= 0) {
+        const b64Payload = dataUrl.slice(comma + 1);
+        const ext = dataUrl.includes('webm') ? 'webm' : 'm4a';
+        const fileUri = `${FS.cacheDirectory}nhm_broadcast_${broadcastId}.${ext}`;
+        await FS.writeAsStringAsync(fileUri, b64Payload, { encoding: FS.EncodingType?.Base64 || 'base64' });
+        playTarget = fileUri;
+      }
+    }
+    const ok = await playAudioUri(playTarget, onEnd);
     return ok ? { played: true } : { played: false, reason: 'PLAYER_UNAVAILABLE' };
   } catch {
     return { played: false, reason: 'PLAY_FAILED' };

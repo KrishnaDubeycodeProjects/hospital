@@ -29,7 +29,7 @@ public class AshaWorkerService {
     @Transactional
     public AshaWorkerDto register(AshaWorkerDto body) {
         String lang = body.getPreferredLanguage() != null && !body.getPreferredLanguage().isBlank() 
-                ? body.getPreferredLanguage().trim().toLowerCase() : "hi";
+                ? body.getPreferredLanguage().trim().toLowerCase() : "en";
         // Only ASHA / ANM can be registered here; CHOs are provisioned (app.cho-phones / cho_officers).
         String role = "ANM".equalsIgnoreCase(body.getRole() != null ? body.getRole().trim() : "") ? "ANM" : "ASHA";
         String sql = "INSERT INTO clinicqueue.asha_workers (phone, name, village_name, block_name, district_name, phc_id, anm_phone, preferred_language, role, is_active, created_at, updated_at) " +
@@ -86,7 +86,7 @@ public class AshaWorkerService {
                 Integer households = jdbcTemplate.queryForObject(
                         "SELECT COUNT(*) FROM clinicqueue.family_units WHERE " + String.format(d10, "asha_worker_phone") +
                                 " = :p AND (is_deleted IS NULL OR is_deleted = FALSE)", params, Integer.class);
-                if (households != null && households > 0) {
+                if (households != null) {
                     w.setHouseholdCount(households);
                 }
             } catch (Exception ignored) {}
@@ -129,7 +129,7 @@ public class AshaWorkerService {
                 .districtName(district)
                 .anmPhone(anmPhone)
                 .role(role)
-                .preferredLanguage("hi")
+                .preferredLanguage("en")
                 .isActive(true)
                 .householdCount(6)
                 .build();

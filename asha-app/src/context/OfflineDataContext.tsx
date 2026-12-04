@@ -187,7 +187,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         return {
           success: false,
           mode: 'OFFLINE_QUEUED',
-          message: languageRef.current === 'mr' ? 'लॉगिननंतर सिंक होईल' : languageRef.current === 'en' ? 'Will sync after login' : 'लॉगिन के बाद सिंक होगा',
+          message: languageRef.current === 'mr' ? 'लॉगिननंतर सिंक होईल' : 'Will sync after login',
           syncedCount: 0,
         };
       }
@@ -425,7 +425,6 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!existingFamily) return;
 
     const intervalDays = priority === '7days' ? 7 : priority === '15days' ? 15 : 30;
-    const priorityLabel = priority === '7days' ? 'गंभीर (Severe)' : priority === '15days' ? 'मध्यम (Medium)' : 'सामान्य (Normal)';
     const nextDateFormatted = new Date(Date.now() + intervalDays * 86400000).toISOString().split('T')[0];
 
     const updated: FamilyUnit = {

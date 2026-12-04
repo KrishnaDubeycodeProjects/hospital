@@ -222,7 +222,7 @@ public class BroadcastService {
             " WHERE " + d10("a.phone") + " = :w";
 
     private static final String ASSIGNED_MATCH =
-            "(b.assigned_ashas IS NULL OR jsonb_array_length(b.assigned_ashas) = 0 OR b.assigned_ashas ? :w)";
+            "(b.assigned_ashas IS NULL OR jsonb_array_length(b.assigned_ashas) = 0 OR jsonb_exists(b.assigned_ashas, :w))";
 
     /** Broadcasts & allotted initiatives addressed to this worker with her read/done state. */
     public List<Map<String, Object>> inbox(String workerPhone, String workerRole) {
