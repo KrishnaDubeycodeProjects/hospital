@@ -149,6 +149,26 @@ class OfflineStorageServiceImpl {
           );
           await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(parsed));
         }
+        // Backfill building/wing/floor/flat metadata onto existing cached demo families without overwriting edits
+        const seedById = new Map(SEED_FAMILIES.map((sf) => [sf.id, sf]));
+        let enriched = false;
+        parsed = parsed.map((f) => {
+          const sf = seedById.get(f.id);
+          if (sf && !f.buildingName && sf.buildingName) {
+            enriched = true;
+            return {
+              ...f,
+              buildingName: sf.buildingName,
+              wing: f.wing ?? sf.wing,
+              floor: f.floor ?? sf.floor,
+              flatNumber: f.flatNumber ?? sf.flatNumber,
+            };
+          }
+          return f;
+        });
+        if (enriched) {
+          await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(parsed));
+        }
       }
       return parsed;
     } catch (e) {
@@ -1137,6 +1157,10 @@ class OfflineStorageServiceImpl {
         headName: remFam.headName || '',
         primaryPhone: remFam.primaryPhone || '',
         villageName: remFam.villageName || '',
+        buildingName: remFam.buildingName || undefined,
+        wing: remFam.wing || undefined,
+        floor: remFam.floor || undefined,
+        flatNumber: remFam.flatNumber || undefined,
         visitIntervalDays: [7, 15, 30].includes(Number(remFam.visitIntervalDays)) ? (Number(remFam.visitIntervalDays) as 7 | 15 | 30) : null,
         nextVisitDate: remFam.nextVisitDate || '',
         lastVisitedAt: remFam.lastVisitedAt || null,

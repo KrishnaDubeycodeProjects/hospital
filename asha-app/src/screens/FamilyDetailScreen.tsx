@@ -36,6 +36,7 @@ import {
 } from 'lucide-react-native';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
+import { formatLocationBreadcrumb, formatTileLabel } from '../services/locationHeatmap';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { ChildVaccinationRecord, FamilyMember } from '../types/storage';
 import {
@@ -318,11 +319,31 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     { key: '30days', tone: 'neutral', title: tr('30 दिन में', '30 दिवसांत', 'Within 30 days'), sub: tr('सामान्य जांच', 'नियमित तपासणी', 'Routine check') },
   ];
 
+  const locationBreadcrumb = currentFamily
+    ? formatLocationBreadcrumb(
+        {
+          buildingName: currentFamily.buildingName,
+          wing: currentFamily.wing,
+          floor: currentFamily.floor,
+          flatNumber: currentFamily.flatNumber,
+          houseNo,
+          villageName: currentFamily.villageName,
+        },
+        {
+          wingPrefix: tr('विंग', 'विंग', 'Wing'),
+          floorPrefix: tr('मंज़िल', 'मजला', 'Floor'),
+          flatPrefix: tr('फ़्लैट', 'फ्लॅट', 'Flat'),
+          housePrefix: tr('घर', 'घर', 'House'),
+        }
+      )
+    : `${tr('घर', 'घर', 'House')} ${houseNo}`;
+  const tileLabel = formatTileLabel({ flatNumber: currentFamily?.flatNumber, houseNo });
+
   return (
     <View style={styles.container}>
       <AppBar
         title={currentFamily?.headName || familyName}
-        subtitle={`${tr('घर', 'घर', 'House')} ${houseNo}`}
+        subtitle={locationBreadcrumb || `${tr('घर', 'घर', 'House')} ${houseNo}`}
         onBack={onBack}
         backLabel={tr('वापस', 'मागे', 'Back')}
         right={<IconButton icon={UserPlus} tone="accent" label={tr('सदस्य जोड़ें', 'सदस्य जोडा', 'Add member')} onPress={() => setShowAdd(true)} />}
@@ -333,14 +354,16 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         <Card>
           <View style={styles.headRow}>
             <View style={[styles.houseBadge, { backgroundColor: statusTone.bg }]}>
-              <Text style={[text.display, { color: statusTone.text }]}>{houseNo < 10 ? `0${houseNo}` : houseNo}</Text>
+              <Text style={[tileLabel.length > 3 ? styles.houseBadgeCompact : text.display, { color: statusTone.text }]} numberOfLines={1}>
+                {tileLabel}
+              </Text>
             </View>
             <View style={styles.flex}>
               <Text style={text.heading} numberOfLines={1}>
                 {currentFamily?.headName || familyName}
               </Text>
-              <Text style={text.caption} numberOfLines={1}>
-                {[currentFamily?.villageName, `${familyMembers.length} ${tr('सदस्य', 'सदस्य', 'Members')}`].filter(Boolean).join(' • ')}
+              <Text style={text.caption} numberOfLines={2}>
+                {[locationBreadcrumb, `${familyMembers.length} ${tr('सदस्य', 'सदस्य', 'Members')}`].filter(Boolean).join(' • ')}
               </Text>
               {status ? (
                 <View style={styles.pillRow}>
@@ -670,7 +693,8 @@ const styles = StyleSheet.create({
   content: { padding: space.lg, gap: space.md, paddingBottom: space.xxl * 2 },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  houseBadge: { width: 64, height: 64, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseBadge: { width: 64, height: 64, paddingHorizontal: 4, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseBadgeCompact: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
   headAction: { marginTop: space.md },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: 4 },
   alertRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },

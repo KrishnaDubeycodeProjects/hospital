@@ -21,6 +21,7 @@ import {
 import { useOfflineData } from '../context/OfflineDataContext';
 import { FamilyMember, FamilyUnit } from '../types/storage';
 import { DotGrid, HouseholdDot } from '../components/DotGrid';
+import { formatLocationBreadcrumb } from '../services/locationHeatmap';
 import { parseClinicalDate } from '../services/maternalMath';
 import {
   Screen,
@@ -70,6 +71,25 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
 
   const familyById = useMemo(() => new Map(families.map((f) => [f.id, f])), [families]);
   const houseOf = (f?: FamilyUnit) => (f ? Number(f.houseNumber) || f.sequentialNumber : 0);
+  const locationOf = (f?: FamilyUnit) =>
+    f
+      ? formatLocationBreadcrumb(
+          {
+            buildingName: f.buildingName,
+            wing: f.wing,
+            floor: f.floor,
+            flatNumber: f.flatNumber,
+            houseNo: houseOf(f),
+            villageName: f.villageName,
+          },
+          {
+            wingPrefix: tr('विंग', 'विंग', 'Wing'),
+            floorPrefix: tr('मंज़िल', 'मजला', 'Floor'),
+            flatPrefix: tr('फ़्लैट', 'फ्लॅट', 'Flat'),
+            housePrefix: tr('घर', 'घर', 'House'),
+          }
+        )
+      : null;
 
   const tasks = useMemo<Task[]>(() => {
     const out: Task[] = [];
@@ -149,7 +169,9 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
         tone: urgent ? 'red' : 'amber',
         icon: Home,
         title: `${tr('घर', 'घर', 'House')} ${houseOf(f)} • ${f.headName}`,
-        subtitle: urgent ? tr('7 दिन भेंट', '7 दिवस भेट', '7-day visit') : tr('15 दिन भेंट', '15 दिवस भेट', '15-day visit'),
+        subtitle: [locationOf(f), urgent ? tr('7 दिन भेंट', '7 दिवस भेट', '7-day visit') : tr('15 दिन भेंट', '15 दिवस भेट', '15-day visit')]
+          .filter(Boolean)
+          .join(' • '),
         pill: urgent ? tr('भेंट जरूरी', 'भेट आवश्यक', 'Visit needed') : tr('भेंट देय', 'भेट देय', 'Visit due'),
         rank: urgent ? 5 : 35,
         onPress: () => onOpenFamily(houseOf(f), f.headName),
@@ -184,6 +206,10 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
             familyUnitId: f.id,
             primaryPhone: f.primaryPhone || '',
             villageName: f.villageName || '',
+            buildingName: f.buildingName,
+            wing: f.wing,
+            floor: f.floor,
+            flatNumber: f.flatNumber,
             membersList: fm.map((m) => ({
               id: m.id,
               name: m.name,

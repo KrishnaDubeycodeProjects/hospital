@@ -5,7 +5,16 @@ export interface SearchMatchResult {
   family: FamilyUnit;
   score: number;
   matchedMember?: FamilyMember;
-  matchType: 'head_exact' | 'head_prefix' | 'head_fuzzy' | 'house_number' | 'member_exact' | 'member_prefix' | 'member_fuzzy';
+  matchType:
+    | 'head_exact'
+    | 'head_prefix'
+    | 'head_fuzzy'
+    | 'house_number'
+    | 'flat_number'
+    | 'building_location'
+    | 'member_exact'
+    | 'member_prefix'
+    | 'member_fuzzy';
 }
 
 /**
@@ -138,10 +147,33 @@ export function fuzzySearchFamilies(
     let matchType: SearchMatchResult['matchType'] = 'head_fuzzy';
     let matchedMember: FamilyMember | undefined = undefined;
 
-    // A. Check House Number
-    if (family.houseNumber.toString().includes(cleanQuery)) {
+    // A. Check House Number & Flat Number
+    if (family.houseNumber.toString().toLowerCase().includes(cleanQuery)) {
       bestScore = 90;
       matchType = 'house_number';
+    }
+    if (family.flatNumber) {
+      const flatMatch = calculateTextSimilarity(cleanQuery, family.flatNumber);
+      if (flatMatch.score > bestScore) {
+        bestScore = flatMatch.score;
+        matchType = 'flat_number';
+      }
+    }
+
+    // A2. Check Building Name, Wing, Floor
+    const locationParts = [
+      family.buildingName,
+      family.wing ? `wing ${family.wing}` : undefined,
+      family.wing,
+      family.floor ? `floor ${family.floor}` : undefined,
+      family.floor,
+    ].filter((v): v is string => Boolean(v && v.trim()));
+    for (const part of locationParts) {
+      const locMatch = calculateSimilarity(cleanQuery, part);
+      if (locMatch.score > bestScore) {
+        bestScore = locMatch.score;
+        matchType = 'building_location';
+      }
     }
 
     // B. Check Head Name
