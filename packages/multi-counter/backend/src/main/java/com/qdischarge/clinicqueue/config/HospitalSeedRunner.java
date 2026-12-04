@@ -51,6 +51,7 @@ public class HospitalSeedRunner implements ApplicationRunner {
                     location,
                     appProperties.getHospitalOpenTime(),
                     appProperties.getHospitalCloseTime(),
+                    null,
                     appProperties.getAvgServiceMinutes(),
                     appProperties.getHospitalActiveCounters()
             ));

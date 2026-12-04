@@ -370,7 +370,7 @@ export default function PatientCourses() {
                   )}
                 </Card>
 
-                {/* Documents */}}}
+                {/* Documents */}
                 <Card title="Diagnostic Documents & Reports">
                   {!timeline?.documents || timeline.documents.length === 0 ? (
                     <EmptyState title="No documents attached to this episode." />

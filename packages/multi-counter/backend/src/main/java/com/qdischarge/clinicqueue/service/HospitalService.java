@@ -1,3 +1,4 @@
+
 package com.qdischarge.clinicqueue.service;
 
 import com.qdischarge.clinicqueue.config.AppProperties;
@@ -89,13 +90,18 @@ public class HospitalService {
                     updated_at = CURRENT_TIMESTAMP
                 RETURNING *
                 """;
-        List<HospitalDto> rows = jdbc.query(sql, Map.of(
-                "slug", req.uriSlug(), "name", req.name(), "address", req.address() == null ? "" : req.address(),
-                "digipin", resolved.digipin(), "lat", resolved.lat(), "lon", resolved.lon(),
-                "open", open, "close", close,
-                "avgService", avgServiceMinutes,
-                "counters", req.activeCounters() == null ? 1 : req.activeCounters(),
-                "joinCode", generateJoinCode()
+        List<HospitalDto> rows = jdbc.query(sql, Map.ofEntries(
+                Map.entry("slug", req.uriSlug()),
+                Map.entry("name", req.name()),
+                Map.entry("address", req.address() == null ? "" : req.address()),
+                Map.entry("digipin", resolved.digipin()),
+                Map.entry("lat", resolved.lat()),
+                Map.entry("lon", resolved.lon()),
+                Map.entry("open", open),
+                Map.entry("close", close),
+                Map.entry("avgService", avgServiceMinutes),
+                Map.entry("counters", req.activeCounters() == null ? 1 : req.activeCounters()),
+                Map.entry("joinCode", generateJoinCode())
         ), ROW_MAPPER);
         return finish(rows.get(0));
     }
