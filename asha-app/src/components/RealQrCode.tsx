@@ -22,8 +22,8 @@ export const RealQrCode: React.FC<RealQrCodeProps> = ({
         typeof value === 'string' && value.trim()
           ? value.trim()
           : typeof value === 'object' && value !== null
-          ? JSON.stringify(value)
-          : 'ANM-QR-SESSION-ACTIVE';
+            ? JSON.stringify(value)
+            : 'ANM-QR-SESSION-ACTIVE';
 
       const qr = QRCode.create(safeValue, {
         errorCorrectionLevel: 'M',
@@ -74,7 +74,7 @@ export const RealQrCode: React.FC<RealQrCodeProps> = ({
           </Svg>
         ) : (
           <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{tr('QR कोड लोड नहीं हुआ', 'QR कोड लोड झाला नाही', 'QR code did not load')}</Text>
+            <Text style={styles.errorText}>{tr('QR code could not load', 'QR कोड लोड झाला नाही')}</Text>
           </View>
         )}
       </View>

@@ -174,30 +174,30 @@ export const ChoPerformanceScreen: React.FC = () => {
 
   const gradeLabel = (score: number) =>
     score >= 75
-      ? tr('उत्कृष्ट', 'उत्कृष्ट', 'Excellent')
+      ? tr('Excellent', 'उत्कृष्ट')
       : score >= 50
-      ? tr('अच्छा', 'चांगले', 'Good')
+      ? tr('Good', 'चांगले')
       : score >= 30
-      ? tr('सुधार चाहिए', 'सुधारणा हवी', 'Needs improvement')
-      : tr('कमज़ोर', 'कमकुवत', 'Weak');
+      ? tr('Needs improvement', 'सुधारणा हवी')
+      : tr('Weak', 'कमकुवत');
 
   const idleLabel = (d: number | null) =>
     d == null
-      ? tr('कोई गतिविधि नहीं', 'कोणतीही क्रिया नाही', 'No activity')
+      ? tr('No activity', 'कोणतीही क्रिया नाही')
       : d === 0
-      ? tr('आज सक्रिय', 'आज सक्रिय', 'Active today')
+      ? tr('Active today', 'आज सक्रिय')
       : d === 1
-      ? tr('कल सक्रिय', 'काल सक्रिय', 'Active yesterday')
-      : tr(`${d} दिन पहले`, `${d} दिवसांपूर्वी`, `${d} days ago`);
+      ? tr('Active yesterday', 'काल सक्रिय')
+      : tr(`${d} days ago`, `${d} दिवसांपूर्वी`);
 
   const attLabel = (st?: string) =>
     st === 'PRESENT'
-      ? tr('उपस्थित', 'हजर', 'Present')
+      ? tr('Present', 'हजर')
       : st === 'OD'
-      ? tr('ऑन ड्यूटी (OD)', 'ऑन ड्युटी (OD)', 'OD (On Duty)')
+      ? tr('OD (On Duty)', 'ऑन ड्युटी (OD)')
       : st === 'ABSENT'
-      ? tr('अनुपस्थित', 'गैरहजर', 'Absent')
-      : tr('दर्ज नहीं', 'नोंद नाही', 'Not marked');
+      ? tr('Absent', 'गैरहजर')
+      : tr('Not marked', 'नोंद नाही');
 
   const handleDownload = async () => {
     setExporting(true);
@@ -226,7 +226,7 @@ export const ChoPerformanceScreen: React.FC = () => {
           grade: gradeLabel(w.score),
         })),
         {
-          lang: language === 'mr' ? 'mr' : language === 'en' ? 'en' : 'hi',
+          lang: language === 'mr' ? 'mr' : 'en',
           choName: user?.name || '',
           block: user?.blockName,
           district: user?.districtName,
@@ -261,64 +261,64 @@ export const ChoPerformanceScreen: React.FC = () => {
       <View style={styles.hero}>
         <View style={styles.heroTop}>
           <View style={styles.flex}>
-            <Text style={styles.heroKicker}>{tr('सेक्टर प्रदर्शन', 'सेक्टर कामगिरी', 'Sector performance')}</Text>
+            <Text style={styles.heroKicker}>{tr('Sector performance', 'सेक्टर कामगिरी')}</Text>
             <View style={styles.heroScoreRow}>
               <Text style={styles.heroScore}>{summary.avgScore}</Text>
               <Text style={styles.heroScoreMax}>/100</Text>
             </View>
             <Text style={styles.heroSub}>
-              {tr('औसत आशा स्कोर', 'सरासरी आशा गुण', 'Average ASHA score')} · {gradeLabel(summary.avgScore)}
+              {tr('Average ASHA score', 'सरासरी आशा गुण')} · {gradeLabel(summary.avgScore)}
             </Text>
           </View>
-          <Button label={tr('ताज़ा करें', 'रिफ्रेश', 'Refresh')} icon={RefreshCw} variant="secondary" loading={loading} onPress={load} />
+          <Button label={tr('Refresh', 'रिफ्रेश')} icon={RefreshCw} variant="secondary" loading={loading} onPress={load} />
         </View>
         <ProgressBar value={summary.avgScore} track="rgba(255,255,255,0.25)" fill={color.white} />
         <View style={styles.heroStats}>
-          <HeroStat value={`${summary.active7d}/${ashas.length}`} label={tr('सक्रिय (7 दिन)', 'सक्रिय (7 दिवस)', 'Active (7 days)')} />
-          <HeroStat value={`${pct(summary.visited, summary.families)}%`} label={tr('घर कवरेज', 'घर व्याप्ती', 'Home coverage')} />
-          <HeroStat value={summary.surveys7d} label={tr('सर्वे (7 दिन)', 'सर्वे (7 दिवस)', 'Surveys (7 days)')} />
+          <HeroStat value={`${summary.active7d}/${ashas.length}`} label={tr('Active (7 days)', 'सक्रिय (7 दिवस)')} />
+          <HeroStat value={`${pct(summary.visited, summary.families)}%`} label={tr('Home coverage', 'घर व्याप्ती')} />
+          <HeroStat value={summary.surveys7d} label={tr('Surveys (7 days)', 'सर्वे (7 दिवस)')} />
         </View>
       </View>
 
       {error ? (
         <Card tone="amber">
-          <Text style={text.body}>{tr('डेटा लोड नहीं हुआ', 'डेटा लोड झाला नाही', 'Data not loaded')}</Text>
-          <Button label={tr('फिर से कोशिश करें', 'पुन्हा प्रयत्न करा', 'Try again')} icon={RefreshCw} variant="secondary" onPress={load} />
+          <Text style={text.body}>{tr('Data not loaded', 'डेटा लोड झाला नाही')}</Text>
+          <Button label={tr('Try again', 'पुन्हा प्रयत्न करा')} icon={RefreshCw} variant="secondary" onPress={load} />
         </Card>
       ) : null}
 
       {/* ---- KPI grid ---- */}
       <View style={styles.grid}>
-        <Kpi icon={Home} tone="accent" value={summary.families} label={tr('परिवार', 'कुटुंबे', 'Families')} />
-        <Kpi icon={ClipboardCheck} tone="green" value={summary.surveys30d} label={tr('सर्वे (30 दिन)', 'सर्वे (30 दिवस)', 'Surveys (30 days)')} />
+        <Kpi icon={Home} tone="accent" value={summary.families} label={tr('Families', 'कुटुंबे')} />
+        <Kpi icon={ClipboardCheck} tone="green" value={summary.surveys30d} label={tr('Surveys (30 days)', 'सर्वे (30 दिवस)')} />
         <Kpi
           icon={Route}
           tone={summary.pendingRef > 0 ? 'amber' : 'neutral'}
           value={summary.pendingRef}
-          label={tr('लंबित रेफरल', 'प्रलंबित रेफरल', 'Pending referrals')}
+          label={tr('Pending referrals', 'प्रलंबित रेफरल')}
         />
         <Kpi
           icon={CalendarClock}
           tone={summary.overdue > 0 ? 'red' : 'neutral'}
           value={summary.overdue}
-          label={tr('अतिदेय कार्य', 'थकीत कामे', 'Overdue tasks')}
+          label={tr('Overdue tasks', 'थकीत कामे')}
         />
       </View>
 
       {/* ---- Beneficiaries ---- */}
       <Card>
-        <Text style={text.label}>{tr('लाभार्थी', 'लाभार्थी', 'Beneficiaries')}</Text>
+        <Text style={text.label}>{tr('Beneficiaries', 'लाभार्थी')}</Text>
         <View style={styles.benefRow}>
-          <Benef icon={HeartPulse} tone="red" value={summary.pregnant} label={tr('गर्भवती', 'गर्भवती', 'Pregnant')} />
-          <Benef icon={Activity} tone="amber" value={summary.ncd} label={tr('एनसीडी', 'एनसीडी', 'NCD')} />
-          <Benef icon={Baby} tone="accent" value={summary.children} label={tr('5 वर्ष से कम', '5 वर्षांखालील', 'Under 5 years')} />
+          <Benef icon={HeartPulse} tone="red" value={summary.pregnant} label={tr('Pregnant', 'गर्भवती')} />
+          <Benef icon={Activity} tone="amber" value={summary.ncd} label={tr('NCD', 'एनसीडी')} />
+          <Benef icon={Baby} tone="accent" value={summary.children} label={tr('Under 5 years', '5 वर्षांखालील')} />
         </View>
       </Card>
 
       {/* ---- Ranked workers ---- */}
-      <SectionTitle label={tr('आशा रैंकिंग', 'आशा क्रमवारी', 'ASHA ranking')} count={visible.length} />
+      <SectionTitle label={tr('ASHA ranking', 'आशा क्रमवारी')} count={visible.length} />
       <Button
-        label={tr('रिपोर्ट डाउनलोड (PDF)', 'अहवाल डाउनलोड (PDF)', 'Download report (PDF)')}
+        label={tr('Download report (PDF)', 'अहवाल डाउनलोड (PDF)')}
         icon={Download}
         variant="secondary"
         loading={exporting}
@@ -326,20 +326,20 @@ export const ChoPerformanceScreen: React.FC = () => {
         onPress={handleDownload}
       />
       {exportError ? (
-        <Text style={[text.caption, { color: color.redText }]}>{tr('रिपोर्ट नहीं बन सकी', 'अहवाल तयार झाला नाही', 'Report could not be created')}</Text>
+        <Text style={[text.caption, { color: color.redText }]}>{tr('Report could not be created', 'अहवाल तयार झाला नाही')}</Text>
       ) : null}
       <Segmented
         options={[
-          { key: 'all', label: tr('सभी', 'सर्व', 'All') },
-          { key: 'attention', label: `${tr('ध्यान दें', 'लक्ष द्या', 'Needs attention')} (${summary.attention})` },
-          { key: 'top', label: tr('श्रेष्ठ', 'उत्तम', 'Top') },
+          { key: 'all', label: tr('All', 'सर्व') },
+          { key: 'attention', label: `${tr('Needs attention', 'लक्ष द्या')} (${summary.attention})` },
+          { key: 'top', label: tr('Top', 'उत्तम') },
         ]}
         value={filter}
         onChange={setFilter}
       />
 
       {!loading && !error && visible.length === 0 ? (
-        <EmptyState icon={Users} title={tr('कोई आशा नहीं', 'कोणतीही आशा नाही', 'No ASHAs')} />
+        <EmptyState icon={Users} title={tr('No ASHAs', 'कोणतीही आशा नाही')} />
       ) : null}
 
       <View style={styles.list}>
@@ -377,10 +377,10 @@ export const ChoPerformanceScreen: React.FC = () => {
               <ProgressBar value={w.score} fill={p.fg} />
 
               <View style={styles.miniRow}>
-                <Mini value={`${w.coverage}%`} label={tr('कवरेज', 'व्याप्ती', 'Coverage')} />
-                <Mini value={w.surveys7d} label={tr('सर्वे/सप्ताह', 'सर्वे/आठवडा', 'Surveys/week')} />
-                <Mini value={`${w.completion}%`} label={tr('कार्य पूर्ण', 'काम पूर्ण', 'Tasks done')} />
-                <Mini value={w.tasksOverdue} label={tr('अतिदेय', 'थकीत', 'Overdue')} tone={w.tasksOverdue > 0 ? 'red' : undefined} />
+                <Mini value={`${w.coverage}%`} label={tr('Coverage', 'व्याप्ती')} />
+                <Mini value={w.surveys7d} label={tr('Surveys/week', 'सर्वे/आठवडा')} />
+                <Mini value={`${w.completion}%`} label={tr('Tasks done', 'काम पूर्ण')} />
+                <Mini value={w.tasksOverdue} label={tr('Overdue', 'थकीत')} tone={w.tasksOverdue > 0 ? 'red' : undefined} />
               </View>
 
               <View style={styles.footRow}>
@@ -393,16 +393,16 @@ export const ChoPerformanceScreen: React.FC = () => {
                 <StatusPill tone={attendanceTone(w.attendanceStatus)} label={attLabel(w.attendanceStatus)} />
                 <StatusPill
                   tone={(w.completedFlatsToday || 0) > 0 ? 'green' : 'neutral'}
-                  label={`${w.completedFlatsToday || 0}/${w.familyCount} ${tr('फ्लैट', 'फ्लॅट', 'Flats')} · ${pct(w.completedFlatsToday || 0, w.familyCount)}%`}
+                  label={`${w.completedFlatsToday || 0}/${w.familyCount} ${tr('Flats', 'फ्लॅट')} · ${pct(w.completedFlatsToday || 0, w.familyCount)}%`}
                 />
                 {w.pendingReferralCount > 0 ? (
-                  <StatusPill tone="amber" icon={Route} label={`${w.pendingReferralCount} ${tr('रेफरल', 'रेफरल', 'Referrals')}`} />
+                  <StatusPill tone="amber" icon={Route} label={`${w.pendingReferralCount} ${tr('Referrals', 'रेफरल')}`} />
                 ) : null}
               </View>
               <View style={styles.dailySubRow}>
                 <Text style={text.micro}>
-                  {tr('फील्ड समय', 'फील्ड वेळ', 'Duration')}: {fmtDuration(w.totalFieldMinsToday)} · {tr('ड्राइव', 'ड्राईव्ह', 'Drives')}:{' '}
-                  {w.completedDrivesToday || 0} · {tr('सर्वे आज', 'आजचे सर्वे', 'Surveys')}: {w.completedSurveysToday || 0}
+                  {tr('Duration', 'फील्ड वेळ')}: {fmtDuration(w.totalFieldMinsToday)} · {tr('Drives', 'ड्राईव्ह')}:{' '}
+                  {w.completedDrivesToday || 0} · {tr('Surveys', 'आजचे सर्वे')}: {w.completedSurveysToday || 0}
                 </Text>
               </View>
             </Card>
@@ -484,19 +484,19 @@ const WorkerSheet: React.FC<{
 
   const catLabel = (kind: string, cat: string) => {
     if (kind === 'SURVEY') {
-      if (cat === 'PREGNANCY') return tr('गर्भावस्था सर्वे', 'गर्भधारणा सर्वे', 'Pregnancy survey');
-      if (cat === 'DISEASE') return tr('एनसीडी सर्वे', 'एनसीडी सर्वे', 'NCD survey');
-      if (cat === 'CHILD') return tr('बाल सर्वे', 'बालक सर्वे', 'Child survey');
-      return tr('सर्वे', 'सर्वे', 'Surveys');
+      if (cat === 'PREGNANCY') return tr('Pregnancy survey', 'गर्भधारणा सर्वे');
+      if (cat === 'DISEASE') return tr('NCD survey', 'एनसीडी सर्वे');
+      if (cat === 'CHILD') return tr('Child survey', 'बालक सर्वे');
+      return tr('Surveys', 'सर्वे');
     }
-    if (cat.includes('REFERRAL')) return tr('रेफरल', 'रेफरल', 'Referrals');
-    return tr('फॉलो-अप', 'फॉलो-अप', 'Follow-up');
+    if (cat.includes('REFERRAL')) return tr('Referrals', 'रेफरल');
+    return tr('Follow-up', 'फॉलो-अप');
   };
   const statusPill = (status?: string | null) => {
-    if (!status) return <StatusPill tone="green" icon={CircleCheck} label={tr('दर्ज', 'नोंद', 'Recorded')} />;
-    if (status === 'COMPLETED') return <StatusPill tone="green" icon={CircleCheck} label={tr('पूर्ण', 'पूर्ण', 'Done')} />;
-    if (status === 'APPROVED_CHO') return <StatusPill tone="accent" icon={CircleCheck} label={tr('स्वीकृत', 'मंजूर', 'Approved')} />;
-    return <StatusPill tone="amber" icon={Clock} label={tr('लंबित', 'प्रलंबित', 'Pending')} />;
+    if (!status) return <StatusPill tone="green" icon={CircleCheck} label={tr('Recorded', 'नोंद')} />;
+    if (status === 'COMPLETED') return <StatusPill tone="green" icon={CircleCheck} label={tr('Done', 'पूर्ण')} />;
+    if (status === 'APPROVED_CHO') return <StatusPill tone="accent" icon={CircleCheck} label={tr('Approved', 'मंजूर')} />;
+    return <StatusPill tone="amber" icon={Clock} label={tr('Pending', 'प्रलंबित')} />;
   };
   const fmtDate = (iso: string) => {
     const d = new Date(iso);
@@ -510,7 +510,7 @@ const WorkerSheet: React.FC<{
   const maxDay = Math.max(1, ...(activity?.daily || []).map((d) => d.surveys + d.tasksDone));
 
   return (
-    <Sheet visible onClose={onClose} title={worker.name} closeLabel={tr('बंद करें', 'बंद करा', 'Close')}>
+    <Sheet visible onClose={onClose} title={worker.name} closeLabel={tr('Close', 'बंद करा')}>
       <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetBody}>
         {/* Score */}
         <View style={[styles.detailScore, { backgroundColor: p.bg, borderColor: p.line }]}>
@@ -519,9 +519,9 @@ const WorkerSheet: React.FC<{
             <Text style={[text.label, { color: p.text }]}>{gradeLabel(worker.score)}</Text>
           </View>
           <View style={[styles.flex, styles.breakdown]}>
-            <Breakdown label={tr('घर कवरेज', 'घर व्याप्ती', 'Home coverage')} value={worker.coverage} />
-            <Breakdown label={tr('कार्य पूर्ण', 'काम पूर्ण', 'Tasks done')} value={worker.completion} />
-            <Breakdown label={tr('सर्वे गतिविधि', 'सर्वे क्रिया', 'Survey activity')} value={worker.activity} />
+            <Breakdown label={tr('Home coverage', 'घर व्याप्ती')} value={worker.coverage} />
+            <Breakdown label={tr('Tasks done', 'काम पूर्ण')} value={worker.completion} />
+            <Breakdown label={tr('Survey activity', 'सर्वे क्रिया')} value={worker.activity} />
           </View>
         </View>
 
@@ -534,41 +534,41 @@ const WorkerSheet: React.FC<{
 
         {/* Work numbers */}
         <View style={styles.grid}>
-          <Kpi icon={Home} tone="accent" value={`${worker.completedFlatsToday || 0}/${worker.familyCount}`} label={tr('आज के फ्लैट', 'आजचे फ्लॅट', 'Flats today')} />
-          <Kpi icon={Clock} tone="green" value={fmtDuration(worker.totalFieldMinsToday)} label={tr('फील्ड समय', 'फील्ड वेळ', 'Field duration')} />
-          <Kpi icon={ClipboardCheck} tone="green" value={worker.completedSurveysToday || 0} label={tr('आज के सर्वे', 'आजचे सर्वे', 'Surveys today')} />
+          <Kpi icon={Home} tone="accent" value={`${worker.completedFlatsToday || 0}/${worker.familyCount}`} label={tr('Flats today', 'आजचे फ्लॅट')} />
+          <Kpi icon={Clock} tone="green" value={fmtDuration(worker.totalFieldMinsToday)} label={tr('Field duration', 'फील्ड वेळ')} />
+          <Kpi icon={ClipboardCheck} tone="green" value={worker.completedSurveysToday || 0} label={tr('Surveys today', 'आजचे सर्वे')} />
           <Kpi
             icon={CalendarClock}
             tone={worker.tasksOverdue > 0 ? 'red' : 'neutral'}
             value={`${worker.tasksOverdue}/${worker.tasksOpen}`}
-            label={tr('अतिदेय / खुले', 'थकीत / खुले', 'Overdue / open')}
+            label={tr('Overdue / open', 'थकीत / खुले')}
           />
         </View>
 
         {/* Attendance & Manual OD Override */}
         <Card>
           <View style={styles.inline}>
-            <Text style={[text.label, styles.flex]}>{tr('आज की उपस्थिति / OD', 'आजची हजेरी / OD', 'Attendance / OD')}</Text>
+            <Text style={[text.label, styles.flex]}>{tr('Attendance / OD', 'आजची हजेरी / OD')}</Text>
             <StatusPill tone={attendanceTone(worker.attendanceStatus)} label={attLabel(worker.attendanceStatus)} />
           </View>
           <Text style={text.micro}>
-            {tr('चेक-इन', 'चेक-इन', 'First check-in')}: {fmtTime(worker.firstCheckIn)} · {tr('अंतिम', 'शेवटचा', 'Latest')}: {fmtTime(worker.latestTimestamp)}
+            {tr('First check-in', 'चेक-इन')}: {fmtTime(worker.firstCheckIn)} · {tr('Latest', 'शेवटचा')}: {fmtTime(worker.latestTimestamp)}
           </Text>
           <View style={styles.attChipsWrap}>
             <Chips
               value={(worker.attendanceStatus as 'PRESENT' | 'OD' | 'ABSENT') || 'PRESENT'}
               onChange={(st) => !savingAtt && handleSetAttendance(st)}
               options={[
-                { key: 'PRESENT', label: tr('उपस्थित', 'हजर', 'Present'), tone: 'green' },
-                { key: 'OD', label: tr('ऑन ड्यूटी (OD)', 'ऑन ड्युटी (OD)', 'OD'), tone: 'accent' },
-                { key: 'ABSENT', label: tr('अनुपस्थित', 'गैरहजर', 'Absent'), tone: 'red' },
+                { key: 'PRESENT', label: tr('Present', 'हजर'), tone: 'green' },
+                { key: 'OD', label: tr('OD', 'ऑन ड्युटी (OD)'), tone: 'accent' },
+                { key: 'ABSENT', label: tr('Absent', 'गैरहजर'), tone: 'red' },
               ]}
             />
           </View>
         </Card>
 
         {/* Flat-by-flat daily visit log breakdown */}
-        <Text style={text.label}>{tr('आज के फ्लैट भ्रमण', 'आजच्या फ्लॅट भेटी', 'Today flat visits')} ({dailyVisits?.visits?.length || 0})</Text>
+        <Text style={text.label}>{tr('Today flat visits', 'आजच्या फ्लॅट भेटी')} ({dailyVisits?.visits?.length || 0})</Text>
         {dailyVisits && dailyVisits.visits.length > 0 ? (
           <View style={styles.trail}>
             {dailyVisits.visits.map((v) => (
@@ -589,23 +589,23 @@ const WorkerSheet: React.FC<{
             ))}
           </View>
         ) : (
-          <Text style={text.caption}>{tr('आज अभी कोई विज़िट लॉग नहीं है', 'आज अद्याप कोणतीही भेट नोंद नाही', 'No visits logged today')}</Text>
+          <Text style={text.caption}>{tr('No visits logged today', 'आज अद्याप कोणतीही भेट नोंद नाही')}</Text>
         )}
 
         <View style={styles.benefRow}>
-          <Benef icon={HeartPulse} tone="red" value={worker.pregnantCount} label={tr('गर्भवती', 'गर्भवती', 'Pregnant')} />
-          <Benef icon={Activity} tone="amber" value={worker.ncdCount} label={tr('एनसीडी', 'एनसीडी', 'NCD')} />
-          <Benef icon={Route} tone={worker.pendingReferralCount > 0 ? 'amber' : 'neutral'} value={worker.pendingReferralCount} label={tr('लंबित रेफरल', 'प्रलंबित रेफरल', 'Pending referrals')} />
+          <Benef icon={HeartPulse} tone="red" value={worker.pregnantCount} label={tr('Pregnant', 'गर्भवती')} />
+          <Benef icon={Activity} tone="amber" value={worker.ncdCount} label={tr('NCD', 'एनसीडी')} />
+          <Benef icon={Route} tone={worker.pendingReferralCount > 0 ? 'amber' : 'neutral'} value={worker.pendingReferralCount} label={tr('Pending referrals', 'प्रलंबित रेफरल')} />
         </View>
 
         {/* 14-day chart */}
-        <Text style={text.label}>{tr('पिछले 14 दिन', 'मागील 14 दिवस', 'Last 14 days')}</Text>
+        <Text style={text.label}>{tr('Last 14 days', 'मागील 14 दिवस')}</Text>
         {loading ? (
           <ActivityIndicator color={color.accent} />
         ) : failed ? (
-          <Text style={text.caption}>{tr('गतिविधि लोड नहीं हुई', 'क्रिया लोड झाली नाही', 'Activity not loaded')}</Text>
+          <Text style={text.caption}>{tr('Activity not loaded', 'क्रिया लोड झाली नाही')}</Text>
         ) : (
-          <View style={styles.chart} accessibilityLabel={tr('दैनिक गतिविधि', 'दैनिक क्रिया', 'Daily activity')}>
+          <View style={styles.chart} accessibilityLabel={tr('Daily activity', 'दैनिक क्रिया')}>
             {(activity?.daily || []).map((d) => {
               const total = d.surveys + d.tasksDone;
               return (
@@ -629,7 +629,7 @@ const WorkerSheet: React.FC<{
         {/* Recent trail */}
         {activity && activity.recent.length > 0 ? (
           <>
-            <Text style={text.label}>{tr('हाल का काम', 'अलीकडील काम', 'Recent work')}</Text>
+            <Text style={text.label}>{tr('Recent work', 'अलीकडील काम')}</Text>
             <View style={styles.trail}>
               {activity.recent.slice(0, 10).map((r, i) => (
                 <View key={`${r.at}-${i}`} style={styles.trailRow}>
@@ -639,7 +639,7 @@ const WorkerSheet: React.FC<{
                       {catLabel(r.kind, r.category)} · {r.memberName || '—'}
                     </Text>
                     <Text style={text.micro} numberOfLines={1}>
-                      {[fmtDate(r.at), r.houseNumber ? `${tr('घर', 'घर', 'House')} ${r.houseNumber}` : null, r.villageName]
+                      {[fmtDate(r.at), r.houseNumber ? `${tr('House', 'घर')} ${r.houseNumber}` : null, r.villageName]
                         .filter(Boolean)
                         .join(' · ')}
                     </Text>
@@ -654,7 +654,7 @@ const WorkerSheet: React.FC<{
         <ListRow
           icon={Phone}
           title={worker.phone}
-          subtitle={tr('कॉल करें', 'कॉल करा', 'Call')}
+          subtitle={tr('Call', 'कॉल करा')}
           onPress={() => Linking.openURL(`tel:${worker.phone}`)}
         />
       </ScrollView>

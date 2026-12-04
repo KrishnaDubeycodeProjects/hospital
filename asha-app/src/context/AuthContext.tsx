@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { getStoredLanguage, pick } from '../utils/storedLanguage';
+import { getStoredLanguage, normalizeAppLanguage, pick } from '../utils/storedLanguage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setStorageWorkerPhone } from '../storage/OfflineStorageService';
 import { setAuthToken, authHeader } from '../api/authSession';
@@ -17,14 +17,14 @@ export interface UserProfile {
   assignedAnm?: string;
   blockName?: string;
   districtName?: string;
-  preferredLanguage?: 'hi' | 'mr' | 'en';
+  preferredLanguage?: 'en' | 'mr';
   /** Server-assigned PHC / sub-centre id and household count (loaded at login). */
   phcId?: number;
   householdCount?: number;
 }
 
 /** Shown when an OTP-verified number is not a CHO-registered worker. */
-export const NOT_REGISTERED_MESSAGE = 'यह नंबर पंजीकृत नहीं है। कृपया अपने सीएचओ से संपर्क करें।';
+export const NOT_REGISTERED_MESSAGE = 'This number is not registered. Please contact your CHO.';
 
 interface AuthContextType {
   isAuthenticated: boolean;
@@ -43,7 +43,7 @@ interface AuthContextType {
     role: 'ASHA' | 'ANM';
     village: string;
     subcenter?: string;
-    preferredLanguage?: 'hi' | 'mr' | 'en';
+    preferredLanguage?: 'en' | 'mr';
   }) => Promise<{ success: boolean; message: string }>;
 }
 
@@ -114,7 +114,7 @@ export function isTestWorkerPhone(phone: string): boolean {
 }
 
 const ROLE_TITLES: Record<UserRole, string> = {
-  ASHA: 'ASHA Worker (आशा कार्यकर्ता)',
+  ASHA: 'ASHA Worker',
   ANM: 'Auxiliary Nurse Midwife (ANM)',
   CHO: 'Community Health Officer',
 };
@@ -172,7 +172,7 @@ async function resolveProfileForPhone(cleanPhone: string): Promise<UserProfile> 
           village: match.village || '',
           phone: '+91' + cleanDigits,
           ashaId: `${role}-${cleanDigits.slice(-4)}`,
-          preferredLanguage: match.preferredLanguage || 'hi',
+          preferredLanguage: normalizeAppLanguage(match.preferredLanguage),
         };
       }
     }
@@ -281,11 +281,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
    */
   const sendOtp = async (phone: string): Promise<{ success: boolean; message: string; testOtp?: string }> => {
     const lang = await getStoredLanguage();
-    const L = (hi: string, mr: string, en: string) => pick(lang, hi, mr, en);
+    const L = (en: string, mr: string) => pick(lang, en, mr);
     const srv = (m: unknown) => (typeof m === 'string' && m.trim() ? m.trim() : null);
     const cleanPhone = normalizePhone(phone);
     if (!cleanPhone || cleanPhone.length < 10) {
-      return { success: false, message: L('कृपया वैध 10-अंकीय मोबाइल नंबर दर्ज करें', 'कृपया वैध 10-अंकी मोबाइल नंबर टाका', 'Please enter a valid 10-digit mobile number') };
+      return { success: false, message: L('Please enter a valid 10-digit mobile number', 'कृपया वैध 10-अंकी मोबाइल नंबर टाका') };
     }
 
     try {
@@ -301,32 +301,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const data = await res.json().catch(() => ({}));
 
       if (res.ok && data.success !== false) {
-        // Backend flags designated test numbers and returns their fixed code; real numbers never get it.
         const testOtp = data.testAccount && data.testOtp ? String(data.testOtp) : isTestWorkerPhone(cleanPhone) ? TEST_OTP : undefined;
         return {
           success: true,
           testOtp,
-          message: srv(data.message) || L('OTP सफलतापूर्वक WhatsApp और SMS द्वारा भेजा गया है!', 'OTP WhatsApp आणि SMS द्वारे पाठवला आहे!', 'OTP sent via WhatsApp and SMS!'),
+          message: srv(data.message) || L('OTP sent via WhatsApp and SMS!', 'OTP WhatsApp आणि SMS द्वारे पाठवला आहे!'),
         };
       } else {
         return {
           success: false,
-          message: srv(data.message) || L('OTP भेजने में विफल। कृपया पुनः प्रयास करें।', 'OTP पाठवता आला नाही. कृपया पुन्हा प्रयत्न करा.', 'Could not send OTP. Please try again.'),
+          message: srv(data.message) || L('Could not send OTP. Please try again.', 'OTP पाठवता आला नाही. कृपया पुन्हा प्रयत्न करा.'),
         };
       }
     } catch (err: any) {
       console.warn('Network sendOtp error:', err);
-      // Offline: only designated test numbers can continue (with the fixed test code).
       if (isTestWorkerPhone(cleanPhone)) {
         return {
           success: true,
           testOtp: TEST_OTP,
-          message: L(`ऑफ़लाइन मोड: टेस्ट नंबर (कोड: ${TEST_OTP})`, `ऑफलाइन मोड: टेस्ट नंबर (कोड: ${TEST_OTP})`, `Offline mode: test number (code ${TEST_OTP})`),
+          message: L(`Offline mode: test number (code ${TEST_OTP})`, `ऑफलाइन मोड: टेस्ट नंबर (कोड: ${TEST_OTP})`),
         };
       }
       return {
         success: false,
-        message: L('OTP भेजने के लिए इंटरनेट आवश्यक है। कृपया इंटरनेट जांचें।', 'OTP पाठवण्यासाठी इंटरनेट आवश्यक आहे. कृपया इंटरनेट तपासा.', 'Internet is needed to send the OTP. Please check your connection.'),
+        message: L('Internet is needed to send the OTP. Please check your connection.', 'OTP पाठवण्यासाठी इंटरनेट आवश्यक आहे. कृपया इंटरनेट तपासा.'),
       };
     }
   };
@@ -339,13 +337,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     code: string
   ): Promise<{ success: boolean; message: string }> => {
     const lang = await getStoredLanguage();
-    const L = (hi: string, mr: string, en: string) => pick(lang, hi, mr, en);
+    const L = (en: string, mr: string) => pick(lang, en, mr);
     const srv = (m: unknown) => (typeof m === 'string' && m.trim() ? m.trim() : null);
     const cleanPhone = normalizePhone(phone);
     const cleanCode = code.trim();
 
     if (!cleanCode || cleanCode.length < 4) {
-      return { success: false, message: L('कृपया 6-अंकीय OTP कोड दर्ज करें।', 'कृपया 6-अंकी OTP कोड टाका.', 'Please enter the 6-digit OTP.') };
+      return { success: false, message: L('Please enter the 6-digit OTP.', 'कृपया 6-अंकी OTP कोड टाका.') };
     }
 
     try {
@@ -355,22 +353,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           'Content-Type': 'application/json',
           'ngrok-skip-browser-warning': '1',
         },
-        // purpose WORKER: a registered ASHA / ANM / CHO receives a role-bearing worker token
         body: JSON.stringify({ phone: cleanPhone, code: cleanCode, purpose: 'WORKER' }),
       });
 
       const data = await res.json().catch(() => ({}));
 
-      // Workers are registered by their CHO: an OTP-verified number without a worker cadre
-      // (server answers role PATIENT) is not allowed into the field app.
       if (res.ok && data.success !== false && data.role && !['ASHA', 'ANM', 'CHO'].includes(data.role)) {
         return {
           success: false,
           message: pick(
             await getStoredLanguage(),
-            NOT_REGISTERED_MESSAGE,
-            'हा नंबर नोंदणीकृत नाही. कृपया आपल्या सीएचओशी संपर्क साधा.',
             'This number is not registered. Please contact your CHO.',
+            'हा नंबर नोंदणीकृत नाही. कृपया आपल्या सीएचओशी संपर्क साधा.'
           ),
         };
       }
@@ -382,13 +376,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
         const cleanDigits = cleanPhone.replace(/[^0-9]/g, '').slice(-10);
         let profile = await resolveProfileForPhone(cleanPhone);
-        // The server's verified cadre is authoritative (roles are immutable post-registration).
         const serverRole = data.role;
         if (serverRole === 'ASHA' || serverRole === 'ANM' || serverRole === 'CHO') {
           profile = { ...profile, role: serverRole, roleTitle: defaultProfiles[serverRole as UserRole].roleTitle };
         }
 
-        // Fetch user from DB if available to enrich details
         try {
           const profileRes = await fetch(`${BACKEND_BASE_URL}/api/asha/me`, {
             headers: {
@@ -398,7 +390,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             },
           });
           if (profileRes.ok) {
-            // Complete profile auto-loads from the CHO-registered server record.
             const dbWorker = await profileRes.json();
             if (dbWorker) {
               if (dbWorker.name) profile.name = dbWorker.name;
@@ -409,7 +400,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               if (dbWorker.householdCount != null) profile.householdCount = dbWorker.householdCount;
               if (dbWorker.id) profile.ashaId = `${profile.role}-${dbWorker.id}`;
               if (dbWorker.anmPhone) profile.assignedAnm = dbWorker.anmPhone;
-              if (dbWorker.preferredLanguage === 'hi' || dbWorker.preferredLanguage === 'mr' || dbWorker.preferredLanguage === 'en') {
+              if (dbWorker.preferredLanguage === 'en' || dbWorker.preferredLanguage === 'mr') {
                 profile.preferredLanguage = dbWorker.preferredLanguage;
               }
             }
@@ -426,11 +417,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           AsyncStorage.setItem(STORAGE_KEYS.TOKEN, receivedToken),
           AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(profile)),
           AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
-          AsyncStorage.setItem('@asha_selected_language', profile.preferredLanguage || 'hi'),
+          AsyncStorage.setItem('@asha_selected_language', profile.preferredLanguage || 'en'),
           rememberOnlineVerification(cleanDigits, data.token || null),
         ]);
 
-        return { success: true, message: L(`सत्यापन सफल! ${profile.roleTitle} के रूप में स्वागत है।`, `सत्यापन यशस्वी! ${profile.roleTitle} म्हणून स्वागत आहे.`, `Verified! Welcome, ${profile.roleTitle}.`) };
+        return { success: true, message: L(`Verified! Welcome, ${profile.roleTitle}.`, `सत्यापन यशस्वी! ${profile.roleTitle} म्हणून स्वागत आहे.`) };
       } else {
         // Test numbers only: admit the fixed test OTP even if the server returned a temporary error
         if (cleanCode === TEST_OTP) {
@@ -449,12 +440,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
               rememberOnlineVerification(cleanDigits, fakeToken),
             ]);
-            return { success: true, message: L(`सत्यापन सफल! ${profile.roleTitle} के रूप में स्वागत है।`, `सत्यापन यशस्वी! ${profile.roleTitle} म्हणून स्वागत आहे.`, `Verified! Welcome, ${profile.roleTitle}.`) };
+            return { success: true, message: L(`Verified! Welcome, ${profile.roleTitle}.`, `सत्यापन यशस्वी! ${profile.roleTitle} म्हणून स्वागत आहे.`) };
           }
         }
         return {
           success: false,
-          message: srv(data.message) || L('अमान्य OTP कोड। कृपया पुनः प्रयास करें।', 'अवैध OTP कोड. कृपया पुन्हा प्रयत्न करा.', 'Invalid OTP. Please try again.'),
+          message: srv(data.message) || L('Invalid OTP. Please try again.', 'अवैध OTP कोड. कृपया पुन्हा प्रयत्न करा.'),
         };
       }
     } catch (err: any) {
@@ -465,7 +456,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         if (!isTestWorkerPhone(cleanDigits)) {
           return {
             success: false,
-            message: L('OTP सत्यापन के लिए इंटरनेट आवश्यक है। कृपया इंटरनेट जांचें और पुनः प्रयास करें।', 'OTP सत्यापनासाठी इंटरनेट आवश्यक आहे. कृपया इंटरनेट तपासा आणि पुन्हा प्रयत्न करा.', 'Internet is needed to verify the OTP. Please check your connection and try again.'),
+            message: L('Internet is needed to verify the OTP. Please check your connection and try again.', 'OTP सत्यापनासाठी इंटरनेट आवश्यक आहे. कृपया इंटरनेट तपासा आणि पुन्हा प्रयत्न करा.'),
           };
         }
         const fakeToken = (await AsyncStorage.getItem(lastTokenKey(cleanDigits))) || 'offline-jwt-' + Date.now();
@@ -482,11 +473,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           AsyncStorage.setItem(`@asha_profile_${cleanDigits}_v6`, JSON.stringify(profile)),
           rememberOnlineVerification(cleanDigits, fakeToken),
         ]);
-        return { success: true, message: L(`ऑफ़लाइन सत्यापन सफल! (${profile.roleTitle})`, `ऑफलाइन सत्यापन यशस्वी! (${profile.roleTitle})`, `Offline verification successful! (${profile.roleTitle})`) };
+        return { success: true, message: L(`Offline verification successful! (${profile.roleTitle})`, `ऑफलाइन सत्यापन यशस्वी! (${profile.roleTitle})`) };
       }
       return {
         success: false,
-        message: L('सत्यापन त्रुटि। कृपया इंटरनेट जांचें और पुनः प्रयास करें।', 'सत्यापन त्रुटी. कृपया इंटरनेट तपासा आणि पुन्हा प्रयत्न करा.', 'Verification error. Please check the internet and try again.'),
+        message: L('Verification error. Please check the internet and try again.', 'सत्यापन त्रुटी. कृपया इंटरनेट तपासा आणि पुन्हा प्रयत्न करा.'),
       };
     }
   };
@@ -500,20 +491,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     role: 'ASHA' | 'ANM';
     village: string;
     subcenter?: string;
-    preferredLanguage?: 'hi' | 'mr' | 'en';
+    preferredLanguage?: 'en' | 'mr';
   }): Promise<{ success: boolean; message: string }> => {
     const lang = await getStoredLanguage();
-    const L = (hi: string, mr: string, en: string) => pick(lang, hi, mr, en);
+    const L = (en: string, mr: string) => pick(lang, en, mr);
     const cleanDigits = worker.phone.replace(/[^0-9]/g, '').slice(-10);
     if (!cleanDigits || cleanDigits.length < 10) {
-      return { success: false, message: L('कृपया वैध 10-अंकीय मोबाइल नंबर दर्ज करें।', 'कृपया वैध 10-अंकी मोबाइल नंबर टाका.', 'Please enter a valid 10-digit mobile number.') };
+      return { success: false, message: L('Please enter a valid 10-digit mobile number.', 'कृपया वैध 10-अंकी मोबाइल नंबर टाका.') };
     }
     if (!worker.name.trim()) {
-      return { success: false, message: L('कृपया कार्यकर्ता का नाम दर्ज करें।', 'कृपया कार्यकर्त्याचे नाव टाका.', "Please enter the worker's name.") };
+      return { success: false, message: L("Please enter the worker's name.", 'कृपया कार्यकर्त्याचे नाव टाका.') };
     }
 
     const fullPhone = '+91' + cleanDigits;
-    const prefLang: 'hi' | 'mr' | 'en' = worker.preferredLanguage || 'hi';
+    const prefLang: 'en' | 'mr' = worker.preferredLanguage || 'en';
     const workerProfile: UserProfile = {
       name: worker.name.trim(),
       role: worker.role,
@@ -574,13 +565,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       return {
         success: true,
         message: L(
-          `${workerProfile.roleTitle} ${workerProfile.name} सफलतापूर्वक जोड़ा गया! अब वे अपने मोबाइल नंबर (${fullPhone}) से लॉगिन कर सकते हैं।`,
-          `${workerProfile.roleTitle} ${workerProfile.name} यशस्वीरित्या जोडले! आता ते आपल्या मोबाइल नंबरने (${fullPhone}) लॉगिन करू शकतात.`,
           `${workerProfile.roleTitle} ${workerProfile.name} added! They can now log in with their mobile number (${fullPhone}).`,
+          `${workerProfile.roleTitle} ${workerProfile.name} यशस्वीरित्या जोडले! आता ते आपल्या मोबाइल नंबरने (${fullPhone}) लॉगिन करू शकतात.`
         ),
       };
     } catch (err: any) {
-      return { success: false, message: L('कार्यकर्ता जोड़ने में त्रुटि: ', 'कार्यकर्ता जोडताना त्रुटी: ', 'Error adding worker: ') + (err?.message || err) };
+      return { success: false, message: L('Error adding worker: ', 'कार्यकर्ता जोडताना त्रुटी: ') + (err?.message || err) };
     }
   };
 

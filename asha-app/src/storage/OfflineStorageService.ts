@@ -559,7 +559,7 @@ class OfflineStorageServiceImpl {
       referralReason: params.reason,
       vitals: params.vitals,
       dueDate: new Date(Date.now() + 7 * 86400000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      urgencyDays: params.urgencyDays || 'गंभीर (Severe)',
+      urgencyDays: params.urgencyDays || 'Urgent (7 days)',
       prescriptionDetails: params.prescriptionDetails,
       prescriptionDeadline: params.prescriptionDeadline || '7 days',
       isCompleted: false,

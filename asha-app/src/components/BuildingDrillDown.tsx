@@ -1,8 +1,6 @@
 /**
- * Hierarchical urban drill-down for the Today screen (Subtask #5 Feature 2):
- * Building Cards (live Completed/Total progress + Allotted badge)
- *   -> Demography summary (Pregnant / Child / NCD)
- *   -> Wing selector -> Floor filter -> Flat rows (Open family | Log visit)
+ * Hierarchical urban drill-down for the Today screen (Subtask #5 Feature 2).
+ * Bilingual English + Marathi UI (`tr(en, mr)`).
  */
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -82,7 +80,7 @@ export const BuildingDrillDown: React.FC<{
         {buildings.map((b) => (
           <Card
             key={b.buildingName}
-            tone={b.completedTodayFlats === b.totalFlats && b.totalFlats > 0 ? 'green' : b.isAllottedToday ? undefined : undefined}
+            tone={b.completedTodayFlats === b.totalFlats && b.totalFlats > 0 ? 'green' : undefined}
             onPress={() => {
               setSelectedBuildingName(b.buildingName);
               setSelectedWing('ALL');
@@ -99,12 +97,12 @@ export const BuildingDrillDown: React.FC<{
                     {b.buildingName}
                   </Text>
                   {b.isAllottedToday ? (
-                    <StatusPill tone="accent" label={tr('आज आवंटित', 'आज वाटप', 'Allotted')} />
+                    <StatusPill tone="accent" label={tr('Allotted', 'आज वाटप')} />
                   ) : null}
                 </View>
                 <Text style={text.caption} numberOfLines={1}>
                   {b.allottedTitle ? `${b.allottedTitle} · ` : ''}
-                  {b.completedTodayFlats}/{b.totalFlats} {tr('फ्लैट पूर्ण', 'फ्लॅट पूर्ण', 'flats done')} ({b.completionPct}%)
+                  {b.completedTodayFlats}/{b.totalFlats} {tr('flats done', 'फ्लॅट पूर्ण')} ({b.completionPct}%)
                 </Text>
               </View>
               <ChevronRight size={20} color={color.muted} strokeWidth={2} />
@@ -119,7 +117,7 @@ export const BuildingDrillDown: React.FC<{
                 <StatusPill tone="accent" icon={Baby} label={`${b.pregnantCount} ANC`} />
               ) : null}
               {b.childCount > 0 ? (
-                <StatusPill tone="amber" icon={Syringe} label={`${b.childCount} ${tr('शिशु', 'बाळे', 'Child')}`} />
+                <StatusPill tone="amber" icon={Syringe} label={`${b.childCount} ${tr('Child', 'बाळे')}`} />
               ) : null}
               {b.ncdCount > 0 ? (
                 <StatusPill tone="red" icon={HeartPulse} label={`${b.ncdCount} NCD`} />
@@ -138,7 +136,7 @@ export const BuildingDrillDown: React.FC<{
           <Pressable
             onPress={() => setSelectedBuildingName(null)}
             accessibilityRole="button"
-            accessibilityLabel={tr('सभी इमारतें', 'सर्व इमारती', 'All buildings')}
+            accessibilityLabel={tr('All buildings', 'सर्व इमारती')}
             style={styles.backBtn}
           >
             <ArrowLeft size={20} color={color.accent} strokeWidth={2} />
@@ -148,7 +146,7 @@ export const BuildingDrillDown: React.FC<{
               {activeBuilding.buildingName}
             </Text>
             <Text style={text.caption}>
-              {activeBuilding.completedTodayFlats}/{activeBuilding.totalFlats} {tr('फ्लैट पूर्ण', 'फ्लॅट पूर्ण', 'flats completed')} · {activeBuilding.completionPct}%
+              {activeBuilding.completedTodayFlats}/{activeBuilding.totalFlats} {tr('flats completed', 'फ्लॅट पूर्ण')} · {activeBuilding.completionPct}%
             </Text>
           </View>
         </View>
@@ -159,14 +157,14 @@ export const BuildingDrillDown: React.FC<{
 
         <View style={styles.demoRow}>
           <StatusPill tone="accent" icon={Baby} label={`${activeBuilding.pregnantCount} ANC`} />
-          <StatusPill tone="amber" icon={Syringe} label={`${activeBuilding.childCount} ${tr('शिशु', 'बाळे', 'Child')}`} />
+          <StatusPill tone="amber" icon={Syringe} label={`${activeBuilding.childCount} ${tr('Child', 'बाळे')}`} />
           <StatusPill tone="red" icon={HeartPulse} label={`${activeBuilding.ncdCount} NCD`} />
         </View>
       </Card>
 
       {activeBuilding.wings.length > 1 ? (
         <View style={styles.filterBlock}>
-          <Text style={text.caption}>{tr('विंग चुनें', 'विंग निवडा', 'Select wing')}</Text>
+          <Text style={text.caption}>{tr('Select wing', 'विंग निवडा')}</Text>
           <Chips
             value={selectedWing}
             onChange={(w: string) => {
@@ -174,8 +172,8 @@ export const BuildingDrillDown: React.FC<{
               setSelectedFloor('ALL');
             }}
             options={[
-              { key: 'ALL', label: tr('सभी विंग', 'सर्व विंग', 'All wings') },
-              ...activeBuilding.wings.map((w) => ({ key: w, label: `${tr('विंग', 'विंग', 'Wing')} ${w}` })),
+              { key: 'ALL', label: tr('All wings', 'सर्व विंग') },
+              ...activeBuilding.wings.map((w) => ({ key: w, label: `${tr('Wing', 'विंग')} ${w}` })),
             ]}
           />
         </View>
@@ -183,13 +181,13 @@ export const BuildingDrillDown: React.FC<{
 
       {floorsForWing.length > 1 ? (
         <View style={styles.filterBlock}>
-          <Text style={text.caption}>{tr('मंजिल चुनें', 'मजला निवडा', 'Select floor')}</Text>
+          <Text style={text.caption}>{tr('Select floor', 'मजला निवडा')}</Text>
           <Chips
             value={selectedFloor}
             onChange={setSelectedFloor}
             options={[
-              { key: 'ALL', label: tr('सभी मंजिल', 'सर्व मजले', 'All floors') },
-              ...floorsForWing.map((fl) => ({ key: fl, label: `${tr('मंजिल', 'मजला', 'Floor')} ${fl}` })),
+              { key: 'ALL', label: tr('All floors', 'सर्व मजले') },
+              ...floorsForWing.map((fl) => ({ key: fl, label: `${tr('Floor', 'मजला')} ${fl}` })),
             ]}
           />
         </View>
@@ -210,8 +208,8 @@ export const BuildingDrillDown: React.FC<{
                   {flat.family.headName}
                 </Text>
                 <Text style={text.caption} numberOfLines={1}>
-                  {tr('विंग', 'विंग', 'Wing')} {flat.wingLabel} · {tr('मंजिल', 'मजला', 'Fl')} {flat.floorLabel} · {flat.members.length || flat.family.totalMembers}{' '}
-                  {tr('सदस्य', 'सदस्य', 'Members')}
+                  {tr('Wing', 'विंग')} {flat.wingLabel} · {tr('Fl', 'मजला')} {flat.floorLabel} · {flat.members.length || flat.family.totalMembers}{' '}
+                  {tr('Members', 'सदस्य')}
                 </Text>
               </View>
               {logStatus ? (
@@ -222,7 +220,7 @@ export const BuildingDrillDown: React.FC<{
             <View style={styles.actions}>
               <View style={styles.flex}>
                 <Button
-                  label={tr('परिवार खोलें', 'कुटुंब उघडा', 'Open family')}
+                  label={tr('Open family', 'कुटुंब उघडा')}
                   icon={FolderOpen}
                   variant="secondary"
                   onPress={() => onOpenFamily(flat.family.houseNumber, flat.family.headName)}
@@ -230,7 +228,7 @@ export const BuildingDrillDown: React.FC<{
               </View>
               <View style={styles.flex}>
                 <Button
-                  label={flat.completedToday ? tr('फिर से दर्ज', 'पुन्हा नोंदवा', 'Log again') : tr('भेंट दर्ज करें', 'भेट नोंदवा', 'Log visit')}
+                  label={flat.completedToday ? tr('Log again', 'पुन्हा नोंदवा') : tr('Log visit', 'भेट नोंदवा')}
                   icon={ClipboardCheck}
                   variant={flat.completedToday ? 'secondary' : 'primary'}
                   onPress={() => onLogFlatVisit(flat, activeBuilding.broadcastId)}

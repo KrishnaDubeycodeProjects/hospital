@@ -1,9 +1,9 @@
 /**
- * Language-pack gate for voice features (Hindi `hi-IN`, Marathi `mr-IN`, English `en-IN`).
+ * Language-pack gate for voice features (Marathi `mr-IN`, English `en-IN`).
  *
  * Speech-to-text and text-to-speech must not fail in the field:
  *  - STT: on-device recognizer model (Android 13+, Google on-device speech service).
- *  - TTS: installed Hindi/Marathi voice in the system TTS engine.
+ *  - TTS: installed English/Marathi voice in the system TTS engine.
  *
  * STT model state is kept in a small observable store so the UI can:
  *  - ask the worker to download the pack for *their selected language* (never silently),
@@ -57,7 +57,7 @@ function setState(key: string, next: VoicePackState) {
   listeners.forEach((fn) => {
     try {
       fn();
-    } catch {}
+    } catch { }
   });
 }
 
@@ -98,7 +98,7 @@ async function probe(key: string): Promise<VoicePackState> {
   let onDevice = false;
   try {
     onDevice = ExpoSpeechRecognitionModule.supportsOnDeviceRecognition();
-  } catch {}
+  } catch { }
   if (!onDevice) return 'unsupported';
   const locales = await queryLocales();
   if (!locales) return 'unsupported';
@@ -203,11 +203,11 @@ const pickBestTtsVoice = (list: Speech.Voice[]): Speech.Voice | undefined =>
   list.find((v) => !/network/i.test(v.identifier || '')) ||
   list[0];
 
-/** Best installed TTS voice for the locale (exact locale match + offline `-local` first), or null. */
+/** Best installed TTS voice for the locale (exact `en-IN`/`mr-IN` + offline `-local` first), or null/undefined. */
 export async function findTtsVoice(locale: string): Promise<string | null | undefined> {
   const key = norm(locale);
   const base = baseOf(key);
-  if (base !== 'en' && base !== 'mr' && base !== 'hi') return null;
+  if (base !== 'en' && base !== 'mr') return null;
 
   if (ttsVoice.has(key) && ttsVoice.get(key)) return ttsVoice.get(key);
   let voices: Speech.Voice[] = [];
@@ -245,7 +245,7 @@ export async function ensureTtsVoice(locale: string): Promise<{ status: PackStat
     } catch {
       try {
         await Linking.sendIntent('com.android.settings.TTS_SETTINGS');
-      } catch {}
+      } catch { }
     }
   }
   return { status: 'missing' };
@@ -261,7 +261,7 @@ export function refreshVoiceCache(): void {
 // ---------------------------------------------------------------------------
 
 /** Startup check for the worker's selected language only. */
-export async function checkVoiceModelReadiness(locale: string = 'hi-IN'): Promise<{
+export async function checkVoiceModelReadiness(locale: string = 'en-IN'): Promise<{
   needsDownload: boolean;
   state: VoicePackState;
 }> {
@@ -270,15 +270,15 @@ export async function checkVoiceModelReadiness(locale: string = 'hi-IN'): Promis
 }
 
 /** Download the selected language's STT model (after the worker agreed). */
-export async function downloadAllVoiceModels(locale: string = 'hi-IN'): Promise<void> {
-  if (Platform.OS !== 'android') return;
-  await downloadVoicePack(locale).catch(() => {});
-}
-
-/** App start: probe all three languages so the UI knows their state. Never downloads. */
-export async function prefetchLanguagePacks(): Promise<void> {
-  for (const l of ['hi-IN', 'mr-IN', 'en-IN']) {
-    await refreshVoicePack(l).catch(() => 'unsupported');
-    await findTtsVoice(l).catch(() => undefined);
+  export async function downloadAllVoiceModels(locale: string = 'en-IN'): Promise<void> {
+    if (Platform.OS !== 'android') return;
+    await downloadVoicePack(locale).catch(() => { });
   }
-}
+
+  /** App start: probe supported languages (English, Marathi) so the UI knows their state. Never downloads. */
+  export async function prefetchLanguagePacks(): Promise<void> {
+      for (const l of ['en-IN', 'mr-IN']) {
+        await refreshVoicePack(l).catch(() => 'unsupported');
+        await findTtsVoice(l).catch(() => undefined);
+      }
+    }

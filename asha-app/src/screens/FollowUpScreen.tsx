@@ -37,24 +37,24 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
   const list = tab === 'pending' ? pending : done;
 
   const statusOf = (t: FollowUpTask): { tone: Tone; label: string } => {
-    if (t.isCompleted) return { tone: 'green', label: tr('पूर्ण', 'पूर्ण', 'Done') };
-    if (t.choStatus === 'APPROVED_CHO') return { tone: 'green', label: tr('सत्यापित', 'पडताळले', 'Verified') };
+    if (t.isCompleted) return { tone: 'green', label: tr('Done', 'पूर्ण') };
+    if (t.choStatus === 'APPROVED_CHO') return { tone: 'green', label: tr('Verified', 'पडताळले') };
     const missed = /missed/i.test(t.taskType) || (t.sourceReferralId != null && !t.referredToCho);
-    if (missed) return { tone: 'red', label: tr('छूटा रेफरल', 'चुकलेला संदर्भ', 'Missed referral') };
-    if (t.referredToCho) return { tone: 'amber', label: tr('सीएचओ समीक्षा', 'सीएचओ आढावा', 'CHO review') };
-    return { tone: 'amber', label: tr('देय', 'देय', 'Due') };
+    if (missed) return { tone: 'red', label: tr('Missed referral', 'चुकलेला संदर्भ') };
+    if (t.referredToCho) return { tone: 'amber', label: tr('CHO review', 'सीएचओ आढावा') };
+    return { tone: 'amber', label: tr('Due', 'देय') };
   };
 
   return (
     <View style={styles.flex}>
-      {onBack ? <AppBar title={tr('फॉलो-अप', 'पाठपुरावा', 'Follow-up')} onBack={onBack} backLabel={tr('वापस', 'मागे', 'Back')} /> : null}
+      {onBack ? <AppBar title={tr('Follow-up', 'पाठपुरावा')} onBack={onBack} backLabel={tr('Back', 'मागे')} /> : null}
       <Screen>
         <Segmented
           value={tab}
           onChange={setTab}
           options={[
-            { key: 'pending', label: `${tr('बाकी', 'बाकी', 'Pending')} ${pending.length}`, icon: Clock },
-            { key: 'done', label: `${tr('पूर्ण', 'पूर्ण', 'Done')} ${done.length}`, icon: CircleCheck },
+            { key: 'pending', label: `${tr('Pending', 'बाकी')} ${pending.length}`, icon: Clock },
+            { key: 'done', label: `${tr('Done', 'पूर्ण')} ${done.length}`, icon: CircleCheck },
           ]}
         />
 
@@ -63,7 +63,7 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
         ) : list.length === 0 ? (
           <EmptyState
             icon={CircleCheck}
-            title={tab === 'pending' ? tr('कोई बाकी काम नहीं', 'बाकी काम नाही', 'No pending work') : tr('अभी कुछ पूर्ण नहीं', 'अजून काही पूर्ण नाही', 'Nothing completed yet')}
+            title={tab === 'pending' ? tr('No pending work', 'बाकी काम नाही') : tr('Nothing completed yet', 'अजून काही पूर्ण नाही')}
           />
         ) : (
           list.map((item) => {
@@ -79,7 +79,7 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                     </Text>
                     {item.houseNumber ? (
                       <Text style={text.caption}>
-                        {tr('घर', 'घर', 'House')} {item.houseNumber}
+                        {tr('House', 'घर')} {item.houseNumber}
                       </Text>
                     ) : null}
                   </View>
@@ -113,7 +113,7 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                   <View style={styles.meta}>
                     <Clock size={16} color={color.muted} strokeWidth={2} />
                     <Text style={text.caption}>
-                      {tr('देय तिथि', 'देय तारीख', 'Due date')}: {item.dueDate}
+                      {tr('Due date', 'देय तारीख')}: {item.dueDate}
                     </Text>
                   </View>
                 ) : null}
@@ -123,11 +123,11 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                     <Pressable
                       onPress={() => Linking.openURL(`tel:${item.phone}`)}
                       accessibilityRole="button"
-                      accessibilityLabel={tr('कॉल करें', 'कॉल करा', 'Call')}
+                      accessibilityLabel={tr('Call', 'कॉल करा')}
                       style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
                     >
                       <Phone size={18} color={color.accent} strokeWidth={2} />
-                      <Text style={styles.actionText}>{tr('कॉल करें', 'कॉल करा', 'Call')}</Text>
+                      <Text style={styles.actionText}>{tr('Call', 'कॉल करा')}</Text>
                     </Pressable>
                   ) : null}
                   <Pressable
@@ -151,12 +151,12 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                     }}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: item.isCompleted }}
-                    accessibilityLabel={item.isCompleted ? tr('पूर्ण हटाएँ', 'पूर्ण काढा', 'Remove completed') : tr('भेंट दर्ज करें', 'भेट नोंदवा', 'Log visit')}
+                    accessibilityLabel={item.isCompleted ? tr('Remove completed', 'पूर्ण काढा') : tr('Log visit', 'भेट नोंदवा')}
                     style={({ pressed }) => [styles.actionBtn, item.isCompleted && styles.actionDone, pressed && styles.pressed]}
                   >
                     <Check size={18} color={item.isCompleted ? color.white : color.green} strokeWidth={2.4} />
                     <Text style={[styles.actionText, { color: item.isCompleted ? color.white : color.greenText }]}>
-                      {item.isCompleted ? tr('पूर्ण', 'पूर्ण', 'Done') : tr('भेंट दर्ज', 'भेट नोंदवा', 'Log visit')}
+                      {item.isCompleted ? tr('Done', 'पूर्ण') : tr('Log visit', 'भेट नोंदवा')}
                     </Text>
                   </Pressable>
                 </View>

@@ -1,7 +1,7 @@
 /**
  * Smart Visit Logging Modal (Subtask #5 Feature 3).
  *
- * Replaces instant "Visit done" / "Mark done" taps cleanly:
+ * Bilingual English + Marathi UI (`tr(en, mr)`):
  *  - Auto-captures `startTime` when opened
  *  - Collects outcome (`Completed`, `House Locked`, `Follow-up Needed`, `Not Available`),
  *    optional drive/survey outcome chip, and voice-capable notes
@@ -95,9 +95,9 @@ export const VisitLogSheet: React.FC<{
 
   const addrLine = [
     target?.buildingName,
-    target?.wing ? `${tr('विंग', 'विंग', 'Wing')} ${target.wing}` : null,
-    target?.floor ? `${tr('मंजिल', 'मजला', 'Floor')} ${target.floor}` : null,
-    target?.flatUnitNumber ? `${tr('फ्लैट', 'फ्लॅट', 'Flat')} ${target.flatUnitNumber}` : null,
+    target?.wing ? `${tr('Wing', 'विंग')} ${target.wing}` : null,
+    target?.floor ? `${tr('Floor', 'मजला')} ${target.floor}` : null,
+    target?.flatUnitNumber ? `${tr('Flat', 'फ्लॅट')} ${target.flatUnitNumber}` : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -106,8 +106,8 @@ export const VisitLogSheet: React.FC<{
     <Sheet
       visible={!!target}
       onClose={handleClose}
-      title={tr('भेंट दर्ज करें', 'भेट नोंदवा', 'Log field visit')}
-      closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+      title={tr('Log field visit', 'भेट नोंदवा')}
+      closeLabel={tr('Close', 'बंद करा')}
     >
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {target ? (
@@ -133,35 +133,35 @@ export const VisitLogSheet: React.FC<{
               <StatusPill
                 tone="accent"
                 icon={Clock}
-                label={`${tr('शुरू', 'सुरुवात', 'Started')}: ${formatClock(startIsoRef.current)}`}
+                label={`${tr('Started', 'सुरुवात')}: ${formatClock(startIsoRef.current)}`}
               />
             </View>
           </Card>
         ) : null}
 
-        <Text style={text.label}>{tr('भेंट की स्थिति', 'भेटीची स्थिती', 'Visit status')}</Text>
+        <Text style={text.label}>{tr('Visit status', 'भेटीची स्थिती')}</Text>
         <Chips
           value={visitStatus}
           onChange={setVisitStatus}
           options={[
-            { key: 'Completed', label: tr('पूर्ण हुई', 'पूर्ण', 'Completed'), tone: 'green' },
-            { key: 'House Locked', label: tr('ताला बंद', 'घर बंद', 'House Locked'), tone: 'amber' },
-            { key: 'Follow-up Needed', label: tr('फॉलो-अप', 'पाठपुरावा', 'Follow-up Needed'), tone: 'red' },
-            { key: 'Not Available', label: tr('उपलब्ध नहीं', 'उपलब्ध नाही', 'Not Available'), tone: 'amber' },
+            { key: 'Completed', label: tr('Completed', 'पूर्ण'), tone: 'green' },
+            { key: 'House Locked', label: tr('House Locked', 'घर बंद'), tone: 'amber' },
+            { key: 'Follow-up Needed', label: tr('Follow-up Needed', 'पाठपुरावा'), tone: 'red' },
+            { key: 'Not Available', label: tr('Not Available', 'उपलब्ध नाही'), tone: 'amber' },
           ]}
         />
 
         {visitStatus === 'Completed' ? (
           <>
-            <Text style={text.label}>{tr('कार्य / सर्वेक्षण परिणाम', 'काम / सर्वेक्षण परिणाम', 'Outcome')}</Text>
+            <Text style={text.label}>{tr('Outcome', 'काम / सर्वेक्षण परिणाम')}</Text>
             <Chips
               value={outcome}
               onChange={setOutcome}
               options={[
-                { key: 'Routine Visit', label: tr('नियमित भेंट', 'नियमित भेट', 'Routine Visit'), tone: 'accent' },
-                { key: 'Drive Completed', label: tr('अभियान पूर्ण', 'मोहीम पूर्ण', 'Drive Completed'), tone: 'green' },
-                { key: 'Survey Completed', label: tr('सर्वेक्षण पूर्ण', 'सर्वेक्षण पूर्ण', 'Survey Completed'), tone: 'green' },
-                { key: 'Counseling Given', label: tr('परामर्श दिया', 'समुपदेशन', 'Counseling Given'), tone: 'accent' },
+                { key: 'Routine Visit', label: tr('Routine Visit', 'नियमित भेट'), tone: 'accent' },
+                { key: 'Drive Completed', label: tr('Drive Completed', 'मोहीम पूर्ण'), tone: 'green' },
+                { key: 'Survey Completed', label: tr('Survey Completed', 'सर्वेक्षण पूर्ण'), tone: 'green' },
+                { key: 'Counseling Given', label: tr('Counseling Given', 'समुपदेशन'), tone: 'accent' },
               ]}
             />
           </>
@@ -169,26 +169,25 @@ export const VisitLogSheet: React.FC<{
           <Card tone="amber">
             <Text style={[text.caption, { color: color.amberText }]}>
               {tr(
-                'अधूरी भेंट उपस्थिति दर्ज करेगी पर पूर्ण फ्लैट संख्या में नहीं जुड़ेगी।',
-                'अपूर्ण भेटीमुळे हजेरी नोंदवली जाईल पण पूर्ण फ्लॅट संख्येत वाढ होणार नाही.',
-                'Incomplete status records attendance but will not increment Completed flats.'
+                'Incomplete status records attendance but will not increment Completed flats.',
+                'अपूर्ण भेटीमुळे हजेरी नोंदवली जाईल पण पूर्ण फ्लॅट संख्येत वाढ होणार नाही.'
               )}
             </Text>
           </Card>
         )}
 
         <Field
-          label={tr('टिप्पणी / विवरण (वैकल्पिक)', 'टीप / तपशील (ऐच्छिक)', 'Visit notes')}
+          label={tr('Visit notes', 'टीप / तपशील (ऐच्छिक)')}
           value={notes}
           onChangeText={setNotes}
           maxLength={500}
           multiline
           voice="long"
-          placeholder={tr('जैसे: टीकाकरण समझाया, अगली तारीख बताई', 'उदा. लसीकरण समजावले, पुढील तारीख दिली', 'e.g. Verified card or reason house locked')}
+          placeholder={tr('e.g. Verified card or reason house locked', 'उदा. लसीकरण समजावले, पुढील तारीख दिली')}
         />
 
         <Button
-          label={tr('भेंट सेव करें', 'भेट सेव्ह करा', 'Save visit')}
+          label={tr('Save visit', 'भेट सेव्ह करा')}
           icon={CheckCircle2}
           loading={saving}
           onPress={handleSubmit}

@@ -1,7 +1,7 @@
 /**
  * Script-independent phonetic key for Indian names, so search works across Devanagari and Latin:
  *   "सुनीता देवी" ≡ "Sunita Devi" ≡ "sunitaa devee"      "राधा" ≡ "Radha"      "कमला" ≡ "Kamla"
- * Used silently by family search (voice in hi-IN/mr-IN returns Devanagari; many records are typed
+ * Used silently by family search (voice in mr-IN returns Devanagari; many records are typed
  * in English). Pure string rules, fully offline.
  */
 

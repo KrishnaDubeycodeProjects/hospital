@@ -5,6 +5,7 @@ import {
   Volume2,
   Check,
   Mic,
+  Square,
   FileText,
   CalendarDays,
   AlertTriangle,
@@ -13,8 +14,10 @@ import {
   CircleCheck,
   Info,
 } from 'lucide-react-native';
-import { AppBar, Screen, Card, Button, IconButton, Field, StatusPill, color, radius, space, text, type, touch } from '../ui';
-import { SpeechEngine, VoiceRecognition } from '../voice/speechEngine';
+import { AppBar, Screen, Card, Button, IconButton, Field, StatusPill, useTr, color, radius, space, text, type, touch } from '../ui';
+import { SpeechEngine } from '../voice/speechEngine';
+import { Dictation } from '../voice/dictation';
+import { emitVoiceNotice, getTtsDisabledMessage, getVoiceErrorMessage } from '../voice/voiceFeedback';
 import type { VoiceKind } from '../voice/smartExtract';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
@@ -63,94 +66,94 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
   memberName = '',
   formType = 'PREGNANCY',
 }) => {
-  const { ttsEnabled, localeCode, language } = useLanguage();
-  const tr = (hi: string, mr: string, en?: string) => (language === 'mr' ? mr : language === 'en' ? en || hi : hi);
+  const { ttsEnabled, localeCode } = useLanguage();
+  const tr = useTr();
   const { submitSurvey } = useOfflineData();
 
   const pregnancyQuestions: QuestionDef[] = [
     {
       id: 'p1',
       number: 1,
-      title: tr('क्या महिला गर्भवती है? (ANC)', 'स्त्री गरोदर आहे का? (ANC)', 'Is the woman pregnant? (ANC)'),
+      title: tr('Is the woman pregnant? (ANC)', 'स्त्री गरोदर आहे का? (ANC)'),
       type: 'binary',
       fieldKey: 'isPregnant',
-      options: [tr('हाँ', 'होय', 'Yes'), tr('नहीं', 'नाही', 'No')],
+      options: [tr('Yes', 'होय'), tr('No', 'नाही')],
     },
     {
       id: 'p_lmp',
       number: 2,
-      title: tr('अंतिम मासिक धर्म तिथि (LMP)', 'शेवटची मासिक पाळीची तारीख (LMP)', 'Last menstrual period date (LMP)'),
+      title: tr('Last menstrual period date (LMP)', 'शेवटची मासिक पाळीची तारीख (LMP)'),
       type: 'date',
       fieldKey: 'lmpDate',
-      helperText: tr('EDD = LMP + 9 माह + 7 दिन', 'EDD = LMP + 9 महिने + 7 दिवस', 'EDD = LMP + 9 months + 7 days'),
+      helperText: tr('EDD = LMP + 9 months + 7 days', 'EDD = LMP + 9 महिने + 7 दिवस'),
     },
     {
       id: 'p2',
       number: 2,
-      title: tr('प्रसव पूर्व जाँच (ANC विजिट)', 'प्रसूतीपूर्व तपासणी (ANC भेट)', 'Antenatal check-up (ANC visit)'),
+      title: tr('Antenatal check-up (ANC visit)', 'प्रसूतीपूर्व तपासणी (ANC भेट)'),
       type: 'options',
       fieldKey: 'ancVisit',
-      options: ['ANC 1', 'ANC 2', 'ANC 3', 'ANC 4', tr('सभी पूर्ण', 'सर्व पूर्ण', 'All done')],
+      options: ['ANC 1', 'ANC 2', 'ANC 3', 'ANC 4', tr('All done', 'सर्व पूर्ण')],
     },
     {
       id: 'p3',
       number: 3,
-      title: tr('Td टीका लगाया गया?', 'Td लस दिली का?', 'Td vaccine given?'),
+      title: tr('Td vaccine given?', 'Td लस दिली का?'),
       type: 'binary',
       fieldKey: 'ttGiven',
-      options: [tr('✓ लगाया गया', '✓ दिली', '✓ Given'), tr('✕ नहीं लगाया', '✕ दिली नाही', '✕ Not given')],
+      options: [tr('✓ Given', '✓ दिली'), tr('✕ Not given', '✕ दिली नाही')],
     },
     {
       id: 'p4',
       number: 4,
-      title: tr('बी.पी. एवं वजन', 'बी.पी. व वजन', 'BP & weight'),
+      title: tr('BP & Weight', 'बी.पी. व वजन'),
       type: 'custom_clinical',
       fieldKey: 'bpAndWeight',
-      helperText: tr('सामान्य बी.पी.: 120/80', 'सामान्य बी.पी.: 120/80', 'Normal BP: 120/80'),
+      helperText: tr('Normal BP: 120/80', 'सामान्य बी.पी.: 120/80'),
     },
     {
       id: 'p5',
       number: 5,
-      title: tr('हीमोग्लोबिन (g/dL)', 'हिमोग्लोबिन (g/dL)', 'Haemoglobin (g/dL)'),
+      title: tr('Haemoglobin (g/dL)', 'हिमोग्लोबिन (g/dL)'),
       type: 'number',
       fieldKey: 'hemoglobin',
-      helperText: tr('11 से कम → एनीमिया (उच्च जोखिम)', '11 पेक्षा कमी → रक्तक्षय (उच्च जोखीम)', 'Below 11 → anaemia (high risk)'),
+      helperText: tr('Below 11 → anaemia (high risk)', '11 पेक्षा कमी → रक्तक्षय (उच्च जोखीम)'),
     },
     {
       id: 'p6',
       number: 6,
-      title: tr('मूत्र जाँच', 'लघवी तपासणी', 'Urine test'),
+      title: tr('Urine test', 'लघवी तपासणी'),
       type: 'options',
       fieldKey: 'urine',
-      options: [tr('सामान्य', 'सामान्य', 'Normal'), tr('असामान्य (प्रोटीन+)', 'असामान्य (प्रथिने+)', 'Abnormal (protein+)'), tr('जाँच नहीं हुई', 'तपासणी झाली नाही', 'Not tested')],
+      options: [tr('Normal', 'सामान्य'), tr('Abnormal (protein+)', 'असामान्य (प्रथिने+)'), tr('Not tested', 'तपासणी झाली नाही')],
     },
     {
       id: 'p7',
       number: 7,
-      title: tr('पेट की जाँच हुई?', 'पोटाची तपासणी झाली का?', 'Abdominal exam done?'),
+      title: tr('Abdominal exam done?', 'पोटाची तपासणी झाली का?'),
       type: 'binary',
       fieldKey: 'abdominalExam',
-      options: [tr('✓ की गई', '✓ केली', '✓ Done'), tr('✕ नहीं की गई', '✕ केली नाही', '✕ Not done')],
+      options: [tr('✓ Done', '✓ केली'), tr('✕ Not done', '✕ केली नाही')],
     },
     {
       id: 'p8',
       number: 8,
-      title: tr('IFA एवं कैल्शियम गोलियाँ', 'IFA व कॅल्शियम गोळ्या', 'IFA & calcium tablets'),
+      title: tr('IFA & calcium tablets', 'IFA व कॅल्शियम गोळ्या'),
       type: 'dual_number',
       fieldKey: 'tablets',
-      helperText: tr('लक्ष्य: 180 गोलियाँ प्रत्येक', 'लक्ष्य: प्रत्येकी 180 गोळ्या', 'Target: 180 tablets each'),
+      helperText: tr('Target: 180 tablets each', 'लक्ष्य: प्रत्येकी 180 गोळ्या'),
     },
     {
       id: 'p9',
       number: 9,
-      title: tr('सेवा की स्थिति', 'सेवेची स्थिती', 'Service status'),
+      title: tr('Service status', 'सेवेची स्थिती'),
       type: 'options',
       fieldKey: 'serviceStatus',
       options: [
-        tr('✓ सेवा पूर्ण', '✓ सेवा पूर्ण', '✓ Service complete'),
-        tr('लाभार्थी अनुपस्थित', 'लाभार्थी अनुपस्थित', 'Beneficiary absent'),
-        tr('लाभार्थी का इनकार', 'लाभार्थीचा नकार', 'Beneficiary refused'),
-        tr('अस्पताल रेफरल', 'रुग्णालय संदर्भ', 'Hospital referral'),
+        tr('✓ Service complete', '✓ सेवा पूर्ण'),
+        tr('Beneficiary absent', 'लाभार्थी अनुपस्थित'),
+        tr('Beneficiary refused', 'लाभार्थीचा नकार'),
+        tr('Hospital referral', 'रुग्णालय संदर्भ'),
       ],
     },
   ];
@@ -159,42 +162,42 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
     {
       id: 'c1',
       number: 1,
-      title: tr('आज टीका लगाया गया?', 'आज लस दिली का?', 'Vaccine given today?'),
+      title: tr('Vaccine given today?', 'आज लस दिली का?'),
       type: 'binary',
       fieldKey: 'vaccineGiven',
-      options: [tr('✓ हाँ, टीका लगाया', '✓ होय, लस दिली', '✓ Yes, vaccinated'), tr('✕ नहीं लगाया', '✕ दिली नाही', '✕ Not given')],
+      options: [tr('✓ Yes, vaccinated', '✓ होय, लस दिली'), tr('✕ Not given', '✕ दिली नाही')],
     },
     {
       id: 'c2',
       number: 2,
-      title: tr('शिशु का वजन (kg)', 'बाळाचे वजन (kg)', 'Infant weight (kg)'),
+      title: tr('Infant weight (kg)', 'बाळाचे वजन (kg)'),
       type: 'number',
       fieldKey: 'childWeight',
-      helperText: tr('वृद्धि निगरानी', 'वाढ निरीक्षण', 'Growth monitoring'),
+      helperText: tr('Growth monitoring', 'वाढ निरीक्षण'),
     },
     {
       id: 'c3',
       number: 3,
-      title: tr('बीमारी / खतरे के लक्षण', 'आजार / धोक्याची लक्षणे', 'Illness / danger signs'),
+      title: tr('Illness / danger signs', 'आजार / धोक्याची लक्षणे'),
       type: 'options',
       fieldKey: 'childCondition',
       options: [
-        tr('पूर्णतः स्वस्थ', 'पूर्णपणे निरोगी', 'Fully healthy'),
-        tr('खाँसी / सर्दी / बुखार', 'खोकला / सर्दी / ताप', 'Cough / cold / fever'),
-        tr('दस्त (ORS देय)', 'जुलाब (ORS देय)', 'Diarrhoea (ORS due)'),
-        tr('गंभीर — रेफरल आवश्यक', 'गंभीर — संदर्भ आवश्यक', 'Serious — referral needed'),
+        tr('Fully healthy', 'पूर्णपणे निरोगी'),
+        tr('Cough / cold / fever', 'खोकला / सर्दी / ताप'),
+        tr('Diarrhoea (ORS due)', 'जुलाब (ORS देणे आवश्यक)'),
+        tr('Serious — referral needed', 'गंभीर — संदर्भ आवश्यक'),
       ],
     },
     {
       id: 'c4',
       number: 4,
-      title: tr('सत्र की स्थिति (रजिस्टर 18 अ)', 'सत्राची स्थिती (रजिस्टर 18 अ)', 'Session status (Register 18A)'),
+      title: tr('Session status (Register 18A)', 'सत्राची स्थिती (रजिस्टर 18 अ)'),
       type: 'options',
       fieldKey: 'childStatus',
       options: [
-        tr('✓ टीकाकरण पूर्ण', '✓ लसीकरण पूर्ण', '✓ Immunisation complete'),
-        tr('माता-पिता अनुपस्थित', 'पालक अनुपस्थित', 'Parents absent'),
-        tr('टीके से इनकार', 'लसीला नकार', 'Vaccine refused'),
+        tr('✓ Immunisation complete', '✓ लसीकरण पूर्ण'),
+        tr('Parents absent', 'पालक अनुपस्थित'),
+        tr('Vaccine refused', 'लसीला नकार'),
       ],
     },
   ];
@@ -203,39 +206,39 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
     {
       id: 'o1',
       number: 1,
-      title: tr('सेवा का प्रकार', 'सेवेचा प्रकार', 'Service type'),
+      title: tr('Service type', 'सेवेचा प्रकार'),
       type: 'options',
       fieldKey: 'otherCategory',
       options: [
-        tr('परिवार नियोजन', 'कुटुंब नियोजन', 'Family planning'),
-        tr('धात्री माता (PNC)', 'स्तनदा माता (PNC)', 'Lactating mother (PNC)'),
-        tr('किशोरी आयरन (WIFS)', 'किशोरी लोह (WIFS)', 'Adolescent iron (WIFS)'),
-        tr('NCD जाँच', 'NCD तपासणी', 'NCD screening'),
+        tr('Family planning', 'कुटुंब नियोजन'),
+        tr('Lactating mother (PNC)', 'स्तनदा माता (PNC)'),
+        tr('Adolescent iron (WIFS)', 'किशोरी लोह (WIFS)'),
+        tr('NCD screening', 'NCD तपासणी'),
       ],
     },
     {
       id: 'o2',
       number: 2,
-      title: tr('सामग्री / दवा वितरण', 'साहित्य / औषध वाटप', 'Supplies / medicine distribution'),
+      title: tr('Supplies / medicine distribution', 'साहित्य / औषध वाटप'),
       type: 'options',
       fieldKey: 'suppliesGiven',
       options: [
-        tr('छाया / अंतरा / कंडोम', 'छाया / अंतरा / निरोध', 'Chhaya / Antara / condom'),
-        tr('आयरन (WIFS) गोली दी', 'लोह (WIFS) गोळी दिली', 'Iron (WIFS) tablets given'),
-        tr('केवल परामर्श दिया', 'फक्त समुपदेशन केले', 'Counselling only'),
-        tr('दवा अनुपलब्ध', 'औषध उपलब्ध नाही', 'Medicine unavailable'),
+        tr('Chhaya / Antara / condom', 'छाया / अंतरा / निरोध'),
+        tr('Iron (WIFS) tablets given', 'लोह (WIFS) गोळ्या दिल्या'),
+        tr('Counselling only', 'फक्त समुपदेशन केले'),
+        tr('Medicine unavailable', 'औषध उपलब्ध नाही'),
       ],
     },
     {
       id: 'o3',
       number: 3,
-      title: tr('सत्यापन (रजिस्टर 18 स)', 'पडताळणी (रजिस्टर 18 स)', 'Verification (Register 18C)'),
+      title: tr('Verification (Register 18C)', 'पडताळणी (रजिस्टर 18 स)'),
       type: 'options',
       fieldKey: 'otherStatus',
       options: [
-        tr('✓ सेवा सफल', '✓ सेवा यशस्वी', '✓ Service successful'),
-        tr('अगले सप्ताह फॉलो-अप', 'पुढील आठवड्यात पाठपुरावा', 'Follow-up next week'),
-        tr('स्वास्थ्य केंद्र रेफरल', 'आरोग्य केंद्र संदर्भ', 'Health centre referral'),
+        tr('✓ Service successful', '✓ सेवा यशस्वी'),
+        tr('Follow-up next week', 'पुढील आठवड्यात पाठपुरावा'),
+        tr('Health centre referral', 'आरोग्य केंद्र संदर्भ'),
       ],
     },
   ];
@@ -264,11 +267,11 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
   const lmpError: string | null = !lmpComplete
     ? null
     : !lmpDate
-    ? tr('अमान्य तिथि', 'अवैध तारीख', 'Invalid date')
+    ? tr('Invalid date', 'अवैध तारीख')
     : lmpIsFuture
-    ? tr('भविष्य की तिथि नहीं', 'भविष्यातील तारीख नाही', 'Date cannot be in the future')
+    ? tr('Date cannot be in the future', 'भविष्यातील तारीख चालणार नाही')
     : lmpWeeks === null
-    ? tr('45 सप्ताह से पुरानी', '45 आठवड्यांपेक्षा जुनी', 'Older than 45 weeks')
+    ? tr('Older than 45 weeks', '45 आठवड्यांपेक्षा जुनी तारीख')
     : null;
   const lmpEdd = lmpDate && !lmpError ? calculateEdd(lmpDate) : null;
 
@@ -288,40 +291,64 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
 
   const [isSaving, setIsSaving] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [clinicalNote, setClinicalNote] = useState('');
+  const noteSessionRef = useRef<number | null>(null);
+  const manualStopRef = useRef(false);
+
+  useEffect(() => () => {
+    if (noteSessionRef.current !== null) Dictation.cancel(noteSessionRef.current);
+    SpeechEngine.stop();
+  }, []);
 
   const toggleVoiceRecognition = () => {
     if (isListening) {
-      VoiceRecognition.stop();
+      manualStopRef.current = true;
+      Dictation.stop();
       setIsListening(false);
-    } else {
-      setIsListening(true);
-      const speechLang = language === 'mr' ? 'mr-IN' : language === 'en' ? 'en-IN' : 'hi-IN';
-      VoiceRecognition.start(
-        speechLang,
-        (transcript) => {
-          setIsListening(false);
-          setClinicalNote((prev) => {
-            const updated = prev ? `${prev} ${transcript}` : transcript;
-            setAnswers((a) => ({ ...a, clinicalNote: updated, remarks: updated }));
-            return updated;
-          });
-        },
-        (err) => {
-          setIsListening(false);
-          console.warn('Voice recognition error:', err);
-        }
-      );
+      return;
     }
+    manualStopRef.current = false;
+    setVoiceError(null);
+    setIsListening(true);
+    let errMsg: string | null = null;
+    const speechLang = localeCode;
+    noteSessionRef.current = Dictation.start(speechLang, {
+      onFinal: (transcript) => {
+        errMsg = null;
+        setClinicalNote((prev) => {
+          const updated = prev ? `${prev} ${transcript}` : transcript;
+          setAnswers((a) => ({ ...a, clinicalNote: updated, remarks: updated }));
+          return updated;
+        });
+      },
+      onError: (code) => {
+        if (code === 'aborted') return;
+        errMsg = getVoiceErrorMessage(code, speechLang);
+      },
+      onEnd: (heardSomething) => {
+        noteSessionRef.current = null;
+        setIsListening(false);
+        if (errMsg) {
+          setVoiceError(errMsg);
+        } else if (!heardSomething && !manualStopRef.current) {
+          setVoiceError(getVoiceErrorMessage('no-speech', speechLang));
+        }
+      },
+    });
   };
 
   const speak = (text: string) => {
-    if (!ttsEnabled) return;
+    if (!ttsEnabled) {
+      const msg = getTtsDisabledMessage(localeCode);
+      emitVoiceNotice(msg.title, msg.message, 'amber', true);
+      return;
+    }
     SpeechEngine.speak(text, localeCode);
   };
 
   const handleSpeakQuestion = () => {
-    speak(`${tr('प्रश्न', 'प्रश्न', 'Question')} ${currentQ.number}: ${currentQ.title}`);
+    speak(`${tr('Question', 'प्रश्न')} ${currentQ.number}: ${currentQ.title}`);
   };
 
   const handleSpeakOption = (option: string) => {
@@ -335,7 +362,7 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
       case 'date':
         if (lmpError) return lmpError;
         // Partly typed date (e.g. day only) must be completed or cleared.
-        if ((lmpParts.d || lmpParts.m || lmpParts.y) && !lmpComplete) return tr('पूरी तिथि लिखें', 'पूर्ण तारीख लिहा', 'Enter the full date');
+        if ((lmpParts.d || lmpParts.m || lmpParts.y) && !lmpComplete) return tr('Enter the full date', 'पूर्ण तारीख लिहा');
         return null;
       case 'custom_clinical':
         return validateBp(answers.bp, tr) || validateAdultWeight(answers.weight, tr);
@@ -375,15 +402,15 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
       onBack();
       return;
     }
-    const title = tr('फ़ॉर्म छोड़ें?', 'फॉर्म सोडायचा?', 'Leave form?');
-    const message = tr('भरे जवाब मिट जाएंगे', 'भरलेली उत्तरे जातील', 'Answers will be lost');
+    const title = tr('Leave form?', 'फॉर्म सोडायचा?');
+    const message = tr('Unsaved answers will be lost', 'भरलेली उत्तरे निघून जातील');
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && window.confirm(`${title}\n${message}`)) onBack();
       return;
     }
     Alert.alert(title, message, [
-      { text: tr('रुकें', 'थांबा', 'Stay'), style: 'cancel' },
-      { text: tr('छोड़ें', 'सोडा', 'Leave'), style: 'destructive', onPress: onBack },
+      { text: tr('Stay', 'थांबा'), style: 'cancel' },
+      { text: tr('Leave', 'सोडा'), style: 'destructive', onPress: onBack },
     ]);
   };
 
@@ -441,10 +468,10 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
 
   const headerTitle =
     formType === 'PREGNANCY'
-      ? tr('प्रसवपूर्व (18 ब)', 'प्रसूतीपूर्व (18 ब)', 'Antenatal (18B)')
+      ? tr('Antenatal (18B)', 'प्रसूतीपूर्व (18 ब)')
       : formType === 'CHILD'
-      ? tr('बाल स्वास्थ्य (18 अ)', 'बाल आरोग्य (18 अ)', 'Child health (18A)')
-      : tr('अन्य सेवाएँ (18 स)', 'इतर सेवा (18 स)', 'Other services (18C)');
+      ? tr('Child health (18A)', 'बाल आरोग्य (18 अ)')
+      : tr('Other services (18C)', 'इतर सेवा (18 स)');
 
   /** Big tappable option card (≥56dp) with radio check. Stored value = shown label. */
   const renderOption = (opt: string) => {
@@ -462,7 +489,7 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
           {selected ? <Check size={16} color={color.white} strokeWidth={2.4} /> : null}
         </View>
         <Text style={[styles.optionText, selected && styles.optionTextActive]}>{opt}</Text>
-        <IconButton icon={Volume2} label={tr('सुनें', 'ऐका', 'Listen')} onPress={() => handleSpeakOption(opt)} />
+        <IconButton icon={Volume2} label={tr('Listen', 'ऐका')} onPress={() => handleSpeakOption(opt)} />
       </Pressable>
     );
   };
@@ -483,7 +510,7 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
       keyboardType={keyboard}
       placeholder={placeholder}
       voice={voiceKind}
-      right={<IconButton icon={Volume2} label={tr('सुनें', 'ऐका', 'Listen')} onPress={() => speak(spoken)} />}
+      right={<IconButton icon={Volume2} label={tr('Listen', 'ऐका')} onPress={() => speak(spoken)} />}
     />
   );
 
@@ -491,7 +518,7 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
     <View style={styles.footerRow}>
       <View style={styles.footerBtn}>
         <Button
-          label={tr('पिछला', 'मागे', 'Previous')}
+          label={tr('Previous', 'मागे')}
           icon={ChevronLeft}
           variant="secondary"
           disabled={currentIndex === 0}
@@ -500,9 +527,9 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
       </View>
       <View style={styles.footerBtn}>
         {isLastQuestion ? (
-          <Button label={tr('सहेजें', 'जतन करा', 'Save')} icon={CircleCheck} loading={isSaving} onPress={handleSave} />
+          <Button label={tr('Save', 'जतन करा')} icon={CircleCheck} loading={isSaving} onPress={handleSave} />
         ) : (
-          <Button label={tr('अगला', 'पुढे', 'Next')} icon={ChevronRight} onPress={handleNext} />
+          <Button label={tr('Next', 'पुढे')} icon={ChevronRight} onPress={handleNext} />
         )}
       </View>
     </View>
@@ -514,15 +541,15 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
         title={headerTitle}
         subtitle={memberName || undefined}
         onBack={confirmExit}
-        backLabel={tr('वापस', 'मागे', 'Back')}
-        right={<IconButton icon={Volume2} label={tr('प्रश्न सुनें', 'प्रश्न ऐका', 'Listen to question')} tone="accent" onPress={handleSpeakQuestion} />}
+        backLabel={tr('Back', 'मागे')}
+        right={<IconButton icon={Volume2} label={tr('Listen to question', 'प्रश्न ऐका')} tone="accent" onPress={handleSpeakQuestion} />}
       />
 
       {/* Progress */}
       <View style={styles.progressWrap}>
         <View style={styles.progressRow}>
           <Text style={text.label}>
-            {tr('प्रश्न', 'प्रश्न', 'Question')} {currentIndex + 1} / {totalQuestions}
+            {tr('Question', 'प्रश्न')} {currentIndex + 1} / {totalQuestions}
           </Text>
           <Text style={text.caption}>{Math.round(progress * 100)}%</Text>
         </View>
@@ -544,9 +571,9 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
           <View style={styles.block}>
             <View style={styles.lmpRow}>
               {([
-                ['d', tr('दिन', 'दिवस', 'Day'), 2, '--'],
-                ['m', tr('माह', 'महिना', 'Month'), 2, '--'],
-                ['y', tr('वर्ष', 'वर्ष', 'Year'), 4, '----'],
+                ['d', tr('Day', 'दिवस'), 2, '--'],
+                ['m', tr('Month', 'महिना'), 2, '--'],
+                ['y', tr('Year', 'वर्ष'), 4, '----'],
               ] as const).map(([part, label, max, hint]) => (
                 <View key={part} style={[styles.lmpCell, part === 'y' && styles.lmpCellWide]}>
                   <Text style={text.label}>{label}</Text>
@@ -575,12 +602,12 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
               <Card tone="green">
                 <View style={styles.inlineRow}>
                   <CalendarDays size={18} color={color.green} strokeWidth={2} />
-                  <Text style={[text.label, { color: color.greenText }]}>{tr('संभावित प्रसव (EDD)', 'संभाव्य प्रसूती (EDD)', 'Expected delivery (EDD)')}</Text>
+                  <Text style={[text.label, { color: color.greenText }]}>{tr('Expected delivery (EDD)', 'संभाव्य प्रसूती (EDD)')}</Text>
                 </View>
                 <Text style={[text.display, { color: color.green, marginTop: space.sm }]}>{formatClinicalDate(lmpEdd)}</Text>
                 <View style={[styles.inlineRow, { marginTop: space.md }]}>
-                  <StatusPill tone="green" label={`${lmpWeeks} ${tr('सप्ताह', 'आठवडे', 'weeks')}`} />
-                  <StatusPill tone="green" label={`${tr('तिमाही', 'तिमाही', 'Trimester')} ${trimesterFromWeeks(lmpWeeks)}`} />
+                  <StatusPill tone="green" label={`${lmpWeeks} ${tr('weeks', 'आठवडे')}`} />
+                  <StatusPill tone="green" label={`${tr('Trimester', 'तिमाही')} ${trimesterFromWeeks(lmpWeeks)}`} />
                 </View>
               </Card>
             ) : null}
@@ -590,8 +617,8 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
         {/* BP & weight */}
         {currentQ.type === 'custom_clinical' ? (
           <View style={styles.block}>
-            {renderNumberInput(tr('बी.पी. (mmHg)', 'बी.पी. (mmHg)', 'BP (mmHg)'), answers.bp, (v) => { setFieldError(null); setAnswers({ ...answers, bp: v.replace(/[^0-9/]/g, '') }); }, 'default', tr('रक्तचाप', 'रक्तदाब', 'Blood pressure'), '120/80', 'bp')}
-            {renderNumberInput(tr('वजन (kg)', 'वजन (kg)', 'Weight (kg)'), answers.weight, (v) => { setFieldError(null); setAnswers({ ...answers, weight: sanitizeDecimal(v) }); }, 'numeric', tr('वजन किलोग्राम', 'वजन किलोग्रॅम', 'Weight in kilograms'))}
+            {renderNumberInput(tr('BP (mmHg)', 'बी.पी. (mmHg)'), answers.bp, (v) => { setFieldError(null); setAnswers({ ...answers, bp: v.replace(/[^0-9/]/g, '') }); }, 'default', tr('Blood pressure', 'रक्तदाब'), '120/80', 'bp')}
+            {renderNumberInput(tr('Weight (kg)', 'वजन (kg)'), answers.weight, (v) => { setFieldError(null); setAnswers({ ...answers, weight: sanitizeDecimal(v) }); }, 'numeric', tr('Weight in kilograms', 'वजन किलोग्रॅममध्ये'))}
           </View>
         ) : null}
 
@@ -614,8 +641,8 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
         {/* IFA & calcium */}
         {currentQ.type === 'dual_number' ? (
           <View style={styles.block}>
-            {renderNumberInput(tr('IFA गोलियाँ (संख्या)', 'IFA गोळ्या (संख्या)', 'IFA tablets (count)'), answers.ironTablets, (v) => { setFieldError(null); setAnswers({ ...answers, ironTablets: sanitizeInteger(v) }); }, 'numeric', tr('आयरन गोलियों की संख्या', 'लोह गोळ्यांची संख्या', 'Number of iron tablets'))}
-            {renderNumberInput(tr('कैल्शियम गोलियाँ (संख्या)', 'कॅल्शियम गोळ्या (संख्या)', 'Calcium tablets (count)'), answers.calciumTablets, (v) => { setFieldError(null); setAnswers({ ...answers, calciumTablets: sanitizeInteger(v) }); }, 'numeric', tr('कैल्शियम गोलियों की संख्या', 'कॅल्शियम गोळ्यांची संख्या', 'Number of calcium tablets'))}
+            {renderNumberInput(tr('IFA tablets (count)', 'IFA गोळ्या (संख्या)'), answers.ironTablets, (v) => { setFieldError(null); setAnswers({ ...answers, ironTablets: sanitizeInteger(v) }); }, 'numeric', tr('Number of iron tablets', 'लोह गोळ्यांची संख्या'))}
+            {renderNumberInput(tr('Calcium tablets (count)', 'कॅल्शियम गोळ्या (संख्या)'), answers.calciumTablets, (v) => { setFieldError(null); setAnswers({ ...answers, calciumTablets: sanitizeInteger(v) }); }, 'numeric', tr('Number of calcium tablets', 'कॅल्शियम गोळ्यांची संख्या'))}
           </View>
         ) : null}
 
@@ -640,22 +667,30 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
             <View style={styles.noteHeader}>
               <View style={styles.inlineRow}>
                 <FileText size={18} color={color.accent} strokeWidth={2} />
-                <Text style={text.label}>{tr('टिप्पणी (वैकल्पिक)', 'टीप (ऐच्छिक)', 'Note (optional)')}</Text>
+                <Text style={text.label}>{tr('Note (optional)', 'टीप (ऐच्छिक)')}</Text>
               </View>
               <Pressable
                 onPress={toggleVoiceRecognition}
                 accessibilityRole="button"
-                accessibilityLabel={isListening ? tr('रोकें', 'थांबवा', 'Stop') : tr('बोलकर लिखें', 'बोलून लिहा', 'Dictate')}
+                accessibilityLabel={isListening ? tr('Stop', 'थांबवा') : tr('Dictate', 'बोलून लिहा')}
                 style={[styles.micBtn, isListening && styles.micBtnActive]}
               >
-                <Mic size={18} color={isListening ? color.white : color.accent} strokeWidth={2} />
+                {isListening ? (
+                  <Square size={16} color={color.white} fill={color.white} strokeWidth={2} />
+                ) : (
+                  <Mic size={18} color={color.accent} strokeWidth={2} />
+                )}
                 <Text style={[styles.micText, isListening && styles.micTextActive]}>
-                  {isListening ? tr('रोकें', 'थांबवा', 'Stop') : tr('बोलकर लिखें', 'बोलून लिहा', 'Dictate')}
+                  {isListening ? tr('Stop', 'थांबवा') : tr('Dictate', 'बोलून लिहा')}
                 </Text>
               </Pressable>
             </View>
             {isListening ? (
-              <Text style={[text.caption, { marginTop: space.sm }]}>{tr('बोलिए…', 'बोला…', 'Speak…')}</Text>
+              <Text style={[text.caption, { marginTop: space.sm }]}>{tr('Speak…', 'बोला…')}</Text>
+            ) : voiceError ? (
+              <Text style={[text.caption, { color: color.redText, fontWeight: '700', marginTop: space.sm }]} accessibilityLiveRegion="polite">
+                {voiceError}
+              </Text>
             ) : null}
             <TextInput
               style={styles.noteInput}
@@ -664,11 +699,11 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
                 setClinicalNote(txt);
                 setAnswers((prev) => ({ ...prev, clinicalNote: txt, remarks: txt }));
               }}
-              placeholder={tr('यहाँ बोलें या लिखें', 'येथे बोला किंवा लिहा', 'Speak or type here')}
+              placeholder={tr('Speak or type here', 'येथे बोला किंवा लिहा')}
               placeholderTextColor={color.faint}
               multiline
               numberOfLines={3}
-              accessibilityLabel={tr('टिप्पणी', 'टीप', 'Note')}
+              accessibilityLabel={tr('Note', 'टीप')}
             />
           </Card>
         ) : null}

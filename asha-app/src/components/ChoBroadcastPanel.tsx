@@ -161,8 +161,8 @@ export const ChoBroadcastPanel: React.FC = () => {
         type: 'error',
         text:
           res.reason === 'PERMISSION_DENIED'
-            ? tr('माइक की अनुमति दें', 'माइक परवानगी द्या', 'Allow mic permission')
-            : tr('इस डिवाइस पर ऑडियो रिकॉर्डिंग उपलब्ध नहीं है', 'या डिव्हाइसवर ऑडिओ रेकॉर्डिंग उपलब्ध नाही', 'Audio recording unavailable on this build'),
+            ? tr('Allow mic permission', 'माइक परवानगी द्या')
+            : tr('Audio recording unavailable on this build', 'या डिव्हाइसवर ऑडिओ रेकॉर्डिंग उपलब्ध नाही'),
       });
       return;
     }
@@ -185,20 +185,20 @@ export const ChoBroadcastPanel: React.FC = () => {
 
   const errorText = (code?: string) =>
     code === 'OFFLINE'
-      ? tr('नेटवर्क नहीं है — इंटरनेट चाहिए', 'नेटवर्क नाही — इंटरनेट लागेल', 'No network — internet needed')
+      ? tr('No network — internet needed', 'नेटवर्क नाही — इंटरनेट लागेल')
       : code === 'INVALID_DATE_RANGE'
-      ? tr('अंतिम तिथि शुरू तिथि के बाद होनी चाहिए', 'अंतिम तारीख सुरुवातीच्या तारखेनंतर असावी', 'End date must be on or after start date')
+      ? tr('End date must be on or after start date', 'अंतिम तारीख सुरुवातीच्या तारखेनंतर असावी')
       : code === 'WORKER_OUTSIDE_SECTOR'
-      ? tr('चुनी गई आशा आपके सेक्टर की नहीं है', 'निवडलेली आशा तुमच्या सेक्टरमधील नाही', 'Selected ASHA is outside your sector')
+      ? tr('Selected ASHA is outside your sector', 'निवडलेली आशा तुमच्या सेक्टरमधील नाही')
       : code === 'NO_SECTOR'
-      ? tr('आपके सेक्टर में अभी कोई कार्यकर्ता नहीं है', 'तुमच्या सेक्टरमध्ये अद्याप कार्यकर्ता नाही', 'No workers in your sector yet')
+      ? tr('No workers in your sector yet', 'तुमच्या सेक्टरमध्ये अद्याप कार्यकर्ता नाही')
       : code === 'TOO_LONG'
-      ? tr('संदेश बहुत लंबा है', 'संदेश खूप मोठा आहे', 'Message is too long')
-      : tr('संदेश नहीं भेजा जा सका', 'संदेश पाठवता आला नाही', 'Message could not be sent');
+      ? tr('Message is too long', 'संदेश खूप मोठा आहे')
+      : tr('Message could not be sent', 'संदेश पाठवता आला नाही');
 
   const handleSend = async () => {
     if (!title.trim() || !message.trim()) {
-      setStatus({ type: 'error', text: tr('नाम और निर्देश भरें', 'नाव व सूचना भरा', 'Enter name and instructions') });
+      setStatus({ type: 'error', text: tr('Enter name and instructions', 'नाव व सूचना भरा') });
       return;
     }
     if (mode === 'INITIATIVE') {
@@ -244,7 +244,7 @@ export const ChoBroadcastPanel: React.FC = () => {
       });
       if (!audioRes.ok) {
         setSending(false);
-        setStatus({ type: 'success', text: tr('अभियान भेजा गया (ऑडियो अपलोड विफल रहा)', 'मोहीम पाठवली (ऑडिओ अपलोड झाले नाही)', 'Saved (audio upload failed)') });
+        setStatus({ type: 'success', text: tr('Saved (audio upload failed)', 'मोहीम पाठवली (ऑडिओ अपलोड झाले नाही)') });
         load();
         return;
       }
@@ -252,7 +252,7 @@ export const ChoBroadcastPanel: React.FC = () => {
 
     setSending(false);
     if (res.ok) {
-      setStatus({ type: 'success', text: tr('आवंटन और संदेश भेज दिया गया', 'वाटप व संदेश पाठवला', 'Allotted and sent') });
+      setStatus({ type: 'success', text: tr('Allotted and sent', 'वाटप व संदेश पाठवला') });
       load();
       setTimeout(() => {
         setComposeOpen(false);
@@ -272,16 +272,16 @@ export const ChoBroadcastPanel: React.FC = () => {
 
   const audienceLabel = (b: SentBroadcast) => {
     if (b.assignedAshas && b.assignedAshas.length > 0) {
-      return `${b.assignedAshas.length} ${tr('आशा नामित', 'आशा नियुक्त', 'ASHAs assigned')}`;
+      return `${b.assignedAshas.length} ${tr('ASHAs assigned', 'आशा नियुक्त')}`;
     }
-    return b.audience === 'ASHA' ? tr('सभी आशा', 'सर्व आशा', 'All ASHAs') : b.audience === 'ANM' ? tr('सभी एएनएम', 'सर्व एएनएम', 'All ANMs') : tr('सभी कार्यकर्ता', 'सर्व कार्यकर्ते', 'All workers');
+    return b.audience === 'ASHA' ? tr('All ASHAs', 'सर्व आशा') : b.audience === 'ANM' ? tr('All ANMs', 'सर्व एएनएम') : tr('All workers', 'सर्व कार्यकर्ते');
   };
 
   return (
     <View style={styles.wrap}>
-      <SectionTitle label={tr('अभियान व कार्य आवंटन', 'मोहीम व काम वाटप', 'Initiatives & allotment')} count={sent.length} />
+      <SectionTitle label={tr('Initiatives & allotment', 'मोहीम व काम वाटप')} count={sent.length} />
       <Button
-        label={tr('नया अभियान / कार्य आवंटन', 'नवीन मोहीम / काम वाटप', 'New allotment')}
+        label={tr('New allotment', 'नवीन मोहीम / काम वाटप')}
         icon={Megaphone}
         variant="secondary"
         onPress={() => {
@@ -292,7 +292,7 @@ export const ChoBroadcastPanel: React.FC = () => {
       />
 
       {loadFailed ? (
-        <Text style={text.caption}>{tr('भेजे गए संदेश अभी लोड नहीं हुए', 'पाठवलेले संदेश लोड झाले नाहीत', 'Sent items not loaded yet')}</Text>
+        <Text style={text.caption}>{tr('Sent items not loaded yet', 'पाठवलेले संदेश लोड झाले नाहीत')}</Text>
       ) : null}
 
       {sent.slice(0, 6).map((b) => (
@@ -302,16 +302,16 @@ export const ChoBroadcastPanel: React.FC = () => {
               {b.title}
             </Text>
             {b.initiativeType && b.initiativeType !== 'BROADCAST' ? (
-              <StatusPill tone="accent" label={b.initiativeType === 'DRIVE' ? tr('ड्राइव', 'ड्राईव्ह', 'Drive') : tr('अभियान', 'मोहीम', 'Campaign')} />
+              <StatusPill tone="accent" label={b.initiativeType === 'DRIVE' ? tr('Drive', 'ड्राईव्ह') : tr('Campaign', 'मोहीम')} />
             ) : null}
-            {b.priority === 'URGENT' ? <StatusPill tone="red" icon={AlertTriangle} label={tr('तत्काल', 'तातडीचे', 'Urgent')} /> : null}
+            {b.priority === 'URGENT' ? <StatusPill tone="red" icon={AlertTriangle} label={tr('Urgent', 'तातडीचे')} /> : null}
           </View>
           <Text style={text.caption}>
             {audienceLabel(b)}
             {formatDue(b.startDate) && formatDue(b.endDate)
               ? ` · ${formatDue(b.startDate)} – ${formatDue(b.endDate)}`
               : formatDue(b.dueDate)
-              ? ` · ${tr('अंतिम तिथि', 'अंतिम तारीख', 'Due')} ${formatDue(b.dueDate)}`
+              ? ` · ${tr('Due', 'अंतिम तारीख')} ${formatDue(b.dueDate)}`
               : ''}
           </Text>
           {b.targetBuildings && b.targetBuildings.length > 0 ? (
@@ -328,19 +328,19 @@ export const ChoBroadcastPanel: React.FC = () => {
             {b.message}
           </Text>
           <View style={styles.statsRow}>
-            <StatusPill tone="neutral" icon={Eye} label={`${b.readCount} ${tr('पढ़ा', 'वाचले', 'read')}`} />
-            <StatusPill tone="green" icon={CircleCheck} label={`${b.doneCount} ${tr('पूर्ण', 'पूर्ण', 'done')}`} />
+            <StatusPill tone="neutral" icon={Eye} label={`${b.readCount} ${tr('read', 'वाचले')}`} />
+            <StatusPill tone="green" icon={CircleCheck} label={`${b.doneCount} ${tr('done', 'पूर्ण')}`} />
             {b.hasVoiceNote ? (
-              <StatusPill tone="accent" icon={Mic} label={`${b.audioDurationSec || 0}s ${tr('ऑडियो', 'ऑडिओ', 'audio')}`} />
+              <StatusPill tone="accent" icon={Mic} label={`${b.audioDurationSec || 0}s ${tr('audio', 'ऑडिओ')}`} />
             ) : null}
             <View style={styles.flex} />
-            <Button label={tr('वापस लें', 'मागे घ्या', 'Withdraw')} icon={Undo2} variant="ghost" onPress={() => setWithdrawTarget(b)} />
+            <Button label={tr('Withdraw', 'मागे घ्या')} icon={Undo2} variant="ghost" onPress={() => setWithdrawTarget(b)} />
           </View>
         </Card>
       ))}
 
       {/* Compose Initiative / Broadcast */}
-      <Sheet visible={composeOpen} onClose={() => { stopAudioPlayback().catch(() => {}); setComposeOpen(false); }} title={tr('नया कार्य आवंटन', 'नवीन काम वाटप', 'New allotment')} closeLabel={tr('बंद करें', 'बंद करा', 'Close')}>
+      <Sheet visible={composeOpen} onClose={() => { stopAudioPlayback().catch(() => {}); setComposeOpen(false); }} title={tr('New allotment', 'नवीन काम वाटप')} closeLabel={tr('Close', 'बंद करा')}>
         <ScrollView contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
           {status ? (
             <Card tone={status.type === 'success' ? 'green' : 'red'}>
@@ -352,8 +352,8 @@ export const ChoBroadcastPanel: React.FC = () => {
             value={mode}
             onChange={(m: ModeChoice) => setMode(m)}
             options={[
-              { key: 'INITIATIVE', label: tr('अभियान / आवंटन', 'मोहीम / वाटप', 'Initiative') },
-              { key: 'BROADCAST', label: tr('सामान्य संदेश', 'सामान्य संदेश', 'Broadcast') },
+              { key: 'INITIATIVE', label: tr('Initiative', 'मोहीम / वाटप') },
+              { key: 'BROADCAST', label: tr('Broadcast', 'सामान्य संदेश') },
             ]}
           />
 
@@ -362,70 +362,70 @@ export const ChoBroadcastPanel: React.FC = () => {
               value={initiativeKind}
               onChange={setInitiativeKind}
               options={[
-                { key: 'INITIATIVE', label: tr('अभियान', 'मोहीम', 'Initiative'), tone: 'accent' },
-                { key: 'CAMPAIGN', label: tr('विशेष कैंप', 'विशेष कॅम्प', 'Campaign'), tone: 'accent' },
-                { key: 'DRIVE', label: tr('डेंगू / पोलियो ड्राइव', 'डेंग्यू / पोलिओ ड्राईव्ह', 'Drive'), tone: 'accent' },
+                { key: 'INITIATIVE', label: tr('Initiative', 'मोहीम'), tone: 'accent' },
+                { key: 'CAMPAIGN', label: tr('Campaign', 'विशेष कॅम्प'), tone: 'accent' },
+                { key: 'DRIVE', label: tr('Drive', 'डेंग्यू / पोलिओ ड्राईव्ह'), tone: 'accent' },
               ]}
             />
           ) : null}
 
           <Field
-            label={mode === 'INITIATIVE' ? tr('अभियान का नाम', 'मोहिमेचे नाव', 'Initiative name') : tr('विषय', 'विषय', 'Subject')}
+            label={mode === 'INITIATIVE' ? tr('Initiative name', 'मोहिमेचे नाव') : tr('Subject', 'विषय')}
             value={title}
             onChangeText={setTitle}
             maxLength={120}
             voice="text"
-            placeholder={tr('जैसे: डेंगू लार्वा जांच अभियान', 'उदा. डेंग्यू अळी तपासणी मोहीम', 'e.g. Dengue Larva Drive')}
+            placeholder={tr('e.g. Dengue Larva Drive', 'उदा. डेंग्यू अळी तपासणी मोहीम')}
           />
           <Field
-            label={tr('निर्देश — क्या जांच करनी है', 'सूचना — काय तपासायचे', 'Instructions — what to check')}
+            label={tr('Instructions — what to check', 'सूचना — काय तपासायचे')}
             value={message}
             onChangeText={setMessage}
             maxLength={2000}
             multiline
             voice="long"
-            helper={tr('बोलकर लिखें या नीचे ऑडियो रिकॉर्ड करें', 'बोलून लिहा किंवा खाली आवाज रेकॉर्ड करा', 'Dictate text or record voice note below')}
+            helper={tr('Dictate text or record voice note below', 'बोलून लिहा किंवा खाली आवाज रेकॉर्ड करा')}
           />
 
           {mode === 'INITIATIVE' ? (
             <View style={styles.dateBox}>
               <View style={styles.rowGap}>
                 <View style={styles.flex}>
-                  <Field label={tr('शुरू तिथि', 'सुरुवात तारीख', 'Start date')} value={startDate} onChangeText={setStartDate} placeholder="YYYY-MM-DD" />
+                  <Field label={tr('Start date', 'सुरुवात तारीख')} value={startDate} onChangeText={setStartDate} placeholder="YYYY-MM-DD" />
                 </View>
                 <View style={styles.flex}>
-                  <Field label={tr('अंतिम तिथि', 'अंतिम तारीख', 'End date')} value={endDate} onChangeText={setEndDate} placeholder="YYYY-MM-DD" />
+                  <Field label={tr('End date', 'अंतिम तारीख')} value={endDate} onChangeText={setEndDate} placeholder="YYYY-MM-DD" />
                 </View>
               </View>
               <View style={styles.statsRow}>
                 <CalendarClock size={16} color={spanDays && spanDays > 0 ? color.green : color.red} strokeWidth={2} />
                 <Text style={[text.caption, { color: spanDays && spanDays > 0 ? color.greenText : color.redText }]}>
                   {spanDays && spanDays > 0
-                    ? `${spanDays} ${tr('दिन की अवधि', 'दिवसांचा कालावधी', spanDays === 1 ? 'day duration' : 'days duration')}`
-                    : tr('सही तिथि सीमा चुनें', 'योग्य तारीख निवडा', 'Valid date range required')}
+                    ? `${spanDays} ${tr(spanDays === 1 ? 'day duration' : 'days duration', 'दिवसांचा कालावधी')}`
+                    : tr('Valid date range required', 'योग्य तारीख निवडा')}
                 </Text>
               </View>
             </View>
           ) : (
             <>
-              <Text style={text.label}>{tr('किसे भेजें', 'कोणाला पाठवायचे', 'Send to')}</Text>
+              <Text style={text.label}>{tr('Send to', 'कोणाला पाठवायचे')}</Text>
               <Segmented
                 value={audience}
                 onChange={setAudience}
                 options={[
-                  { key: 'ASHA', label: tr('आशा', 'आशा', 'ASHA') },
-                  { key: 'ANM', label: tr('एएनएम', 'एएनएम', 'ANM') },
-                  { key: 'ALL', label: tr('सभी', 'सर्व', 'All') },
+                  { key: 'ASHA', label: tr('ASHA', 'आशा') },
+                  { key: 'ANM', label: tr('ANM', 'एएनएम') },
+                  { key: 'ALL', label: tr('All', 'सर्व') },
                 ]}
               />
               <Chips
                 value={due}
                 onChange={(v: DueChoice) => setDue(v)}
                 options={[
-                  { key: '0', label: tr('आज', 'आज', 'Today') },
-                  { key: '3', label: tr('3 दिन', '3 दिवस', '3 days') },
-                  { key: '7', label: tr('7 दिन', '7 दिवस', '7 days') },
-                  { key: 'none', label: tr('कोई तिथि नहीं', 'तारीख नाही', 'No date') },
+                  { key: '0', label: tr('Today', 'आज') },
+                  { key: '3', label: tr('3 days', '3 दिवस') },
+                  { key: '7', label: tr('7 days', '7 दिवस') },
+                  { key: 'none', label: tr('No date', 'तारीख नाही') },
                 ]}
               />
             </>
@@ -436,16 +436,16 @@ export const ChoBroadcastPanel: React.FC = () => {
             <View style={styles.dueLabel}>
               <Building2 size={18} color={color.accent} strokeWidth={2} />
               <Text style={text.label}>
-                {tr('लक्षित इमारतें चुनें', 'लक्ष्य इमारती निवडा', 'Target buildings')} ({selectedBuildings.length})
+                {tr('Target buildings', 'लक्ष्य इमारती निवडा')} ({selectedBuildings.length})
               </Text>
             </View>
             {buildings.length > 0 ? (
               <>
                 <Field
-                  label={tr('इमारत खोजें', 'इमारत शोधा', 'Search building')}
+                  label={tr('Search building', 'इमारत शोधा')}
                   value={buildingSearch}
                   onChangeText={setBuildingSearch}
-                  placeholder={tr('नाम टाइप करें…', 'नाव टाइप करा…', 'Type building name…')}
+                  placeholder={tr('Type building name…', 'नाव टाइप करा…')}
                 />
                 <View style={styles.pillWrap}>
                   {filteredBuildings.map((b) => {
@@ -466,7 +466,7 @@ export const ChoBroadcastPanel: React.FC = () => {
               </>
             ) : (
               <Text style={text.caption}>
-                {tr('सेक्टर में शहरी इमारत डेटा अभी उपलब्ध नहीं है', 'सेक्टरमध्ये अद्याप इमारत डेटा नाही', 'No urban building records in sector yet')}
+                {tr('No urban building records in sector yet', 'सेक्टरमध्ये अद्याप इमारत डेटा नाही')}
               </Text>
             )}
           </View>
@@ -476,8 +476,8 @@ export const ChoBroadcastPanel: React.FC = () => {
             <View style={styles.dueLabel}>
               <Users size={18} color={color.accent} strokeWidth={2} />
               <Text style={text.label}>
-                {tr('आशा कार्यकर्ता चुनें', 'आशा कार्यकर्त्या निवडा', 'Assign ASHAs')} (
-                {selectedAshas.length === 0 ? tr('सभी', 'सर्व', 'All') : selectedAshas.length})
+                {tr('Assign ASHAs', 'आशा कार्यकर्त्या निवडा')} (
+                {selectedAshas.length === 0 ? tr('All', 'सर्व') : selectedAshas.length})
               </Text>
             </View>
             <View style={styles.pillWrap}>
@@ -499,27 +499,27 @@ export const ChoBroadcastPanel: React.FC = () => {
 
           {/* Optional Audio Voice Note */}
           <Card>
-            <Text style={text.label}>{tr('आवाज़ निर्देश (वैकल्पिक)', 'आवाज सूचना (ऐच्छिक)', 'Voice instruction')}</Text>
+            <Text style={text.label}>{tr('Voice instruction', 'आवाज सूचना (ऐच्छिक)')}</Text>
             {!isAudioRecordingSupported() ? (
               <Text style={text.caption}>
-                {tr('वेब/समर्थित डिवाइस पर ऑडियो रिकॉर्ड करें; आशा ऐप में TTS उपलब्ध रहेगा।', 'वेब/समर्थित डिव्हाइसवर ऑडिओ रेकॉर्ड करा; आशा अॅपमध्ये TTS राहील.', 'Record audio on supported browser/device; TTS remains available.')}
+                {tr('Record audio on supported browser/device; TTS remains available.', 'वेब/समर्थित डिव्हाइसवर ऑडिओ रेकॉर्ड करा; आशा अॅपमध्ये TTS राहील.')}
               </Text>
             ) : clip ? (
               <View style={styles.rowGap}>
                 <StatusPill tone="green" icon={Mic} label={`${clip.durationSec}s`} />
                 <View style={styles.flex}>
                   <Button
-                    label={previewPlaying ? tr('रोकें', 'थांबवा', 'Stop') : tr('सुनें', 'ऐका', 'Preview')}
+                    label={previewPlaying ? tr('Stop', 'थांबवा') : tr('Preview', 'ऐका')}
                     icon={previewPlaying ? Square : Play}
                     variant="secondary"
                     onPress={handlePreview}
                   />
                 </View>
-                <Button label={tr('हटाएं', 'काढा', 'Clear')} icon={Trash2} variant="ghost" onPress={() => { stopAudioPlayback().catch(() => {}); setClip(null); }} />
+                <Button label={tr('Clear', 'काढा')} icon={Trash2} variant="ghost" onPress={() => { stopAudioPlayback().catch(() => {}); setClip(null); }} />
               </View>
             ) : (
               <Button
-                label={isRecording ? tr('रिकॉर्डिंग रोकें', 'रेकॉर्डिंग थांबवा', 'Stop recording') : tr('आवाज़ रिकॉर्ड करें', 'आवाज रेकॉर्ड करा', 'Record voice')}
+                label={isRecording ? tr('Stop recording', 'रेकॉर्डिंग थांबवा') : tr('Record voice', 'आवाज रेकॉर्ड करा')}
                 icon={isRecording ? Square : Mic}
                 variant={isRecording ? 'danger' : 'secondary'}
                 onPress={handleToggleRecord}
@@ -527,7 +527,7 @@ export const ChoBroadcastPanel: React.FC = () => {
             )}
             {clip ? (
               <Button
-                label={tr('दोबारा रिकॉर्ड करें', 'पुन्हा रेकॉर्ड करा', 'Re-record')}
+                label={tr('Re-record', 'पुन्हा रेकॉर्ड करा')}
                 icon={RotateCcw}
                 variant="ghost"
                 onPress={handleToggleRecord}
@@ -535,26 +535,26 @@ export const ChoBroadcastPanel: React.FC = () => {
             ) : null}
           </Card>
 
-          <Text style={text.caption}>{tr('प्राथमिकता', 'प्राधान्य', 'Priority')}</Text>
+          <Text style={text.caption}>{tr('Priority', 'प्राधान्य')}</Text>
           <Chips
             value={priority}
             onChange={setPriority}
             options={[
-              { key: 'NORMAL', label: tr('सामान्य', 'सामान्य', 'Normal'), tone: 'accent' },
-              { key: 'URGENT', label: tr('तत्काल', 'तातडीचे', 'Urgent'), tone: 'red' },
+              { key: 'NORMAL', label: tr('Normal', 'सामान्य'), tone: 'accent' },
+              { key: 'URGENT', label: tr('Urgent', 'तातडीचे'), tone: 'red' },
             ]}
           />
-          <Button label={tr('आवंटन भेजें', 'वाटप पाठवा', 'Send allotment')} icon={Send} loading={sending} onPress={handleSend} />
+          <Button label={tr('Send allotment', 'वाटप पाठवा')} icon={Send} loading={sending} onPress={handleSend} />
         </ScrollView>
       </Sheet>
 
       {/* Withdraw confirmation */}
-      <Sheet visible={!!withdrawTarget} onClose={() => setWithdrawTarget(null)} title={tr('वापस लें?', 'मागे घ्यायचे?', 'Withdraw?')} closeLabel={tr('बंद करें', 'बंद करा', 'Close')}>
+      <Sheet visible={!!withdrawTarget} onClose={() => setWithdrawTarget(null)} title={tr('Withdraw?', 'मागे घ्यायचे?')} closeLabel={tr('Close', 'बंद करा')}>
         <View style={styles.sheetBody}>
           <Text style={text.body}>{withdrawTarget?.title}</Text>
-          <Text style={text.caption}>{tr('कार्यकर्ताओं के फ़ोन से यह संदेश हट जाएगा।', 'कार्यकर्त्यांच्या फोनवरून हा संदेश काढला जाईल.', 'This allotment will be removed from workers\' phones.')}</Text>
-          <Button label={tr('हाँ, वापस लें', 'होय, मागे घ्या', 'Yes, withdraw')} icon={Undo2} variant="danger" onPress={confirmWithdraw} />
-          <Button label={tr('रद्द करें', 'रद्द करा', 'Cancel')} variant="secondary" onPress={() => setWithdrawTarget(null)} />
+          <Text style={text.caption}>{tr('This allotment will be removed from workers\' phones.', 'कार्यकर्त्यांच्या फोनवरून हा संदेश काढला जाईल.')}</Text>
+          <Button label={tr('Yes, withdraw', 'होय, मागे घ्या')} icon={Undo2} variant="danger" onPress={confirmWithdraw} />
+          <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" onPress={() => setWithdrawTarget(null)} />
         </View>
       </Sheet>
     </View>

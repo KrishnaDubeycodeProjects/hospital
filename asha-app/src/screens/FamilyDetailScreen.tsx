@@ -111,7 +111,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             familyUnitId: currentFamily.id,
             name: currentFamily.headName,
             initials: initialsOf(currentFamily.headName),
-            relationship: tr('मुखिया', 'कुटुंबप्रमुख', 'Head'),
+            relationship: tr('Head', 'कुटुंबप्रमुख'),
             phone: currentFamily.primaryPhone,
             isAbhaLinked: false,
             isPregnant: !!currentFamily.hasPregnancy,
@@ -139,7 +139,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     try {
       await markFamilyVisited(currentFamily.id, p);
       setShowPriority(false);
-      flash(tr('भेंट दर्ज हुई', 'भेट नोंदवली', 'Visit recorded'));
+      flash(tr('Visit recorded', 'भेट नोंदवली'));
     } finally {
       setSavingVisit(false);
     }
@@ -152,7 +152,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     const n = memberToDelete.name;
     await deleteMember(memberToDelete.id);
     setMemberToDelete(null);
-    flash(`${n} — ${tr('हटाया गया', 'काढले', 'Removed')}`);
+    flash(`${n} — ${tr('Removed', 'काढले')}`);
   };
 
   // Delete family (migration / created in error). Soft-deleted on the server via the DELETE_FAMILY tombstone.
@@ -260,11 +260,11 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       validateDob(dob, tr) ||
       validateAgeMatchesDob(age, dob, tr) ||
       validatePhone(phone, tr) ||
-      (relationship.trim() && /[0-9]/.test(relationship) ? tr('रिश्ते में अंक नहीं', 'नात्यात अंक नसावेत', 'No digits in relationship') : null) ||
-      (isPregnant && gender !== 'Female' ? tr('केवल महिला गर्भवती हो सकती है', 'फक्त स्त्री गरोदर असू शकते', 'Only a woman can be pregnant') : null) ||
+      (relationship.trim() && /[0-9]/.test(relationship) ? tr('No digits in relationship', 'नात्यात अंक नसावेत') : null) ||
+      (isPregnant && gender !== 'Female' ? tr('Only a woman can be pregnant', 'फक्त स्त्री गरोदर असू शकते') : null) ||
       (isPregnant ? validatePregnancyAge(effectiveAge, tr) : null) ||
       (isChild && effectiveAge != null && effectiveAge > LIMITS.childAgeMax
-        ? tr(`बच्चे की आयु ${LIMITS.childAgeMax} वर्ष तक`, `मुलाचे वय ${LIMITS.childAgeMax} वर्षांपर्यंत`, `Child age up to ${LIMITS.childAgeMax} years`)
+        ? tr(`Child age up to ${LIMITS.childAgeMax} years`, `मुलाचे वय ${LIMITS.childAgeMax} वर्षांपर्यंत`)
         : null);
     if (error) {
       setFormError(error);
@@ -283,7 +283,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         fatherOrHusbandName: fatherOrHusband.trim() || undefined,
         age: parsedAge,
         gender,
-        relationship: relationship.trim() || tr('सदस्य', 'सदस्य', 'Members'),
+        relationship: relationship.trim() || tr('Members', 'सदस्य'),
         isAbhaLinked: false,
         isPregnant: pregnant,
         isHrp: pregnant && isHrp,
@@ -293,7 +293,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       });
       resetForm();
       setShowAdd(false);
-      flash(tr('सदस्य जोड़ा गया', 'सदस्य जोडला', 'Member added'));
+      flash(tr('Member added', 'सदस्य जोडला'));
     } finally {
       setSavingMember(false);
     }
@@ -349,7 +349,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         flatUnitNumber: editFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
       });
       setShowEditFamily(false);
-      flash(tr('परिवार विवरण अपडेट हुआ', 'कुटुंबाचा तपशील अपडेट झाला', 'Family details updated'));
+      flash(tr('Family details updated', 'कुटुंबाचा तपशील अपडेट झाला'));
     } finally {
       setSavingFamily(false);
     }
@@ -363,48 +363,48 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
 
   const structuredAddress = [
     currentFamily?.flatUnitNumber,
-    currentFamily?.floor ? `${tr('मंजिल', 'मजला', 'Floor')} ${currentFamily.floor}` : null,
-    currentFamily?.wing ? `${tr('विंग', 'विंग', 'Wing')} ${currentFamily.wing}` : null,
+    currentFamily?.floor ? `${tr('Floor', 'मजला')} ${currentFamily.floor}` : null,
+    currentFamily?.wing ? `${tr('Wing', 'विंग')} ${currentFamily.wing}` : null,
     currentFamily?.buildingName,
   ]
     .filter(Boolean)
     .join(', ');
 
   const infoRows = [
-    { icon: Building2, label: tr('पता / इमारत', 'पत्ता / इमारत', 'Building / unit'), value: structuredAddress || undefined },
-    { icon: Bath, label: tr('शौचालय', 'शौचालय', 'Toilet'), value: currentFamily?.toiletType },
-    { icon: Droplets, label: tr('पेयजल', 'पिण्याचे पाणी', 'Drinking water'), value: currentFamily?.waterSource },
+    { icon: Building2, label: tr('Building / unit', 'पत्ता / इमारत'), value: structuredAddress || undefined },
+    { icon: Bath, label: tr('Toilet', 'शौचालय'), value: currentFamily?.toiletType },
+    { icon: Droplets, label: tr('Drinking water', 'पिण्याचे पाणी'), value: currentFamily?.waterSource },
     {
       icon: CreditCard,
-      label: tr('राशन कार्ड', 'रेशन कार्ड', 'Ration card'),
-      value: currentFamily?.bplCard == null ? undefined : currentFamily.bplCard ? 'BPL' : tr('गैर-BPL', 'बिगर-BPL', 'Non-BPL'),
+      label: tr('Ration card', 'रेशन कार्ड'),
+      value: currentFamily?.bplCard == null ? undefined : currentFamily.bplCard ? 'BPL' : tr('Non-BPL', 'बिगर-BPL'),
     },
     {
       icon: Users,
-      label: tr('वर्ग', 'प्रवर्ग', 'Category'),
+      label: tr('Category', 'प्रवर्ग'),
       value: [currentFamily?.casteCategory, currentFamily?.religion].filter(Boolean).join(' • ') || undefined,
     },
   ].filter((r) => !!r.value);
 
   const priorities: { key: Priority; tone: Tone; title: string; sub: string }[] = [
-    { key: '7days', tone: 'red', title: tr('7 दिन में', '7 दिवसांत', 'Within 7 days'), sub: tr('गंभीर — जल्दी देखें', 'गंभीर — लवकर पाहा', 'Serious — see soon') },
-    { key: '15days', tone: 'amber', title: tr('15 दिन में', '15 दिवसांत', 'Within 15 days'), sub: tr('मध्यम — ANC / समीक्षा', 'मध्यम — ANC / आढावा', 'Moderate — ANC / review') },
-    { key: '30days', tone: 'neutral', title: tr('30 दिन में', '30 दिवसांत', 'Within 30 days'), sub: tr('सामान्य जांच', 'नियमित तपासणी', 'Routine check') },
+    { key: '7days', tone: 'red', title: tr('Within 7 days', '7 दिवसांत'), sub: tr('Serious — see soon', 'गंभीर — लवकर पाहा') },
+    { key: '15days', tone: 'amber', title: tr('Within 15 days', '15 दिवसांत'), sub: tr('Moderate — ANC / review', 'मध्यम — ANC / आढावा') },
+    { key: '30days', tone: 'neutral', title: tr('Within 30 days', '30 दिवसांत'), sub: tr('Routine check', 'नियमित तपासणी') },
   ];
 
   return (
     <View style={styles.container}>
       <AppBar
         title={currentFamily?.headName || familyName}
-        subtitle={`${tr('घर', 'घर', 'House')} ${houseNo}`}
+        subtitle={`${tr('House', 'घर')} ${houseNo}`}
         onBack={onBack}
-        backLabel={tr('वापस', 'मागे', 'Back')}
+        backLabel={tr('Back', 'मागे')}
         right={
           <View style={styles.headerActions}>
             {currentFamily ? (
-              <IconButton icon={Pencil} tone="neutral" label={tr('परिवार संपादित करें', 'कुटुंब संपादित करा', 'Edit family')} onPress={openEditFamily} />
+              <IconButton icon={Pencil} tone="neutral" label={tr('Edit family', 'कुटुंब संपादित करा')} onPress={openEditFamily} />
             ) : null}
-            <IconButton icon={UserPlus} tone="accent" label={tr('सदस्य जोड़ें', 'सदस्य जोडा', 'Add member')} onPress={() => setShowAdd(true)} />
+            <IconButton icon={UserPlus} tone="accent" label={tr('Add member', 'सदस्य जोडा')} onPress={() => setShowAdd(true)} />
           </View>
         }
       />
@@ -421,7 +421,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                 {currentFamily?.headName || familyName}
               </Text>
               <Text style={text.caption} numberOfLines={1}>
-                {[currentFamily?.villageName, `${familyMembers.length} ${tr('सदस्य', 'सदस्य', 'Members')}`].filter(Boolean).join(' • ')}
+                {[currentFamily?.villageName, `${familyMembers.length} ${tr('Members', 'सदस्य')}`].filter(Boolean).join(' • ')}
               </Text>
               {status ? (
                 <View style={styles.pillRow}>
@@ -430,13 +430,13 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
               ) : null}
             </View>
             {headPhone ? (
-              <IconButton icon={Phone} tone="accent" filled label={tr('कॉल करें', 'कॉल करा', 'Call')} onPress={() => Linking.openURL(`tel:${headPhone}`)} />
+              <IconButton icon={Phone} tone="accent" filled label={tr('Call', 'कॉल करा')} onPress={() => Linking.openURL(`tel:${headPhone}`)} />
             ) : null}
           </View>
 
           <View style={styles.headAction}>
             <Button
-              label={tr('भेंट दर्ज करें', 'भेट नोंदवा', 'Log visit')}
+              label={tr('Log visit', 'भेट नोंदवा')}
               icon={UserCheck}
               variant="primary"
               onPress={() =>
@@ -444,7 +444,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                 setVisitTarget({
                   familyUnitId: currentFamily.id,
                   title: currentFamily.headName,
-                  subtitle: `${tr('घर', 'घर', 'House')} ${houseNo}`,
+                  subtitle: `${tr('House', 'घर')} ${houseNo}`,
                   buildingName: currentFamily.buildingName,
                   wing: currentFamily.wing,
                   floor: currentFamily.floor,
@@ -455,7 +455,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             />
             {visited || currentFamily ? (
               <Button
-                label={tr('अंतराल तय करें', 'अंतराल निवडा', 'Set schedule')}
+                label={tr('Set schedule', 'अंतराल निवडा')}
                 icon={CircleCheck}
                 variant="secondary"
                 onPress={() => setShowPriority(true)}
@@ -470,7 +470,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             <View style={styles.alertRow}>
               <TriangleAlert size={24} color={color.red} strokeWidth={2} />
               <Text style={[text.label, styles.flex, { color: color.redText }]}>
-                {tr('7 दिन में भेंट ज़रूरी', '7 दिवसांत भेट आवश्यक', 'Visit needed within 7 days')}
+                {tr('Visit needed within 7 days', '7 दिवसांत भेट आवश्यक')}
               </Text>
             </View>
           </Card>
@@ -499,9 +499,9 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         ) : null}
 
         <SectionTitle
-          label={tr('सदस्य', 'सदस्य', 'Members')}
+          label={tr('Members', 'सदस्य')}
           count={familyMembers.length}
-          action={<Button label={tr('जोड़ें', 'जोडा', 'Add')} icon={Plus} variant="ghost" full={false} onPress={() => setShowAdd(true)} />}
+          action={<Button label={tr('Add', 'जोडा')} icon={Plus} variant="ghost" full={false} onPress={() => setShowAdd(true)} />}
         />
 
         {familyMembers.map((m) => {
@@ -509,8 +509,8 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           const child = !!m.isChild || (m.age != null && m.age <= 5);
           const isVirtualHead = m.id.startsWith('head-');
           const meta = [
-            m.gender === 'Female' ? tr('महिला', 'स्त्री', 'Female') : m.gender === 'Male' ? tr('पुरुष', 'पुरुष', 'Male') : m.gender ? tr('अन्य', 'इतर', 'Other') : null,
-            m.age != null ? `${m.age} ${tr('वर्ष', 'वर्षे', 'yrs')}` : null,
+            m.gender === 'Female' ? tr('Female', 'स्त्री') : m.gender === 'Male' ? tr('Male', 'पुरुष') : m.gender ? tr('Other', 'इतर') : null,
+            m.age != null ? `${m.age} ${tr('yrs', 'वर्षे')}` : null,
             m.relationship,
           ]
             .filter(Boolean)
@@ -538,15 +538,15 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                   ) : null}
                   {pregnant || m.isHrp || m.hasChronicCondition || child ? (
                     <View style={styles.pillRow}>
-                      {pregnant ? <StatusPill tone="accent" icon={Baby} label={tr('गर्भवती', 'गरोदर', 'Pregnant')} /> : null}
+                      {pregnant ? <StatusPill tone="accent" icon={Baby} label={tr('Pregnant', 'गरोदर')} /> : null}
                       {m.isHrp ? <StatusPill tone="red" icon={ShieldAlert} label="HRP" /> : null}
                       {m.hasChronicCondition ? <StatusPill tone="red" icon={HeartPulse} label={m.ncdDiagnosis || 'NCD'} /> : null}
-                      {child ? <StatusPill tone="amber" icon={Syringe} label={tr('शिशु', 'बाळ', 'Infant')} /> : null}
+                      {child ? <StatusPill tone="amber" icon={Syringe} label={tr('Infant', 'बाळ')} /> : null}
                     </View>
                   ) : null}
                 </View>
                 {!isVirtualHead ? (
-                  <IconButton icon={Trash2} tone="red" label={`${m.name} ${tr('हटाएं', 'काढा', 'Remove')}`} onPress={() => setMemberToDelete(m)} />
+                  <IconButton icon={Trash2} tone="red" label={`${m.name} ${tr('Remove', 'काढा')}`} onPress={() => setMemberToDelete(m)} />
                 ) : null}
                 <ChevronRight size={20} color={color.faint} strokeWidth={2} />
               </Pressable>
@@ -558,7 +558,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                   style={({ pressed }) => [styles.vaxRow, pressed && styles.pressed]}
                 >
                   <Syringe size={20} color={color.amberText} strokeWidth={2} />
-                  <Text style={[text.label, styles.flex, { color: color.amberText }]}>{tr('टीकाकरण कार्ड', 'लसीकरण कार्ड', 'Immunisation card')}</Text>
+                  <Text style={[text.label, styles.flex, { color: color.amberText }]}>{tr('Immunisation card', 'लसीकरण कार्ड')}</Text>
                   <ChevronRight size={18} color={color.amberText} strokeWidth={2} />
                 </Pressable>
               ) : null}
@@ -569,7 +569,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         {currentFamily ? (
           <View style={styles.deleteFamilyWrap}>
             <Button
-              label={tr('परिवार हटाएं (स्थलांतरण)', 'कुटुंब काढा (स्थलांतर)', 'Remove family (migration)')}
+              label={tr('Remove family (migration)', 'कुटुंब काढा (स्थलांतर)')}
               icon={Trash2}
               variant="danger"
               onPress={() => setConfirmFamilyDelete(true)}
@@ -586,7 +586,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       ) : null}
 
       {/* Revisit priority */}
-      <Sheet visible={showPriority} onClose={() => setShowPriority(false)} title={tr('अगली भेंट कब?', 'पुढील भेट कधी?', 'Next visit when?')} closeLabel={tr('बंद करें', 'बंद करा', 'Close')}>
+      <Sheet visible={showPriority} onClose={() => setShowPriority(false)} title={tr('Next visit when?', 'पुढील भेट कधी?')} closeLabel={tr('Close', 'बंद करा')}>
         <View style={styles.sheetBody}>
           {priorities.map((p) => {
             const pal = tonePalette(p.tone);
@@ -613,15 +613,15 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       <VisitLogSheet
         target={visitTarget}
         onClose={() => setVisitTarget(null)}
-        onLogged={() => flash(tr('भेंट दर्ज हुई', 'भेट नोंदवली', 'Visit logged'))}
+        onLogged={() => flash(tr('Visit logged', 'भेट नोंदवली'))}
       />
 
       {/* Delete member confirmation */}
-      <Sheet visible={!!memberToDelete} onClose={() => setMemberToDelete(null)} title={tr('सदस्य हटाएं?', 'सदस्य काढायचा?', 'Remove member?')} closeLabel={tr('बंद करें', 'बंद करा', 'Close')}>
+      <Sheet visible={!!memberToDelete} onClose={() => setMemberToDelete(null)} title={tr('Remove member?', 'सदस्य काढायचा?')} closeLabel={tr('Close', 'बंद करा')}>
         <View style={styles.sheetBody}>
           <Text style={text.body}>{memberToDelete?.name}</Text>
-          <Button label={tr('हटाएं', 'काढा', 'Remove')} icon={Trash2} variant="danger" onPress={confirmDelete} />
-          <Button label={tr('रद्द करें', 'रद्द करा', 'Cancel')} variant="secondary" onPress={() => setMemberToDelete(null)} />
+          <Button label={tr('Remove', 'काढा')} icon={Trash2} variant="danger" onPress={confirmDelete} />
+          <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" onPress={() => setMemberToDelete(null)} />
         </View>
       </Sheet>
 
@@ -629,24 +629,24 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       <Sheet
         visible={confirmFamilyDelete}
         onClose={() => setConfirmFamilyDelete(false)}
-        title={tr('क्या आप इस परिवार को हटाना चाहते हैं?', 'तुम्हाला हे कुटुंब काढायचे आहे का?', 'Do you want to remove this family?')}
-        closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+        title={tr('Do you want to remove this family?', 'तुम्हाला हे कुटुंब काढायचे आहे का?')}
+        closeLabel={tr('Close', 'बंद करा')}
       >
         <View style={styles.sheetBody}>
           <Text style={text.body}>
-            {currentFamily ? `${tr('घर', 'घर', 'House')} ${currentFamily.houseNumber} — ${currentFamily.headName}` : ''}
+            {currentFamily ? `${tr('House', 'घर')} ${currentFamily.houseNumber} — ${currentFamily.headName}` : ''}
           </Text>
           <Text style={text.caption}>
-            {tr('परिवार और उसके सभी सदस्य सक्रिय सूची से हट जाएंगे।', 'कुटुंब आणि त्याचे सर्व सदस्य सक्रिय यादीतून काढले जातील.', 'The family and all its members will be removed from the active list.')}
+            {tr('The family and all its members will be removed from the active list.', 'कुटुंब आणि त्याचे सर्व सदस्य सक्रिय यादीतून काढले जातील.')}
           </Text>
           <Button
-            label={tr('हाँ, परिवार हटाएं', 'होय, कुटुंब काढा', 'Yes, remove family')}
+            label={tr('Yes, remove family', 'होय, कुटुंब काढा')}
             icon={Trash2}
             variant="danger"
             loading={deletingFamily}
             onPress={handleDeleteFamily}
           />
-          <Button label={tr('रद्द करें', 'रद्द करा', 'Cancel')} variant="secondary" onPress={() => setConfirmFamilyDelete(false)} />
+          <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" onPress={() => setConfirmFamilyDelete(false)} />
         </View>
       </Sheet>
 
@@ -657,18 +657,18 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           setShowEditFamily(false);
           setEditError(null);
         }}
-        title={tr('परिवार संपादित करें', 'कुटुंब संपादित करा', 'Edit family')}
-        closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+        title={tr('Edit family', 'कुटुंब संपादित करा')}
+        closeLabel={tr('Close', 'बंद करा')}
       >
         <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
           <Field
-            label={tr('मुखिया का नाम', 'कुटुंबप्रमुखाचे नाव', 'Head of family name')}
+            label={tr('Head of family name', 'कुटुंबप्रमुखाचे नाव')}
             voice="name"
             value={editHeadName}
             onChangeText={(v) => { setEditHeadName(v); setEditError(null); }}
           />
           <Field
-            label={tr('मोबाइल (वैकल्पिक)', 'मोबाईल (ऐच्छिक)', 'Mobile (optional)')}
+            label={tr('Mobile (optional)', 'मोबाईल (ऐच्छिक)')}
             voice="phone"
             value={editPhone}
             onChangeText={(v) => { setEditPhone(v.replace(/[^0-9]/g, '')); setEditError(null); }}
@@ -676,7 +676,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             maxLength={10}
           />
           <Field
-            label={tr('इमारत का नाम (वैकल्पिक)', 'इमारतीचे नाव (ऐच्छिक)', 'Building name (optional)')}
+            label={tr('Building name (optional)', 'इमारतीचे नाव (ऐच्छिक)')}
             voice="text"
             value={editBuildingName}
             onChangeText={(v) => { setEditBuildingName(v); setEditError(null); }}
@@ -685,7 +685,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           <View style={styles.twoCol}>
             <View style={styles.flex}>
               <Field
-                label={tr('विंग (वैकल्पिक)', 'विंग (ऐच्छिक)', 'Wing (optional)')}
+                label={tr('Wing (optional)', 'विंग (ऐच्छिक)')}
                 voice="text"
                 value={editWing}
                 onChangeText={(v) => { setEditWing(v); setEditError(null); }}
@@ -694,7 +694,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             </View>
             <View style={styles.flex}>
               <Field
-                label={tr('मंजिल (वैकल्पिक)', 'मजला (ऐच्छिक)', 'Floor (optional)')}
+                label={tr('Floor (optional)', 'मजला (ऐच्छिक)')}
                 voice="text"
                 value={editFloor}
                 onChangeText={(v) => { setEditFloor(v); setEditError(null); }}
@@ -703,7 +703,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             </View>
           </View>
           <Field
-            label={tr('फ्लैट / यूनिट नंबर (वैकल्पिक)', 'फ्लॅट / युनिट क्रमांक (ऐच्छिक)', 'Flat / unit number (optional)')}
+            label={tr('Flat / unit number (optional)', 'फ्लॅट / युनिट क्रमांक (ऐच्छिक)')}
             voice="text"
             value={editFlatUnitNumber}
             onChangeText={(v) => { setEditFlatUnitNumber(v); setEditError(null); }}
@@ -711,7 +711,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             helper={
               currentFamily
                 ? [
-                    `${tr('घर', 'घर', 'House')} ${currentFamily.houseNumber}`,
+                    `${tr('House', 'घर')} ${currentFamily.houseNumber}`,
                     currentFamily.villageName || null,
                   ]
                     .filter(Boolean)
@@ -725,7 +725,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             </Card>
           ) : null}
           <Button
-            label={tr('सहेजें', 'जतन करा', 'Save')}
+            label={tr('Save', 'जतन करा')}
             icon={CircleCheck}
             loading={savingFamily}
             onPress={handleSaveFamily}
@@ -740,45 +740,45 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           setShowAdd(false);
           setFormError(null);
         }}
-        title={tr('नया सदस्य', 'नवीन सदस्य', 'New member')}
-        closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+        title={tr('New member', 'नवीन सदस्य')}
+        closeLabel={tr('Close', 'बंद करा')}
       >
         <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-          <Field label={tr('पूरा नाम', 'पूर्ण नाव', 'Full name')} voice="name" value={name} onChangeText={(v) => { setName(v); setFormError(null); }} autoFocus />
-          <Field label={tr('पिता / पति का नाम', 'वडील / पतीचे नाव', 'Father / husband name')} voice="name" value={fatherOrHusband} onChangeText={setFatherOrHusband} />
+          <Field label={tr('Full name', 'पूर्ण नाव')} voice="name" value={name} onChangeText={(v) => { setName(v); setFormError(null); }} autoFocus />
+          <Field label={tr('Father / husband name', 'वडील / पतीचे नाव')} voice="name" value={fatherOrHusband} onChangeText={setFatherOrHusband} />
           <View style={styles.twoCol}>
             <View style={styles.flex}>
-              <Field label={tr('उम्र (वर्ष)', 'वय (वर्षे)', 'Age (years)')} voice="age" value={age} onChangeText={onAgeChange} keyboardType="number-pad" maxLength={3} />
+              <Field label={tr('Age (years)', 'वय (वर्षे)')} voice="age" value={age} onChangeText={onAgeChange} keyboardType="number-pad" maxLength={3} />
             </View>
             <View style={styles.flex}>
-              <Field label={tr('रिश्ता', 'नाते', 'Relationship')} voice="text" value={relationship} onChangeText={setRelationship} placeholder={tr('पत्नी / पुत्र', 'पत्नी / मुलगा', 'Wife / son')} />
+              <Field label={tr('Relationship', 'नाते')} voice="text" value={relationship} onChangeText={setRelationship} placeholder={tr('Wife / son', 'पत्नी / मुलगा')} />
             </View>
           </View>
-          <Field label={tr('जन्म तिथि', 'जन्मतारीख', 'Date of birth')} value={dob} onChangeText={(v) => { setDob(v.replace(/[^0-9/\-]/g, '')); setFormError(null); }} placeholder="DD/MM/YYYY" keyboardType="numbers-and-punctuation" maxLength={10} error={dob.length === 10 ? validateDob(dob, tr) : null} />
+          <Field label={tr('Date of birth', 'जन्मतारीख')} value={dob} onChangeText={(v) => { setDob(v.replace(/[^0-9/\-]/g, '')); setFormError(null); }} placeholder="DD/MM/YYYY" keyboardType="numbers-and-punctuation" maxLength={10} error={dob.length === 10 ? validateDob(dob, tr) : null} />
           <Field
-            label={tr('मोबाइल (वैकल्पिक)', 'मोबाईल (ऐच्छिक)', 'Mobile (optional)')} voice="phone"
+            label={tr('Mobile (optional)', 'मोबाईल (ऐच्छिक)')} voice="phone"
             value={phone}
             onChangeText={(v) => { setPhone(v.replace(/[^0-9]/g, '')); setFormError(null); }}
             keyboardType="phone-pad"
             maxLength={10}
           />
 
-          <Text style={text.label}>{tr('लिंग', 'लिंग', 'Gender')}</Text>
+          <Text style={text.label}>{tr('Gender', 'लिंग')}</Text>
           <Segmented
             value={gender}
             onChange={onGenderChange}
             options={[
-              { key: 'Female', label: tr('महिला', 'स्त्री', 'Female') },
-              { key: 'Male', label: tr('पुरुष', 'पुरुष', 'Male') },
-              { key: 'Other', label: tr('अन्य', 'इतर', 'Other') },
+              { key: 'Female', label: tr('Female', 'स्त्री') },
+              { key: 'Male', label: tr('Male', 'पुरुष') },
+              { key: 'Other', label: tr('Other', 'इतर') },
             ]}
           />
 
-          <Text style={text.label}>{tr('स्वास्थ्य', 'आरोग्य', 'Health')}</Text>
+          <Text style={text.label}>{tr('Health', 'आरोग्य')}</Text>
           <View style={styles.flagRow}>
             {canBePregnant ? (
               <FlagToggle
-                label={tr('गर्भवती', 'गरोदर', 'Pregnant')}
+                label={tr('Pregnant', 'गरोदर')}
                 icon={Baby}
                 tone="accent"
                 on={isPregnant}
@@ -795,7 +795,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             ) : null}
             {canBeChild ? (
               <FlagToggle
-                label={tr('शिशु', 'बाळ', 'Infant')}
+                label={tr('Infant', 'बाळ')}
                 icon={Syringe}
                 tone="amber"
                 on={isChild}
@@ -817,7 +817,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
               <Text style={[text.label, { color: color.redText }]}>{formError}</Text>
             </Card>
           ) : null}
-          <Button label={tr('सहेजें', 'जतन करा', 'Save')} icon={UserPlus} loading={savingMember} onPress={handleSaveMember} />
+          <Button label={tr('Save', 'जतन करा')} icon={UserPlus} loading={savingMember} onPress={handleSaveMember} />
         </ScrollView>
       </Sheet>
 

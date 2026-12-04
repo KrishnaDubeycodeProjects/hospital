@@ -1,7 +1,7 @@
 /**
  * सदस्य सारांश — member profile · tap-to-hear clinical summary · detailed answers · CHO referral (physical).
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Linking } from 'react-native';
 import {
   Volume2,
@@ -24,6 +24,7 @@ import { useOfflineData } from '../context/OfflineDataContext';
 import { FamilyMember } from '../types/storage';
 import { generateClinicalSummary } from '../services/clinicalSummary';
 import { SpeechEngine } from '../voice/speechEngine';
+import { emitVoiceNotice, getTtsDisabledMessage } from '../voice/voiceFeedback';
 import {
   AppBar,
   Screen,
@@ -44,8 +45,8 @@ import {
 } from '../ui';
 
 /** Urgency keys are kept as before (stored/compared values); display labels are localized below. */
-const URGENT = 'अति-आवश्यक (7 दिन)' as const;
-const MEDIUM = 'मध्यम (14 दिन)' as const;
+const URGENT = 'urgent' as const;
+const MEDIUM = 'medium' as const;
 type Urgency = typeof URGENT | typeof MEDIUM;
 
 interface MemberResponsesScreenProps {
@@ -83,7 +84,7 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
   const [showReferModal, setShowReferModal] = useState(false);
   const [referReason, setReferReason] = useState(
     member.isHrp
-      ? tr('उच्च जोखिम गर्भावस्था', 'उच्च जोखमीची गर्भधारणा', 'High-risk pregnancy')
+      ? tr('High-risk pregnancy', 'उच्च जोखमीची गर्भधारणा')
       : member.hasChronicCondition
       ? member.chronicConditionType || ''
       : ''
@@ -103,7 +104,7 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
       villageName: family?.villageName || undefined,
       reason: referReason,
       vitals: referVitals,
-      urgencyDays: referUrgency === URGENT ? 'गंभीर (Severe)' : 'मध्यम (Medium)',
+      urgencyDays: referUrgency === URGENT ? 'Urgent (7 days)' : 'Moderate (14 days)',
       prescriptionDeadline: referUrgency === URGENT ? '7 days' : '14 days',
     });
 
@@ -113,6 +114,8 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
       setShowReferModal(false);
     }, 1400);
   };
+
+  useEffect(() => () => SpeechEngine.stop(), []);
 
   /**
    * Tapping anywhere on the Smart Summary Card triggers offline Text-to-Speech
@@ -124,7 +127,11 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
       return;
     }
 
-    if (!ttsEnabled) return;
+    if (!ttsEnabled) {
+      const msg = getTtsDisabledMessage(localeCode);
+      emitVoiceNotice(msg.title, msg.message, 'amber', true);
+      return;
+    }
 
     SpeechEngine.speak(
       clinicalSummary.spokenText,
@@ -136,20 +143,20 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
   };
 
   const genderLabel =
-    member.gender === 'Female' ? tr('महिला', 'स्त्री', 'Female') : member.gender === 'Male' ? tr('पुरुष', 'पुरुष', 'Male') : member.gender ? tr('अन्य', 'इतर', 'Other') : '';
-  const metaLine = [genderLabel, member.age != null ? `${member.age} ${tr('वर्ष', 'वर्षे', 'yrs')}` : '', member.relationship]
+    member.gender === 'Female' ? tr('Female', 'स्त्री') : member.gender === 'Male' ? tr('Male', 'पुरुष') : member.gender ? tr('Other', 'इतर') : '';
+  const metaLine = [genderLabel, member.age != null ? `${member.age} ${tr('yrs', 'वर्षे')}` : '', member.relationship]
     .filter(Boolean)
     .join(' · ');
-  const urgencyLabel = (u: Urgency) => (u === URGENT ? tr('गंभीर · 7 दिन', 'गंभीर · 7 दिवस', 'Serious · 7 days') : tr('मध्यम · 14 दिन', 'मध्यम · 14 दिवस', 'Moderate · 14 days'));
+  const urgencyLabel = (u: Urgency) => (u === URGENT ? tr('Urgent · 7 days', 'तातडीचे · 7 दिवस') : tr('Moderate · 14 days', 'मध्यम · 14 दिवस'));
 
   return (
     <View style={styles.flex}>
       <AppBar
         title={member.name}
-        subtitle={`${familyName} · ${tr('घर', 'घर', 'House')} ${houseNo}`}
+        subtitle={`${familyName} · ${tr('House', 'घर')} ${houseNo}`}
         onBack={onBack}
-        backLabel={tr('वापस', 'मागे', 'Back')}
-        right={<IconButton icon={Plus} label={tr('नया सर्वे', 'नवीन सर्वे', 'New survey')} tone="accent" onPress={onStartNewSurvey} />}
+        backLabel={tr('Back', 'मागे')}
+        right={<IconButton icon={Plus} label={tr('New survey', 'नवीन सर्वे')} tone="accent" onPress={onStartNewSurvey} />}
       />
       <Screen>
         {/* Profile */}
@@ -166,10 +173,10 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
             </View>
           </View>
           <View style={styles.pills}>
-            {member.isPregnant ? <StatusPill tone="red" icon={Baby} label={tr('गर्भवती', 'गर्भवती', 'Pregnant')} /> : null}
-            {member.isHrp ? <StatusPill tone="red" icon={TriangleAlert} label={tr('उच्च जोखिम', 'उच्च जोखीम', 'High risk')} /> : null}
+            {member.isPregnant ? <StatusPill tone="red" icon={Baby} label={tr('Pregnant', 'गरोदर')} /> : null}
+            {member.isHrp ? <StatusPill tone="red" icon={TriangleAlert} label={tr('High risk', 'उच्च जोखीम')} /> : null}
             {member.hasChronicCondition ? (
-              <StatusPill tone="amber" icon={Activity} label={member.chronicConditionType || tr('पुराना रोग', 'जुनाट आजार', 'Chronic disease')} />
+              <StatusPill tone="amber" icon={Activity} label={member.chronicConditionType || tr('Chronic disease', 'जुनाट आजार')} />
             ) : null}
             {member.abhaNumber ? <StatusPill tone="green" icon={ShieldCheck} label={`ABHA ${member.abhaNumber}`} /> : null}
           </View>
@@ -182,7 +189,7 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
           {contactPhone ? (
             <View style={styles.gapTop}>
               <Button
-                label={`${tr('कॉल करें', 'कॉल करा', 'Call')} · ${contactPhone}`}
+                label={`${tr('Call', 'कॉल करा')} · ${contactPhone}`}
                 icon={Phone}
                 variant="secondary"
                 onPress={() => Linking.openURL(`tel:${contactPhone}`)}
@@ -195,7 +202,7 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
         <Card
           tone={isSpeaking ? 'accent' : undefined}
           onPress={handleToggleSpeak}
-          accessibilityLabel={isSpeaking ? tr('रोकें', 'थांबवा', 'Stop') : tr('सारांश सुनें', 'सारांश ऐका', 'Listen to summary')}
+          accessibilityLabel={isSpeaking ? tr('Stop', 'थांबवा') : tr('Listen to summary', 'सारांश ऐका')}
           style={isSpeaking ? styles.speaking : undefined}
         >
           <View style={styles.inline}>
@@ -203,10 +210,10 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
             <View style={styles.flex}>
               <Text style={text.heading}>{clinicalSummary.categoryTitle}</Text>
               <Text style={text.caption}>
-                {tr('अंतिम सर्वे', 'शेवटचा सर्वे', 'Last survey')}: {clinicalSummary.surveyDate}
+                {tr('Last survey', 'शेवटचा सर्वे')}: {clinicalSummary.surveyDate}
               </Text>
             </View>
-            <StatusPill tone={isSpeaking ? 'green' : 'accent'} label={isSpeaking ? tr('बोल रहा है', 'बोलत आहे', 'Speaking') : tr('सुनें', 'ऐका', 'Listen')} />
+            <StatusPill tone={isSpeaking ? 'green' : 'accent'} label={isSpeaking ? tr('Speaking', 'बोलत आहे') : tr('Listen', 'ऐका')} />
           </View>
 
           {clinicalSummary.highlights.length > 0 ? (
@@ -236,8 +243,8 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
             <Button
               label={
                 showDetailedForm
-                  ? tr('उत्तर छिपाएँ', 'उत्तरे लपवा', 'Hide answers')
-                  : `${tr('सभी उत्तर', 'सर्व उत्तरे', 'All answers')} (${clinicalSummary.detailedEntries.length})`
+                  ? tr('Hide answers', 'उत्तरे लपवा')
+                  : `${tr('All answers', 'सर्व उत्तरे')} (${clinicalSummary.detailedEntries.length})`
               }
               icon={showDetailedForm ? ChevronUp : ChevronDown}
               variant="ghost"
@@ -276,10 +283,10 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
 
         <View style={styles.row2}>
           <View style={styles.flex}>
-            <Button label={tr('सीएचओ रेफरल', 'सीएचओ संदर्भ', 'CHO referral')} icon={Route} variant="danger" onPress={() => setShowReferModal(true)} />
+            <Button label={tr('CHO referral', 'सीएचओ संदर्भ')} icon={Route} variant="danger" onPress={() => setShowReferModal(true)} />
           </View>
           <View style={styles.flex}>
-            <Button label={tr('नया सर्वे', 'नवीन सर्वे', 'New survey')} icon={Plus} onPress={onStartNewSurvey} />
+            <Button label={tr('New survey', 'नवीन सर्वे')} icon={Plus} onPress={onStartNewSurvey} />
           </View>
         </View>
       </Screen>
@@ -287,28 +294,28 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
       <Sheet
         visible={showReferModal}
         onClose={() => setShowReferModal(false)}
-        title={tr('सीएचओ को रेफर करें', 'सीएचओकडे संदर्भ', 'Refer to CHO')}
-        closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+        title={tr('Refer to CHO', 'सीएचओकडे संदर्भ पाठवा')}
+        closeLabel={tr('Close', 'बंद करा')}
       >
         {referSuccessMsg ? (
           <View style={styles.success}>
             <CircleCheck size={56} color={color.green} strokeWidth={1.8} />
-            <Text style={text.heading}>{tr('रेफरल भेजा गया', 'संदर्भ पाठवला', 'Referral sent')}</Text>
+            <Text style={text.heading}>{tr('Referral sent', 'संदर्भ पाठवला')}</Text>
           </View>
         ) : (
           <View style={styles.form}>
             <Text style={text.caption}>
-              {member.name} · {familyName} · {tr('घर', 'घर', 'House')} {houseNo}
+              {member.name} · {familyName} · {tr('House', 'घर')} {houseNo}
             </Text>
-            <Text style={text.label}>{tr('प्राथमिकता', 'प्राधान्य', 'Priority')}</Text>
+            <Text style={text.label}>{tr('Priority', 'प्राधान्य')}</Text>
             <Chips
               value={referUrgency}
               onChange={setReferUrgency}
               options={[URGENT, MEDIUM].map((u) => ({ key: u, label: urgencyLabel(u) }))}
             />
-            <Field label={tr('कारण', 'कारण', 'Reason')} voice="long" value={referReason} onChangeText={setReferReason} />
-            <Field label={tr('जाँच / लक्षण', 'तपासणी / लक्षणे', 'Check / symptoms')} voice="long" value={referVitals} onChangeText={setReferVitals} placeholder="BP 120/80, Hb 11" />
-            <Button label={tr('रेफरल भेजें', 'संदर्भ पाठवा', 'Send referral')} icon={Send} disabled={!referReason.trim()} onPress={handleConfirmReferral} />
+            <Field label={tr('Reason', 'कारण')} voice="long" value={referReason} onChangeText={setReferReason} />
+            <Field label={tr('Check-up / symptoms', 'तपासणी / लक्षणे')} voice="long" value={referVitals} onChangeText={setReferVitals} placeholder="BP 120/80, Hb 11" />
+            <Button label={tr('Send referral', 'संदर्भ पाठवा')} icon={Send} disabled={!referReason.trim()} onPress={handleConfirmReferral} />
           </View>
         )}
       </Sheet>

@@ -2,17 +2,16 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { AlertTriangle, RotateCcw } from 'lucide-react-native';
 import { useOfflineData } from '../context/OfflineDataContext';
-import { useLanguage } from '../context/LanguageContext';
+import { useTr } from '../ui';
 
 /**
  * Thin crimson status strip shown only when the server rejected outbox records.
- * Records are never deleted — "पुनः भेजें" re-queues them and syncs immediately.
+ * Records are never deleted — "Resend" re-queues them and syncs immediately.
  */
 export const FailedSyncBar: React.FC = () => {
   const { failedSyncCount, retryFailedRecords, isSyncing } = useOfflineData();
-  const { language } = useLanguage();
+  const tr = useTr();
   const [busy, setBusy] = useState(false);
-  const tr = (hi: string, mr: string, en?: string) => (language === 'mr' ? mr : language === 'en' ? en || hi : hi);
 
   if (failedSyncCount === 0) return null;
 
@@ -35,7 +34,7 @@ export const FailedSyncBar: React.FC = () => {
           <AlertTriangle size={14} color="#DC2626" />
         </View>
         <Text style={styles.countText}>{failedSyncCount}</Text>
-        <Text style={styles.labelText}>{tr('नहीं भेजे गए', 'पाठवले नाहीत', 'Not sent')}</Text>
+        <Text style={styles.labelText}>{tr('Not sent', 'पाठवले नाहीत')}</Text>
       </View>
 
       <TouchableOpacity
@@ -44,10 +43,10 @@ export const FailedSyncBar: React.FC = () => {
         disabled={working}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel={tr('पुनः भेजें', 'पुन्हा पाठवा', 'Resend')}
+        accessibilityLabel={tr('Resend', 'पुन्हा पाठवा')}
       >
         {working ? <ActivityIndicator size="small" color="#FFFFFF" /> : <RotateCcw size={16} color="#FFFFFF" />}
-        <Text style={styles.retryText}>{tr('पुनः भेजें', 'पुन्हा पाठवा', 'Resend')}</Text>
+        <Text style={styles.retryText}>{tr('Resend', 'पुन्हा पाठवा')}</Text>
       </TouchableOpacity>
     </View>
   );

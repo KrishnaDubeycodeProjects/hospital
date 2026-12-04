@@ -7,9 +7,9 @@ import { clearVoiceNotice, emitVoiceNotice, getTtsUnavailableMessage } from './v
 const normLocale = (l: string) => (l || '').replace('_', '-').toLowerCase();
 
 /**
- * Selects the best matching Web SpeechSynthesisVoice for Hindi, Marathi, or English:
- *  1. Exact locale match (`hi-IN`, `mr-IN`, `en-IN`), preferring localService voices.
- *  2. Base-language match (`hi`, `mr`, `en`), preferring localService voices.
+ * Selects the best matching Web SpeechSynthesisVoice:
+ *  1. Exact locale match (`en-IN`, `mr-IN`), preferring localService voices.
+ *  2. Base-language match (`en`, `mr` only — never `hi`), preferring localService voices.
  */
 export function selectWebVoice(
   voices: SpeechSynthesisVoice[],
@@ -17,7 +17,7 @@ export function selectWebVoice(
 ): SpeechSynthesisVoice | null {
   const target = normLocale(lang);
   const baseLang = target.split('-')[0];
-  if (baseLang !== 'en' && baseLang !== 'mr' && baseLang !== 'hi') return null;
+  if (baseLang !== 'en' && baseLang !== 'mr') return null;
 
   const exact = voices.filter((v) => v.lang && normLocale(v.lang) === target);
   if (exact.length > 0) {
@@ -77,24 +77,24 @@ export class SpeechEngine {
   private static speakSeq = 0;
 
   /**
-   * Silently probe offline language models (Hindi, Marathi, English) on startup.
+   * Silently probe offline speech packs (English, Marathi) on startup.
    * Designed specifically for rural field workers so they never have to manually configure settings.
    */
   static async initializeOfflineSpeech(): Promise<void> {
+    // Downloads only models that are actually missing (no repeated system dialogs).
     await prefetchLanguagePacks().catch(() => { });
   }
 
   static async speak(
     text: string,
-    lang = 'hi-IN',
+    lang = 'en-IN',
     rate = 0.9,
     onStart?: () => void,
     onEnd?: () => void
   ): Promise<void> {
     if (!text || text.trim().length === 0) return;
     const seq = ++this.speakSeq;
-    const norm = normLocale(lang);
-    const targetLang = norm.startsWith('mr') ? 'mr-IN' : norm.startsWith('en') ? 'en-IN' : 'hi-IN';
+    const targetLang = normLocale(lang).startsWith('mr') ? 'mr-IN' : 'en-IN';
     clearVoiceNotice();
 
     if (Platform.OS === 'web') {
@@ -230,7 +230,7 @@ export class SpeechEngine {
     } else {
       try {
         Speech.stop();
-      } catch { }
+      } catch (e) { }
     }
   }
 
@@ -244,7 +244,7 @@ export class SpeechEngine {
  * Exactly one of onResult / onError is called per start. New fields should use <Field voice=…/>.
  */
 export class VoiceRecognition {
-  static start(lang = 'hi-IN', onResult: (text: string) => void, onError: (err: string) => void): void {
+  static start(lang = 'en-IN', onResult: (text: string) => void, onError: (err: string) => void): void {
     let settled = false;
     Dictation.start(lang, {
       onFinal: (t) => {

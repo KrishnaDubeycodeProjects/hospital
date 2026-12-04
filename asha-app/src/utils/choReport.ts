@@ -31,7 +31,7 @@ export interface ReportRow {
 }
 
 export interface ReportMeta {
-  lang: 'hi' | 'mr' | 'en';
+  lang: 'en' | 'mr';
   choName: string;
   block?: string;
   district?: string;
@@ -59,7 +59,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const fmtDateTime = (d: Date) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export function buildChoReportHtml(rows: ReportRow[], m: ReportMeta): string {
-  const t = (hi: string, mr: string, en: string) => (m.lang === 'mr' ? mr : m.lang === 'en' ? en : hi);
+  const t = (en: string, mr: string) => (m.lang === 'mr' ? mr : en);
   const sum = (f: (r: ReportRow) => number) => rows.reduce((s, r) => s + f(r), 0);
 
   const body = rows
@@ -77,7 +77,7 @@ export function buildChoReportHtml(rows: ReportRow[], m: ReportMeta): string {
         <td class="n ${r.tasksOverdue > 0 ? 'bad' : ''}">${r.tasksOverdue}</td>
         <td class="n ${r.pendingReferrals > 0 ? 'warn' : ''}">${r.pendingReferrals}</td>
         <td class="n">${r.pregnant} / ${r.ncd} / ${r.children}</td>
-        <td>${esc(r.lastActive)}${r.inactive ? ` <span class="tag">${t('निष्क्रिय', 'निष्क्रिय', 'Inactive')}</span>` : ''}</td>
+        <td>${esc(r.lastActive)}${r.inactive ? ` <span class="tag">${t('Inactive', 'निष्क्रिय')}</span>` : ''}</td>
         <td class="c"><span class="score" style="color:${scoreColor(r.score)};background:${scoreBg(r.score)}">${r.score}</span>
           <div class="sub">${esc(r.grade)}</div></td>
       </tr>`,
@@ -87,7 +87,7 @@ export function buildChoReportHtml(rows: ReportRow[], m: ReportMeta): string {
   return `<!DOCTYPE html>
 <html lang="${m.lang}"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${t('आशा प्रदर्शन रिपोर्ट', 'आशा कामगिरी अहवाल', 'ASHA Performance Report')}</title>
+<title>${t('ASHA Performance Report', 'आशा कामगिरी अहवाल')}</title>
 <style>
   @page { size: A4 landscape; margin: 12mm; }
   * { box-sizing: border-box; }
@@ -123,45 +123,45 @@ export function buildChoReportHtml(rows: ReportRow[], m: ReportMeta): string {
 <body>
   <div class="head">
     <div>
-      <div class="brand">${t('राष्ट्रीय स्वास्थ्य मिशन · आरोग्यफ्लो', 'राष्ट्रीय आरोग्य अभियान · आरोग्यफ्लो', 'National Health Mission · AarogyaFlow')}</div>
-      <h1>${t('आशा कार्यकर्ता प्रदर्शन रिपोर्ट', 'आशा कार्यकर्ती कामगिरी अहवाल', 'ASHA Worker Performance Report')}</h1>
+      <div class="brand">${t('National Health Mission · AarogyaFlow', 'राष्ट्रीय आरोग्य अभियान · आरोग्यफ्लो')}</div>
+      <h1>${t('ASHA Worker Performance Report', 'आशा कार्यकर्ती कामगिरी अहवाल')}</h1>
     </div>
     <div class="meta">
-      ${t('सीएचओ', 'सीएचओ', 'CHO')}: <b>${esc(m.choName)}</b><br/>
+      ${t('CHO', 'सीएचओ')}: <b>${esc(m.choName)}</b><br/>
       ${[m.block, m.district].filter(Boolean).map(esc).join(', ') || ''}${m.block || m.district ? '<br/>' : ''}
-      ${t('तैयार', 'तयार', 'Generated')}: <b>${fmtDateTime(m.generatedAt)}</b>
+      ${t('Generated', 'तयार केले')}: <b>${fmtDateTime(m.generatedAt)}</b>
     </div>
   </div>
 
   <div class="kpis">
-    <div class="kpi"><div class="v">${m.avgScore}/100</div><div class="l">${t('औसत स्कोर', 'सरासरी गुण', 'Average score')} · ${esc(m.avgGrade)}</div></div>
-    <div class="kpi"><div class="v">${esc(m.active)}</div><div class="l">${t('सक्रिय आशा (7 दिन)', 'सक्रिय आशा (7 दिवस)', 'Active ASHAs (7 days)')}</div></div>
-    <div class="kpi"><div class="v">${esc(m.coverage)}</div><div class="l">${t('घर कवरेज (30 दिन)', 'घर व्याप्ती (30 दिवस)', 'Home coverage (30 days)')}</div></div>
-    <div class="kpi"><div class="v">${m.surveys30d}</div><div class="l">${t('सर्वे (30 दिन)', 'सर्वे (30 दिवस)', 'Surveys (30 days)')}</div></div>
-    <div class="kpi"><div class="v" style="color:#D97706">${m.pendingReferrals}</div><div class="l">${t('लंबित रेफरल', 'प्रलंबित रेफरल', 'Pending referrals')}</div></div>
-    <div class="kpi"><div class="v" style="color:#DC2626">${m.overdue}</div><div class="l">${t('अतिदेय कार्य', 'थकीत कामे', 'Overdue tasks')}</div></div>
+    <div class="kpi"><div class="v">${m.avgScore}/100</div><div class="l">${t('Average score', 'सरासरी गुण')} · ${esc(m.avgGrade)}</div></div>
+    <div class="kpi"><div class="v">${esc(m.active)}</div><div class="l">${t('Active ASHAs (7 days)', 'सक्रिय आशा (७ दिवस)')}</div></div>
+    <div class="kpi"><div class="v">${esc(m.coverage)}</div><div class="l">${t('Home coverage (30 days)', 'घर व्याप्ती (३० दिवस)')}</div></div>
+    <div class="kpi"><div class="v">${m.surveys30d}</div><div class="l">${t('Surveys (30 days)', 'सर्वेक्षण (३० दिवस)')}</div></div>
+    <div class="kpi"><div class="v" style="color:#D97706">${m.pendingReferrals}</div><div class="l">${t('Pending referrals', 'प्रलंबित संदर्भ')}</div></div>
+    <div class="kpi"><div class="v" style="color:#DC2626">${m.overdue}</div><div class="l">${t('Overdue tasks', 'थकीत कामे')}</div></div>
   </div>
 
   <table>
     <thead><tr>
       <th class="c">#</th>
-      <th>${t('आशा', 'आशा', 'ASHA')}</th>
-      <th>${t('गाँव', 'गाव', 'Village')}</th>
-      <th class="n">${t('परिवार', 'कुटुंबे', 'Families')}</th>
-      <th class="n">${t('भ्रमण (30 दिन)', 'भेटी (30 दिवस)', 'Visits (30 days)')}</th>
-      <th class="n">${t('सर्वे 30 / 7 दिन', 'सर्वे 30 / 7 दिवस', 'Surveys 30 / 7 days')}</th>
-      <th class="n">${t('कार्य पूर्ण', 'काम पूर्ण', 'Tasks done')}</th>
-      <th class="n">${t('खुले', 'खुले', 'Open')}</th>
-      <th class="n">${t('अतिदेय', 'थकीत', 'Overdue')}</th>
-      <th class="n">${t('लंबित रेफरल', 'प्रलंबित रेफरल', 'Pending referrals')}</th>
-      <th class="n">${t('गर्भवती / एनसीडी / बच्चे', 'गर्भवती / एनसीडी / बालके', 'Pregnant / NCD / Children')}</th>
-      <th>${t('अंतिम गतिविधि', 'शेवटची क्रिया', 'Last activity')}</th>
-      <th class="c">${t('स्कोर', 'गुण', 'Score')}</th>
+      <th>${t('ASHA', 'आशा')}</th>
+      <th>${t('Village', 'गाव')}</th>
+      <th class="n">${t('Families', 'कुटुंबे')}</th>
+      <th class="n">${t('Visits (30 days)', 'भेटी (३० दिवस)')}</th>
+      <th class="n">${t('Surveys 30 / 7 days', 'सर्वे ३० / ७ दिवस')}</th>
+      <th class="n">${t('Tasks done', 'पूर्ण कामे')}</th>
+      <th class="n">${t('Open', 'खुले')}</th>
+      <th class="n">${t('Overdue', 'थकीत')}</th>
+      <th class="n">${t('Pending referrals', 'प्रलंबित संदर्भ')}</th>
+      <th class="n">${t('Pregnant / NCD / Children', 'गरोदर / एनसीडी / बालके')}</th>
+      <th>${t('Last activity', 'शेवटची क्रिया')}</th>
+      <th class="c">${t('Score', 'गुण')}</th>
     </tr></thead>
     <tbody>${body}</tbody>
     <tfoot><tr>
       <td></td>
-      <td colspan="2">${t('कुल', 'एकूण', 'Total')} (${rows.length})</td>
+      <td colspan="2">${t('Total', 'एकूण')} (${rows.length})</td>
       <td class="n">${sum((r) => r.families)}</td>
       <td class="n">${sum((r) => r.visited30d)}</td>
       <td class="n">${sum((r) => r.surveys30d)} / ${sum((r) => r.surveys7d)}</td>
@@ -177,16 +177,15 @@ export function buildChoReportHtml(rows: ReportRow[], m: ReportMeta): string {
 
   <div class="notes">
     ${t(
-      'स्कोर = 40% घर कवरेज (30 दिन) + 30% कार्य पूर्णता + 20% सर्वे गतिविधि (लक्ष्य 20/माह) + 10% समयपालन (अतिदेय कार्य पर कटौती)। 75+ उत्कृष्ट · 50–74 अच्छा · 30–49 सुधार चाहिए · 30 से कम कमज़ोर। 7 दिन से अधिक कोई गतिविधि न होने पर "निष्क्रिय"।',
-      'गुण = 40% घर व्याप्ती (30 दिवस) + 30% काम पूर्णता + 20% सर्वे क्रिया (लक्ष्य 20/महिना) + 10% वेळपालन (थकीत कामांवर कपात). 75+ उत्कृष्ट · 50–74 चांगले · 30–49 सुधारणा हवी · 30 पेक्षा कमी कमकुवत. 7 दिवसांपेक्षा जास्त क्रिया नसल्यास "निष्क्रिय".',
-      'Score = 40% home coverage (30 days) + 30% task completion + 20% survey activity (target 20/month) + 10% punctuality (deducted for overdue tasks). 75+ Excellent · 50–74 Good · 30–49 Needs improvement · below 30 Weak. "Inactive" when there is no activity for more than 7 days.',
-    )}
+    'Score = 40% home coverage (30 days) + 30% task completion + 20% survey activity (target 20/month) + 10% punctuality (deducted for overdue tasks). 75+ Excellent · 50–74 Good · 30–49 Needs improvement · below 30 Weak. "Inactive" when there is no activity for more than 7 days.',
+    'गुण = ४०% घर व्याप्ती (३० दिवस) + ३०% काम पूर्णता + २०% सर्वेक्षण क्रिया (लक्ष्य २०/महिना) + १०% वेळपालन (थकीत कामांवर कपात). ७५+ उत्कृष्ट · ५०–७४ चांगले · ३०–४९ सुधारणा आवश्यक · ३० पेक्षा कमी कमकुवत. ७ दिवसांपेक्षा जास्त काळ कोणतीही क्रिया नसल्यास "निष्क्रिय".'
+  )}
   </div>
 
   <div class="sign">
-    <div>${t('तैयारकर्ता (सीएचओ)', 'तयार करणारे (सीएचओ)', 'Prepared by (CHO)')}</div>
-    <div>${t('एएनएम', 'एएनएम', 'ANM')}</div>
-    <div>${t('चिकित्सा अधिकारी, पीएचसी', 'वैद्यकीय अधिकारी, पीएचसी', 'Medical Officer, PHC')}</div>
+    <div>${t('Prepared by (CHO)', 'तयार करणारे (सीएचओ)')}</div>
+    <div>${t('ANM', 'एएनएम')}</div>
+    <div>${t('Medical Officer, PHC', 'वैद्यकीय अधिकारी, पीएचसी')}</div>
   </div>
 </body></html>`;
 }

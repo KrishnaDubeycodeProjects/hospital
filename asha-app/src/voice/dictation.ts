@@ -48,7 +48,7 @@ function finish(session: Session) {
 }
 
 export const speechLocale = (language: string) =>
-  language === 'mr' ? 'mr-IN' : language === 'en' ? 'en-IN' : 'hi-IN';
+  language === 'mr' ? 'mr-IN' : 'en-IN';
 
 export const Dictation = {
   /** Start listening for a field. Returns the session id. */
