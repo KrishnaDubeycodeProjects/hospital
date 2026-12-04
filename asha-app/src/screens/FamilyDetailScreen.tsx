@@ -440,38 +440,40 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           const avatarTone = tonePalette(pregnant ? 'accent' : m.hasChronicCondition ? 'red' : child ? 'amber' : 'neutral');
           return (
             <View key={m.id} style={styles.memberWrap}>
-              <Pressable
-                onPress={() => onSelectMember(m)}
-                accessibilityRole="button"
-                accessibilityLabel={m.name}
-                style={({ pressed }) => [styles.memberCard, pressed && styles.pressed]}
-              >
-                <View style={[styles.avatar, { backgroundColor: avatarTone.bg }]}>
-                  <Text style={[styles.avatarText, { color: avatarTone.text }]}>{m.initials || initialsOf(m.name)}</Text>
-                </View>
-                <View style={styles.memberText}>
-                  <Text style={text.heading} numberOfLines={1}>
-                    {m.name}
-                  </Text>
-                  {meta ? (
-                    <Text style={text.caption} numberOfLines={1}>
-                      {meta}
+              <View style={styles.memberCard}>
+                <Pressable
+                  onPress={() => onSelectMember(m)}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.name}
+                  style={({ pressed }) => [styles.memberMainPress, pressed && styles.pressed]}
+                >
+                  <View style={[styles.avatar, { backgroundColor: avatarTone.bg }]}>
+                    <Text style={[styles.avatarText, { color: avatarTone.text }]}>{m.initials || initialsOf(m.name)}</Text>
+                  </View>
+                  <View style={styles.memberText}>
+                    <Text style={text.heading} numberOfLines={1}>
+                      {m.name}
                     </Text>
-                  ) : null}
-                  {pregnant || m.isHrp || m.hasChronicCondition || child ? (
-                    <View style={styles.pillRow}>
-                      {pregnant ? <StatusPill tone="accent" icon={Baby} label={tr('गर्भवती', 'गरोदर', 'Pregnant')} /> : null}
-                      {m.isHrp ? <StatusPill tone="red" icon={ShieldAlert} label="HRP" /> : null}
-                      {m.hasChronicCondition ? <StatusPill tone="red" icon={HeartPulse} label={m.ncdDiagnosis || 'NCD'} /> : null}
-                      {child ? <StatusPill tone="amber" icon={Syringe} label={tr('शिशु', 'बाळ', 'Infant')} /> : null}
-                    </View>
-                  ) : null}
-                </View>
+                    {meta ? (
+                      <Text style={text.caption} numberOfLines={1}>
+                        {meta}
+                      </Text>
+                    ) : null}
+                    {pregnant || m.isHrp || m.hasChronicCondition || child ? (
+                      <View style={styles.pillRow}>
+                        {pregnant ? <StatusPill tone="accent" icon={Baby} label={tr('गर्भवती', 'गरोदर', 'Pregnant')} /> : null}
+                        {m.isHrp ? <StatusPill tone="red" icon={ShieldAlert} label="HRP" /> : null}
+                        {m.hasChronicCondition ? <StatusPill tone="red" icon={HeartPulse} label={m.ncdDiagnosis || 'NCD'} /> : null}
+                        {child ? <StatusPill tone="amber" icon={Syringe} label={tr('शिशु', 'बाळ', 'Infant')} /> : null}
+                      </View>
+                    ) : null}
+                  </View>
+                  <ChevronRight size={20} color={color.faint} strokeWidth={2} />
+                </Pressable>
                 {!isVirtualHead ? (
                   <IconButton icon={Trash2} tone="red" label={`${m.name} ${tr('हटाएं', 'काढा', 'Remove')}`} onPress={() => setMemberToDelete(m)} />
                 ) : null}
-                <ChevronRight size={20} color={color.faint} strokeWidth={2} />
-              </Pressable>
+              </View>
 
               {child ? (
                 <Pressable
@@ -704,13 +706,19 @@ const styles = StyleSheet.create({
   memberCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.md,
+    gap: space.xs,
     padding: space.md,
     backgroundColor: color.surface,
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: color.line,
     ...elevation.card,
+  },
+  memberMainPress: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
   },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 18, fontWeight: '800' },

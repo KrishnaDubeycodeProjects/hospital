@@ -149,9 +149,8 @@ export const DotGrid: React.FC<DotGridProps> = ({
   const activeDot = useMemo(
     () =>
       filteredDots.find((d) => d.id === selectedDotId || d.houseNo === selectedDotId) ||
-      villageDots.find((d) => d.id === selectedDotId || d.houseNo === selectedDotId) ||
       (filteredDots.length > 0 ? filteredDots[0] : null),
-    [filteredDots, villageDots, selectedDotId]
+    [filteredDots, selectedDotId]
   );
 
   const statusLabel = (s: HouseholdDot['status']) =>
@@ -334,7 +333,7 @@ export const DotGrid: React.FC<DotGridProps> = ({
         </Card>
       ) : (
         hierarchy.map((bldg) => {
-          const isCollapsed = Boolean(collapsedBuildings[bldg.buildingKey]);
+          const isCollapsed = !searchQuery.trim() && Boolean(collapsedBuildings[bldg.buildingKey]);
           return (
             <Card key={bldg.buildingKey} style={styles.buildingCard}>
               <Pressable
@@ -397,14 +396,17 @@ export const DotGrid: React.FC<DotGridProps> = ({
                               {fl.dots.map((dot) => {
                                 const tone = toneFor(dot.status);
                                 const p = tonePalette(tone);
-                                const selected = activeDot?.id === dot.id;
+                                const selected =
+                                  dot.familyUnitId && activeDot?.familyUnitId
+                                    ? dot.familyUnitId === activeDot.familyUnitId
+                                    : activeDot?.id === dot.id;
                                 const filled = tone === 'red' || tone === 'amber' || tone === 'green';
                                 const tileLabel = formatTileLabel(dot);
                                 const hasDistinctFlat = Boolean(dot.flatNumber && dot.flatNumber.trim() !== String(dot.houseNo));
 
                                 return (
                                   <Pressable
-                                    key={dot.id}
+                                    key={dot.familyUnitId || dot.id}
                                     onPress={() => onDotPress(dot)}
                                     accessibilityRole="button"
                                     accessibilityLabel={`${tileLabel}, ${dot.familyName}, ${statusLabel(dot.status)}`}
@@ -675,7 +677,7 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   cell: {
     width: '23%',
-    minWidth: 68,
+    minWidth: 62,
     minHeight: 64,
     paddingHorizontal: 4,
     paddingVertical: 6,

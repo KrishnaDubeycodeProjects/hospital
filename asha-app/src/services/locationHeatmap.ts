@@ -186,11 +186,19 @@ export function filterHeatmapDots<T extends HeatmapLocationInput>(
 
     if (!q) return true;
 
+    const exactFields = [
+      w,
+      fl,
+      cleanStr(d.flatNumber),
+      String(d.houseNo),
+      padHouse(d.houseNo),
+    ]
+      .filter(Boolean)
+      .map((h) => h.toLowerCase());
+
     const haystacks = [
       b,
-      w,
       w ? `wing ${w}` : '',
-      fl,
       fl ? `floor ${fl}` : '',
       cleanStr(d.flatNumber),
       String(d.houseNo),
@@ -198,9 +206,19 @@ export function filterHeatmapDots<T extends HeatmapLocationInput>(
       cleanStr(d.familyName),
       cleanStr(d.villageName),
       ...(d.membersList || []).map((m) => cleanStr(m.name)),
-    ];
+    ]
+      .filter(Boolean)
+      .map((h) => h.toLowerCase());
 
-    return haystacks.some((h) => h.toLowerCase().includes(q));
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return tokens.every((tok) => {
+      if (tok.length <= 1) {
+        const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const wordRe = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i');
+        return exactFields.some((f) => f === tok) || haystacks.some((h) => wordRe.test(h));
+      }
+      return haystacks.some((h) => h.includes(tok));
+    });
   });
 }
 
