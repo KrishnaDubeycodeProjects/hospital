@@ -29,6 +29,10 @@ export const LIMITS = {
   pregnancyAgeMax: 49,
   childAgeMax: 18,
   houseMax: 10,
+  buildingNameMax: 100,
+  wingMax: 20,
+  floorMax: 15,
+  flatUnitMax: 20,
   sysMin: 60,
   sysMax: 250,
   diaMin: 30,
@@ -77,6 +81,45 @@ export function validateHouseNumber(value: string, tr: Tr): string | null {
   if (/^0+$/.test(v)) return tr('घर नंबर 0 नहीं हो सकता', 'घर क्रमांक 0 असू शकत नाही', 'House number cannot be 0');
   return null;
 }
+
+function validateAddressField(
+  value: string,
+  maxLen: number,
+  labelHi: string,
+  labelMr: string,
+  labelEn: string,
+  tr: Tr
+): string | null {
+  const v = (value || '').trim().replace(/\s+/g, ' ');
+  if (!v) return null;
+  if ([...v].length > maxLen) {
+    return tr(
+      `${labelHi} ${maxLen} अक्षर से कम हो`,
+      `${labelMr} ${maxLen} अक्षरांपेक्षा कमी असावे`,
+      `${labelEn} must be under ${maxLen} characters`
+    );
+  }
+  if (!/^[A-Za-z0-9À-ɏऀ-ॿ .,'\/\-&#()]+$/.test(v)) {
+    return tr(
+      `${labelHi} में केवल अक्षर, अंक और सामान्य चिह्न लिखें`,
+      `${labelMr} मध्ये फक्त अक्षरे, अंक आणि सामान्य चिन्हे लिहा`,
+      `Use only letters, numbers and common punctuation in ${labelEn.toLowerCase()}`
+    );
+  }
+  return null;
+}
+
+export const validateBuildingName = (value: string, tr: Tr) =>
+  validateAddressField(value, LIMITS.buildingNameMax, 'इमारत का नाम', 'इमारतीचे नाव', 'Building name', tr);
+
+export const validateWing = (value: string, tr: Tr) =>
+  validateAddressField(value, LIMITS.wingMax, 'विंग', 'विंग', 'Wing', tr);
+
+export const validateFloor = (value: string, tr: Tr) =>
+  validateAddressField(value, LIMITS.floorMax, 'मंजिल', 'मजला', 'Floor', tr);
+
+export const validateFlatUnitNumber = (value: string, tr: Tr) =>
+  validateAddressField(value, LIMITS.flatUnitMax, 'फ्लैट / यूनिट नंबर', 'फ्लॅट / युनिट क्रमांक', 'Flat / unit number', tr);
 
 export function validateAge(value: string, tr: Tr): string | null {
   if (isBlank(value)) return null;
