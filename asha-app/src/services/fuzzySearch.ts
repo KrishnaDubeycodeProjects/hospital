@@ -138,10 +138,26 @@ export function fuzzySearchFamilies(
     let matchType: SearchMatchResult['matchType'] = 'head_fuzzy';
     let matchedMember: FamilyMember | undefined = undefined;
 
-    // A. Check House Number
-    if (family.houseNumber.toString().includes(cleanQuery)) {
+    // A. Check House Number & Structured Building/Unit Fields
+    if (family.houseNumber.toString().toLowerCase().includes(cleanQuery)) {
       bestScore = 90;
       matchType = 'house_number';
+    }
+    const unitFields = [family.buildingName, family.wing, family.floor, family.flatUnitNumber].filter(Boolean) as string[];
+    if (unitFields.length > 0) {
+      const combinedUnit = unitFields.join(' ').toLowerCase();
+      if (combinedUnit.includes(cleanQuery)) {
+        bestScore = Math.max(bestScore, 88);
+        matchType = 'house_number';
+      } else {
+        for (const uf of unitFields) {
+          const ufMatch = calculateSimilarity(cleanQuery, uf);
+          if (ufMatch.score > bestScore) {
+            bestScore = ufMatch.score;
+            matchType = 'house_number';
+          }
+        }
+      }
     }
 
     // B. Check Head Name

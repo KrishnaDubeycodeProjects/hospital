@@ -390,7 +390,7 @@ export class SyncApi {
               },
               body: JSON.stringify({
                 section: anmItem.payload?.sectionFilter || 'ALL',
-                anmIdentifier: parseQrIdentifier(anmItem.payload?.anmPhoneOrCode || 'ANM-CHANDPUR-01') || 'ANM-CHANDPUR-01',
+                anmIdentifier: parseQrIdentifier(anmItem.payload?.anmPhoneOrCode || '') || anmItem.payload?.anmPhoneOrCode || '',
               }),
             });
             ok = res.ok;

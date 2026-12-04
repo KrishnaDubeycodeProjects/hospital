@@ -98,7 +98,7 @@ public class SurveyService {
         }
     }
 
-    public List<SurveyResponseDto> listResponses(Integer familyUnitId, Integer memberId, String categoryCode) {
+    public List<SurveyResponseDto> listResponses(Integer familyUnitId, Integer memberId, String categoryCode, String scopedAshaPhone10) {
         StringBuilder sql = new StringBuilder("SELECT r.*, f.head_name as family_head_name, m.name as member_name " +
                 "FROM clinicqueue.survey_responses r " +
                 "LEFT JOIN clinicqueue.family_units f ON r.family_unit_id = f.id " +
@@ -106,6 +106,10 @@ public class SurveyService {
                 "WHERE 1=1 ");
         
         MapSqlParameterSource params = new MapSqlParameterSource();
+        if (scopedAshaPhone10 != null && !scopedAshaPhone10.isBlank()) {
+            sql.append("AND RIGHT(regexp_replace(COALESCE(r.asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :asha10 ");
+            params.addValue("asha10", scopedAshaPhone10);
+        }
         if (familyUnitId != null) {
             sql.append("AND r.family_unit_id = :familyId ");
             params.addValue("familyId", familyUnitId);
@@ -121,6 +125,10 @@ public class SurveyService {
         sql.append("ORDER BY r.created_at DESC");
         
         return jdbcTemplate.query(sql.toString(), params, (rs, rowNum) -> mapResponse(rs));
+    }
+
+    public List<SurveyResponseDto> listResponses(Integer familyUnitId, Integer memberId, String categoryCode) {
+        return listResponses(familyUnitId, memberId, categoryCode, null);
     }
 
     public SurveyResponseDto getResponse(Integer id) {

@@ -27,7 +27,37 @@ import java.util.Optional;
 public class AshaWorkerController {
 
     private final AshaWorkerService ashaWorkerService;
+    private final ChoReferralService choReferralService;
     private final CurrentUser currentUser;
+
+    private void requireFamilyAccess(Integer familyId) {
+        JwtService.DecodedToken caller = currentUser.get();
+        String role = caller != null ? caller.role() : null;
+        if (JwtService.ADMIN_ROLE.equals(role)) return;
+        String callerPhone = currentUser.requireAshaPhone();
+        String owner = ashaWorkerService.getFamilyOwnerPhone(familyId)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Family not found"));
+        if (JwtService.CHO_ROLE.equals(role)) {
+            if (choReferralService.isAshaInSector(callerPhone, owner)) return;
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Family outside CHO sector");
+        }
+        if (JwtService.ANM_ROLE.equals(role)) {
+            if (choReferralService.isAshaAssignedToAnm(callerPhone, owner)) return;
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Family outside ANM assignment");
+        }
+        String c10 = ChoReferralService.lastTenDigits(callerPhone);
+        String o10 = ChoReferralService.lastTenDigits(owner);
+        if (c10.isEmpty() || !c10.equals(o10)) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied to family");
+        }
+    }
+
+    private void requireMemberAccess(Integer familyId, Integer memberId) {
+        requireFamilyAccess(familyId);
+        if (!ashaWorkerService.isMemberInFamily(familyId, memberId)) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found in family");
+        }
+    }
 
     /**
      * Worker onboarding — CHO-managed only (no self-registration on mobile).
@@ -81,11 +111,13 @@ public class AshaWorkerController {
 
     @GetMapping("/families/{id}")
     public ResponseEntity<FamilyDetailDto> getFamilyDetail(@PathVariable Integer id) {
+        requireFamilyAccess(id);
         return ResponseEntity.ok(ashaWorkerService.getFamilyDetail(id));
     }
 
     @GetMapping("/families/{id}/members")
     public ResponseEntity<List<MemberDto>> getFamilyMembers(@PathVariable Integer id) {
+        requireFamilyAccess(id);
         return ResponseEntity.ok(ashaWorkerService.getFamilyDetail(id).getMembers());
     }
 
@@ -98,22 +130,26 @@ public class AshaWorkerController {
 
     @PostMapping("/families/{id}/members")
     public ResponseEntity<MemberDto> addMember(@PathVariable Integer id, @RequestBody MemberDto body) {
+        requireFamilyAccess(id);
         return ResponseEntity.status(HttpStatus.CREATED).body(ashaWorkerService.addMember(id, body));
     }
 
     @PutMapping("/families/{familyId}/members/{memberId}")
     public ResponseEntity<MemberDto> updateMember(@PathVariable Integer familyId, @PathVariable Integer memberId, @RequestBody MemberDto body) {
+        requireMemberAccess(familyId, memberId);
         return ResponseEntity.ok(ashaWorkerService.updateMember(memberId, body));
     }
 
     @DeleteMapping("/families/{familyId}/members/{memberId}")
     public ResponseEntity<Void> deleteMember(@PathVariable Integer familyId, @PathVariable Integer memberId) {
+        requireMemberAccess(familyId, memberId);
         ashaWorkerService.deleteMember(memberId);
         return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/families/{id}/visit-interval")
     public ResponseEntity<Void> setVisitInterval(@PathVariable Integer id, @RequestBody Map<String, Integer> body) {
+        requireFamilyAccess(id);
         Integer intervalDays = body != null ? body.get("intervalDays") : null;
         ashaWorkerService.setVisitInterval(id, intervalDays);
         return ResponseEntity.ok().build();

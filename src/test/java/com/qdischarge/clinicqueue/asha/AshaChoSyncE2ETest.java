@@ -118,7 +118,7 @@ class AshaChoSyncE2ETest {
         identity = new WorkerIdentityService(jdbc, props, syncService);
         syncController = new SyncController(syncService, mock(AnmService.class), currentUser);
         choController = new ChoSectorReferralController(choService, currentUser);
-        workerController = new AshaWorkerController(new AshaWorkerService(jdbc), currentUser);
+        workerController = new AshaWorkerController(new AshaWorkerService(jdbc), choService, currentUser);
 
         syncService.ensureSyncSchema();
         // Seed: survey templates + the CHO-registered test ASHA (anm_phone = registering CHO)

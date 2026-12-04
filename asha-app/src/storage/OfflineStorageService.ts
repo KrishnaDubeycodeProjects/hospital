@@ -136,19 +136,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.FAMILIES);
-      let parsed: FamilyUnit[] = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210') {
-        if (parsed.length < 24) {
-          await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(SEED_FAMILIES));
-          return SEED_FAMILIES;
-        }
-        // Ensure only valid village houses 1 to 24 are included; remove any rogue/orphaned house numbers (e.g. 29)
-        if (parsed.some((f) => Number(f.houseNumber) > 24 || f.sequentialNumber > 24 || Number(f.houseNumber) === 29)) {
-          parsed = parsed.filter(
-            (f) => Number(f.houseNumber) >= 1 && Number(f.houseNumber) <= 24 && f.sequentialNumber <= 24
-          );
-          await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(parsed));
-        }
+      const parsed: FamilyUnit[] = raw ? JSON.parse(raw) : [];
+      if (currentWorkerPhone === '9876543210' && parsed.length === 0) {
+        await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(SEED_FAMILIES));
+        return SEED_FAMILIES;
       }
       return parsed;
     } catch (e) {
