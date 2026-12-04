@@ -6,7 +6,7 @@
 let authToken: string | null = null;
 
 /** Locally minted placeholders (offline / pre-v2 builds) are not server credentials. */
-const LOCAL_PLACEHOLDER_PREFIXES = ['offline-jwt-', 'jwt-worker-', 'jwt-session-token-'];
+const LOCAL_PLACEHOLDER_PREFIXES = ['offline-jwt-', 'jwt-worker-', 'jwt-session-token-', 'master-jwt-'];
 
 export function setAuthToken(token: string | null): void {
   authToken = token && !LOCAL_PLACEHOLDER_PREFIXES.some((p) => token.startsWith(p)) ? token : null;

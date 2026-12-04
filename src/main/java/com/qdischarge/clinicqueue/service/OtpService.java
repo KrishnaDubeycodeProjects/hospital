@@ -84,9 +84,13 @@ public class OtpService {
         }
     }
 
-    private boolean isDemoOrTestPhone(String phone) {
+    /** Fixed test OTP, accepted ONLY for the designated test numbers below (never for real users). */
+    public static final String TEST_OTP = "123456";
+
+    /** Designated patient / ASHA / ANM / CHO test numbers that use the fixed TEST_OTP. Off when demo mode is off. */
+    public boolean isTestPhone(String phone) {
+        if (!appProperties.isDemoMode() || phone == null) return false;
         if (appProperties.isDemoPhone(phone)) return true;
-        if (phone == null) return false;
         String p10 = phone.replaceAll("[^0-9]", "");
         if (p10.length() > 10) p10 = p10.substring(p10.length() - 10);
         return List.of(
@@ -140,9 +144,9 @@ public class OtpService {
             cleanPhone = phone.trim();
         }
         String cleanCode = code != null ? code.trim() : "";
-        // Universal Master Test OTP: 123456 is admitted for ALL phone numbers and logins
-        if ("123456".equals(cleanCode)) {
-            log.info("🔓 Universal OTP 123456 admitted for {}", cleanPhone);
+        // Fixed test OTP is admitted only for designated test numbers; real numbers need their real code.
+        if (TEST_OTP.equals(cleanCode) && isTestPhone(cleanPhone)) {
+            log.info("🔓 Test OTP admitted for test number {}", cleanPhone);
             recordVerifiedLedger(cleanPhone);
             return new OtpResult(true, "OTP verified.");
         }
@@ -204,7 +208,7 @@ public class OtpService {
     /** Generates a 6-digit code, stores only its BCrypt hash, and returns the plaintext to whoever's delivering it. */
     private String generateAndStoreLocalOtp(String phone) {
         String cleanPhone = com.qdischarge.clinicqueue.util.PhoneNormalizer.normalize(phone);
-        String code = isDemoOrTestPhone(cleanPhone) ? "123456" : String.format("%06d", RANDOM.nextInt(1_000_000));
+        String code = isTestPhone(cleanPhone) ? TEST_OTP : String.format("%06d", RANDOM.nextInt(1_000_000));
         String hash = passwordEncoder.encode(code);
 
         jdbc.update(
@@ -239,11 +243,6 @@ public class OtpService {
         String p10 = rawPhone.replaceAll("[^0-9]", "");
         if (p10.length() > 10) p10 = p10.substring(p10.length() - 10);
 
-        // Direct acceptance for master OTP 123456
-        if ("123456".equals(code)) {
-            return new OtpResult(true, "OTP verified.");
-        }
-
         List<Map<String, Object>> rows = jdbc.queryForList(
                 """
                 SELECT id, code_hash, attempts FROM otp_verifications
@@ -268,7 +267,7 @@ public class OtpService {
 
         jdbc.update("UPDATE otp_verifications SET attempts = attempts + 1 WHERE id = :id", Map.of("id", id));
 
-        if (!passwordEncoder.matches(code, hash) && !"123456".equals(code)) {
+        if (!passwordEncoder.matches(code, hash)) {
             return new OtpResult(false, "Incorrect OTP.");
         }
 

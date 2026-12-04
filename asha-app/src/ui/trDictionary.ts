@@ -514,8 +514,6 @@ export const TR_ENGLISH_DICT: Record<string, string> = {
   "स्तनदा माता (PNC)": "Lactating Mother (PNC)",
   "ध्यान दें": "ध्यान दें",
   "लक्ष द्या": "ध्यान दें",
-  "नंबर सीएचओ द्वारा पंजीकृत होता है (Universal Test OTP: 123456)": "नंबर सीएचओ द्वारा पंजीकृत होता है (Universal Test OTP: 123456)",
-  "नंबर सीएचओ नोंदवतात (Universal Test OTP: 123456)": "नंबर सीएचओ द्वारा पंजीकृत होता है (Universal Test OTP: 123456)",
   "नई बैठक": "नई बैठक",
   "नवीन बैठक": "नई बैठक",
   "नए": "नए",

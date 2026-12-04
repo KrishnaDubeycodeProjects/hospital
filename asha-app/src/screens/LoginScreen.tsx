@@ -14,6 +14,17 @@ import { Button, Card, Field, IconBadge, color, radius, space, text } from '../u
 
 const LANGUAGE_STORAGE_KEY = '@asha_selected_language';
 
+/** Test accounts with good live data, per role. All use OTP 123456 (test numbers only). */
+const TEST_NUMBERS: { role: 'CHO' | 'ANM' | 'ASHA'; phone: string; name: string }[] = [
+  { role: 'CHO', phone: '9876522222', name: 'Dr. Ananya Verma' },
+  { role: 'CHO', phone: '9820100001', name: 'Dr. Snehal Patil' },
+  { role: 'ANM', phone: '9876543211', name: 'Rekha Sharma' },
+  { role: 'ANM', phone: '9820100011', name: 'Sushma Pawar' },
+  { role: 'ASHA', phone: '9876543210', name: 'Sunita Devi' },
+  { role: 'ASHA', phone: '9876544101', name: 'Geeta Yadav' },
+  { role: 'ASHA', phone: '9876544102', name: 'Pooja Maurya' },
+];
+
 export const LoginScreen: React.FC = () => {
   const { sendOtp, verifyOtp } = useAuth();
   const [lang, setLang] = useState<'hi' | 'mr' | 'en'>('hi');
@@ -26,6 +37,8 @@ export const LoginScreen: React.FC = () => {
   const [loadingSend, setLoadingSend] = useState(false);
   const [loadingVerify, setLoadingVerify] = useState(false);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  // Set only for designated test numbers, so testers can see the fixed test code.
+  const [testOtp, setTestOtp] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
@@ -61,7 +74,13 @@ export const LoginScreen: React.FC = () => {
       setOtpSent(true);
       setOtp('');
       setCountdown(60);
-      setStatus({ type: 'success', text: tr('OTP भेजा गया', 'OTP पाठवला', 'OTP Sent successfully') });
+      setTestOtp(result.testOtp);
+      setStatus({
+        type: 'success',
+        text: result.testOtp
+          ? tr(`टेस्ट नंबर — OTP: ${result.testOtp}`, `टेस्ट नंबर — OTP: ${result.testOtp}`, `Test number — OTP: ${result.testOtp}`)
+          : tr('OTP भेजा गया', 'OTP पाठवला', 'OTP Sent successfully'),
+      });
     } else {
       setStatus({ type: 'error', text: result.message });
     }
@@ -154,7 +173,7 @@ export const LoginScreen: React.FC = () => {
             </View>
           ) : (
             <View style={styles.gap}>
-              <Pressable onPress={() => setOtpSent(false)} accessibilityRole="button" style={styles.phoneChip}>
+              <Pressable onPress={() => { setOtpSent(false); setTestOtp(undefined); }} accessibilityRole="button" style={styles.phoneChip}>
                 <Phone size={16} color={color.accent} strokeWidth={2} />
                 <Text style={[text.label, styles.flex]}>+91 {digits}</Text>
                 <Pencil size={16} color={color.muted} strokeWidth={2} />
@@ -172,6 +191,17 @@ export const LoginScreen: React.FC = () => {
                 autoFocus
                 placeholder="• • • • • •"
               />
+              {testOtp ? (
+                <Pressable
+                  onPress={() => { setOtp(testOtp); handleVerifyOtp(testOtp); }}
+                  accessibilityRole="button"
+                  style={styles.testOtpChip}
+                >
+                  <Text style={[text.label, { color: color.greenText, textAlign: 'center' }]}>
+                    {tr(`टेस्ट नंबर — OTP ${testOtp} (भरने के लिए टैप करें)`, `टेस्ट नंबर — OTP ${testOtp} (भरण्यासाठी टॅप करा)`, `Test number — OTP ${testOtp} (tap to fill)`)}
+                  </Text>
+                </Pressable>
+              ) : null}
               <Button
                 label={tr('सत्यापित करें', 'पडताळा', 'Verify & Login')}
                 icon={ShieldCheck}
@@ -195,11 +225,30 @@ export const LoginScreen: React.FC = () => {
           )}
         </Card>
 
+        {!otpSent ? (
+          <View style={styles.testBox}>
+            <Text style={[text.label, { marginBottom: space.xs }]}>
+              {tr('टेस्ट नंबर (OTP: 123456)', 'टेस्ट नंबर (OTP: 123456)', 'Test numbers (OTP: 123456)')}
+            </Text>
+            {TEST_NUMBERS.map((t) => (
+              <Pressable
+                key={t.phone}
+                onPress={() => { setStatus(null); setPhone(t.phone); }}
+                accessibilityRole="button"
+                style={styles.testRow}
+              >
+                <Text style={[text.body, styles.flex]}>{t.role}: {t.name}</Text>
+                <Text style={[text.label, { color: color.accent }]}>{t.phone}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
         <Text style={styles.footnote}>
           {tr(
-            'नंबर सीएचओ द्वारा पंजीकृत होता है (Universal Test OTP: 123456)',
-            'नंबर सीएचओ नोंदवतात (Universal Test OTP: 123456)',
-            'Field workers registered via CHO (Universal Test OTP: 123456)'
+            'नंबर सीएचओ द्वारा पंजीकृत होता है',
+            'नंबर सीएचओ नोंदवतात',
+            'Field workers are registered by their CHO'
           )}
         </Text>
       </ScrollView>
@@ -208,6 +257,23 @@ export const LoginScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  testBox: {
+    marginTop: space.lg,
+    padding: space.md,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: color.faint,
+  },
+  testRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 6 },
+  testOtpChip: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: color.green,
+  },
   flex: { flex: 1 },
   scroll: { flexGrow: 1, padding: space.lg, gap: space.xl, backgroundColor: color.canvas, justifyContent: 'center' },
   langRow: { flexDirection: 'row', alignSelf: 'flex-end', gap: space.sm },
