@@ -84,6 +84,10 @@ public class SyncService {
         if (syncSchemaReady.get()) return;
         String[] ddl = {
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS client_uuid VARCHAR(64)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_name VARCHAR(100)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS wing VARCHAR(50)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS floor VARCHAR(20)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS flat_unit_number VARCHAR(50)",
             "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS client_uuid VARCHAR(64)",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_fu_client_uuid ON clinicqueue.family_units (client_uuid) WHERE client_uuid IS NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_fm_client_uuid ON clinicqueue.family_members (client_uuid) WHERE client_uuid IS NOT NULL",
@@ -338,6 +342,14 @@ public class SyncService {
         String headName = truncate(str(rec.get("headName")), 100);
         String village = truncate(str(rec.get("villageName")), 200);
         String house = truncate(str(rec.get("houseNumber")), 50);
+        boolean hasBuildingName = rec.get("buildingName") != null;
+        String buildingName = truncate(str(rec.get("buildingName")), 100);
+        boolean hasWing = rec.get("wing") != null;
+        String wing = truncate(str(rec.get("wing")), 50);
+        boolean hasFloor = rec.get("floor") != null;
+        String floor = truncate(str(rec.get("floor")), 20);
+        boolean hasFlatUnitNumber = rec.get("flatUnitNumber") != null;
+        String flatUnitNumber = truncate(str(rec.get("flatUnitNumber")), 50);
         String phone = str(rec.get("primaryPhone"));
         if (phone != null && phone.replaceAll("[^0-9]", "").equals(LEGACY_PLACEHOLDER_DIGITS)) phone = null;
 
@@ -346,10 +358,18 @@ public class SyncService {
         if (existing != null) {
             MapSqlParameterSource p = new MapSqlParameterSource("id", existing)
                     .addValue("headName", headName).addValue("village", village).addValue("house", house)
+                    .addValue("hasBuildingName", hasBuildingName).addValue("buildingName", buildingName)
+                    .addValue("hasWing", hasWing).addValue("wing", wing)
+                    .addValue("hasFloor", hasFloor).addValue("floor", floor)
+                    .addValue("hasFlatUnitNumber", hasFlatUnitNumber).addValue("flatUnitNumber", flatUnitNumber)
                     .addValue("seq", seq).addValue("interval", interval).addValue("nextVisit", nextVisit);
             jdbcTemplate.update("UPDATE clinicqueue.family_units SET " +
                     "head_name = COALESCE(:headName, head_name), village_name = COALESCE(:village, village_name), " +
                     "house_number = COALESCE(:house, house_number), sequential_number = COALESCE(:seq, sequential_number), " +
+                    "building_name = CASE WHEN :hasBuildingName THEN CAST(:buildingName AS varchar(100)) ELSE building_name END, " +
+                    "wing = CASE WHEN :hasWing THEN CAST(:wing AS varchar(50)) ELSE wing END, " +
+                    "floor = CASE WHEN :hasFloor THEN CAST(:floor AS varchar(20)) ELSE floor END, " +
+                    "flat_unit_number = CASE WHEN :hasFlatUnitNumber THEN CAST(:flatUnitNumber AS varchar(50)) ELSE flat_unit_number END, " +
                     "visit_interval_days = COALESCE(:interval, visit_interval_days), " +
                     "next_visit_date = COALESCE(CAST(:nextVisit AS date), next_visit_date), " +
                     "last_visited_at = NOW(), updated_at = NOW() WHERE id = :id", p);
@@ -370,11 +390,15 @@ public class SyncService {
         String storedPhone = phone != null ? truncate(phone, 50) : "";
         try {
             Integer id = jdbcTemplate.queryForObject(
-                    "INSERT INTO clinicqueue.family_units (primary_phone, head_name, village_name, house_number, sequential_number, " +
+                    "INSERT INTO clinicqueue.family_units (primary_phone, head_name, village_name, house_number, " +
+                    "building_name, wing, floor, flat_unit_number, sequential_number, " +
                     "visit_interval_days, next_visit_date, asha_worker_phone, client_uuid, is_deleted, created_at, updated_at) " +
-                    "VALUES (:phone, :headName, :village, :house, :seq, :interval, CAST(:nextVisit AS date), :ashaPhone, :uuid, FALSE, NOW(), NOW()) RETURNING id",
+                    "VALUES (:phone, :headName, :village, :house, :buildingName, :wing, :floor, :flatUnitNumber, :seq, " +
+                    ":interval, CAST(:nextVisit AS date), :ashaPhone, :uuid, FALSE, NOW(), NOW()) RETURNING id",
                     new MapSqlParameterSource("phone", storedPhone).addValue("headName", headName).addValue("village", village)
-                            .addValue("house", house).addValue("seq", seq).addValue("interval", interval)
+                            .addValue("house", house).addValue("buildingName", buildingName).addValue("wing", wing)
+                            .addValue("floor", floor).addValue("flatUnitNumber", flatUnitNumber)
+                            .addValue("seq", seq).addValue("interval", interval)
                             .addValue("nextVisit", nextVisit).addValue("ashaPhone", ashaPhone).addValue("uuid", uuid),
                     Integer.class);
             return SyncRecordResult.accepted(outboxId, uuid, "FAMILY", id, null);
@@ -602,6 +626,10 @@ public class SyncService {
             dto.setHeadName(rs.getString("head_name"));
             dto.setVillageName(rs.getString("village_name"));
             dto.setHouseNumber(rs.getString("house_number"));
+            dto.setBuildingName(rs.getString("building_name"));
+            dto.setWing(rs.getString("wing"));
+            dto.setFloor(rs.getString("floor"));
+            dto.setFlatUnitNumber(rs.getString("flat_unit_number"));
             dto.setSequentialNumber(rs.getObject("sequential_number", Integer.class));
             dto.setVisitIntervalDays(rs.getObject("visit_interval_days", Integer.class));
             java.sql.Date nvd = rs.getDate("next_visit_date");

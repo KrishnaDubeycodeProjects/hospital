@@ -36,6 +36,7 @@ interface OfflineDataContextType {
   lastSyncResult: SyncResult | null;
   refreshData: () => Promise<void>;
   addFamily: (family: Omit<FamilyUnit, 'id' | 'updatedAt'>) => Promise<FamilyUnit>;
+  updateFamily: (family: FamilyUnit) => Promise<FamilyUnit>;
   deleteFamily: (id: string) => Promise<void>;
   addMember: (member: Omit<FamilyMember, 'id' | 'updatedAt'>) => Promise<FamilyMember>;
   deleteMember: (memberId: string) => Promise<void>;
@@ -296,6 +297,13 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     return created;
   };
 
+  const updateFamily = async (family: FamilyUnit): Promise<FamilyUnit> => {
+    const updated = await OfflineStorageService.saveFamily(family);
+    await refreshData();
+    syncIfOnline().catch(() => {});
+    return updated;
+  };
+
   const deleteFamily = async (id: string): Promise<void> => {
     await OfflineStorageService.deleteFamily(id);
     await refreshData();
@@ -519,6 +527,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         lastSyncResult,
         refreshData,
         addFamily,
+        updateFamily,
         deleteFamily,
         addMember,
         deleteMember,

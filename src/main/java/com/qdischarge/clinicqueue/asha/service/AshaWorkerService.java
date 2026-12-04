@@ -369,6 +369,10 @@ public class AshaWorkerService {
         dto.setHeadName(rs.getString("head_name"));
         dto.setVillageName(rs.getString("village_name"));
         dto.setHouseNumber(rs.getString("house_number"));
+        dto.setBuildingName(rs.getString("building_name"));
+        dto.setWing(rs.getString("wing"));
+        dto.setFloor(rs.getString("floor"));
+        dto.setFlatUnitNumber(rs.getString("flat_unit_number"));
         dto.setSequentialNumber(rs.getObject("sequential_number", Integer.class));
         dto.setVisitIntervalDays(rs.getObject("visit_interval_days", Integer.class));
         java.sql.Date nextVisit = rs.getDate("next_visit_date");
