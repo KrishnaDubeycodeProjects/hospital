@@ -2,11 +2,13 @@
  * फॉलो-अप / रेफरल — referral & follow-up tasks with R/A/G status.
  * Physical referral validation only (CHO-validated = green "सत्यापित"); no teleconsultation.
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Linking } from 'react-native';
 import { Phone, Check, Route, CircleCheck, ShieldCheck, Pill, Clock, Activity } from 'lucide-react-native';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { FollowUpTask } from '../types/storage';
+import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
+import { deduplicateTasks } from '../services/taskDeduplication';
 import { AppBar, Screen, Card, IconBadge, StatusPill, Segmented, EmptyState, SkeletonRows, Tone, color, radius, space, text, touch, useTr } from '../ui';
 
 /** Server/legacy task text can carry English prefixes like "[Hospital Referral Missed]" — never show them. */
@@ -15,11 +17,23 @@ const hasLatinWords = (s?: string) => /[A-Za-z]{3,}/.test(s || '');
 
 export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const tr = useTr();
-  const { followUps, toggleFollowUp, isLoading } = useOfflineData();
+  const { followUps, families, toggleFollowUp, isLoading } = useOfflineData();
   const [tab, setTab] = useState<'pending' | 'done'>('pending');
+  const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
 
-  const pending = followUps.filter((t) => !t.isCompleted);
-  const done = followUps.filter((t) => t.isCompleted);
+  const uniqueFollowUps = useMemo(
+    () =>
+      deduplicateTasks(
+        followUps.map((t) => ({
+          ...t,
+          patientId: t.familyMemberId || t.familyUnitId,
+        }))
+      ),
+    [followUps]
+  );
+
+  const pending = uniqueFollowUps.filter((t) => !t.isCompleted);
+  const done = uniqueFollowUps.filter((t) => t.isCompleted);
   const list = tab === 'pending' ? pending : done;
 
   const statusOf = (t: FollowUpTask): { tone: Tone; label: string } => {
@@ -117,15 +131,32 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                     </Pressable>
                   ) : null}
                   <Pressable
-                    onPress={() => toggleFollowUp(item.id)}
+                    onPress={() => {
+                      if (item.isCompleted) {
+                        toggleFollowUp(item.id);
+                        return;
+                      }
+                      const fam = families.find((f) => f.id === item.familyUnitId);
+                      setVisitTarget({
+                        familyUnitId: item.familyUnitId,
+                        familyMemberId: item.familyMemberId,
+                        followUpId: item.id,
+                        title: item.name,
+                        subtitle: reason,
+                        buildingName: fam?.buildingName,
+                        wing: fam?.wing,
+                        floor: fam?.floor,
+                        flatUnitNumber: fam?.flatUnitNumber,
+                      });
+                    }}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: item.isCompleted }}
-                    accessibilityLabel={item.isCompleted ? tr('पूर्ण हटाएँ', 'पूर्ण काढा', 'Remove completed') : tr('पूर्ण करें', 'पूर्ण करा', 'Mark done')}
+                    accessibilityLabel={item.isCompleted ? tr('पूर्ण हटाएँ', 'पूर्ण काढा', 'Remove completed') : tr('भेंट दर्ज करें', 'भेट नोंदवा', 'Log visit')}
                     style={({ pressed }) => [styles.actionBtn, item.isCompleted && styles.actionDone, pressed && styles.pressed]}
                   >
                     <Check size={18} color={item.isCompleted ? color.white : color.green} strokeWidth={2.4} />
                     <Text style={[styles.actionText, { color: item.isCompleted ? color.white : color.greenText }]}>
-                      {item.isCompleted ? tr('पूर्ण', 'पूर्ण', 'Done') : tr('पूर्ण करें', 'पूर्ण करा', 'Mark done')}
+                      {item.isCompleted ? tr('पूर्ण', 'पूर्ण', 'Done') : tr('भेंट दर्ज', 'भेट नोंदवा', 'Log visit')}
                     </Text>
                   </Pressable>
                 </View>
@@ -134,6 +165,7 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
           })
         )}
       </Screen>
+      <VisitLogSheet target={visitTarget} onClose={() => setVisitTarget(null)} />
     </View>
   );
 };

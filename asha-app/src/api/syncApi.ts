@@ -73,6 +73,46 @@ export interface ChoSectorWorker {
   tasksOverdue: number;
   familiesVisited30d: number;
   lastActive: string | null;
+  attendanceStatus?: 'PRESENT' | 'OD' | 'ABSENT' | 'NOT_MARKED' | string;
+  attendanceSource?: 'AUTO' | 'MANUAL' | null;
+  attendanceNote?: string | null;
+  completedFlatsToday?: number;
+  visitsLoggedToday?: number;
+  firstCheckIn?: string | null;
+  latestTimestamp?: string | null;
+  totalFieldMinsToday?: number;
+  completedDrivesToday?: number;
+  completedSurveysToday?: number;
+}
+
+export interface ChoDailyVisitRow {
+  id: number;
+  offlineId?: string;
+  buildingName?: string | null;
+  wing?: string | null;
+  floor?: string | null;
+  flatUnitNumber?: string | null;
+  headName?: string | null;
+  memberName?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  durationMins?: number | null;
+  visitStatus: string;
+  outcome?: string | null;
+  notes?: string | null;
+  visitDate: string;
+}
+
+export interface ChoDailyVisitsResponse {
+  date: string;
+  attendance: {
+    status: string;
+    source?: string | null;
+    markedBy?: string | null;
+    markedAt?: string | null;
+    note?: string | null;
+  };
+  visits: ChoDailyVisitRow[];
 }
 
 /** GET /api/asha/cho/workers/{phone}/activity */
@@ -217,8 +257,47 @@ export class SyncApi {
           tasksOverdue: Number(w.tasksOverdue) || 0,
           familiesVisited30d: Number(w.familiesVisited30d) || 0,
           lastActive: w.lastActive || null,
+          attendanceStatus: w.attendanceStatus || 'NOT_MARKED',
+          attendanceSource: w.attendanceSource || null,
+          attendanceNote: w.attendanceNote || null,
+          completedFlatsToday: Number(w.completedFlatsToday) || 0,
+          visitsLoggedToday: Number(w.visitsLoggedToday) || 0,
+          firstCheckIn: w.firstCheckIn || null,
+          latestTimestamp: w.latestTimestamp || null,
+          totalFieldMinsToday: Number(w.totalFieldMinsToday) || 0,
+          completedDrivesToday: Number(w.completedDrivesToday) || 0,
+          completedSurveysToday: Number(w.completedSurveysToday) || 0,
         }))
       : [];
+  }
+
+  /** Daily flat-by-flat visit breakdown + attendance record for one worker in the CHO sector. */
+  static async getChoWorkerDailyVisits(phone: string, date?: string): Promise<ChoDailyVisitsResponse> {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : '';
+    const res = await fetch(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/daily-visits${qs}`, {
+      headers: { ...NGROK_HEADERS, ...authHeader() },
+    });
+    if (!res.ok) throw new Error(`daily visits ${res.status}`);
+    return await res.json();
+  }
+
+  /** Manual CHO attendance / OD override (PRESENT | OD | ABSENT). */
+  static async markChoWorkerAttendance(
+    phone: string,
+    status: 'PRESENT' | 'OD' | 'ABSENT',
+    note?: string,
+    date?: string
+  ): Promise<boolean> {
+    try {
+      const res = await fetch(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...NGROK_HEADERS, ...authHeader() },
+        body: JSON.stringify({ status, note: note || null, date: date || null }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   /** Daily trend (14 days) + recent activity of one sector worker. Throws on failure. */
@@ -469,13 +548,18 @@ export class SyncApi {
         if (downloadRes.ok) {
           const remoteData = await downloadRes.json();
 
-          // 🌟 Rehydrate & merge remote families, members, and tombstones into local storage
-          if ((remoteData.families && Array.isArray(remoteData.families)) || (remoteData.members && Array.isArray(remoteData.members))) {
+          // 🌟 Rehydrate & merge remote families, members, visit logs, and tombstones into local storage
+          if (
+            (remoteData.families && Array.isArray(remoteData.families)) ||
+            (remoteData.members && Array.isArray(remoteData.members)) ||
+            (remoteData.visitLogs && Array.isArray(remoteData.visitLogs))
+          ) {
             await OfflineStorageService.mergeRemoteLedger(
               remoteData.families || [],
               remoteData.members || [],
               [...(remoteData.deletedFamilyIds || []), ...(remoteData.deletedFamilyClientUuids || [])],
-              [...(remoteData.deletedMemberIds || []), ...(remoteData.deletedMemberClientUuids || [])]
+              [...(remoteData.deletedMemberIds || []), ...(remoteData.deletedMemberClientUuids || [])],
+              remoteData.visitLogs || []
             );
           }
 

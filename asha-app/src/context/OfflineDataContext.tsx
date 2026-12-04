@@ -11,6 +11,8 @@ import {
   ChildVaccinationRecord,
   AshaMeetingRecord,
   AnmSessionFolder,
+  VisitLog,
+  VisitStatus,
   OutboxItem,
 } from '../types/storage';
 import { OfflineStorageService, setStorageWorkerPhone } from '../storage/OfflineStorageService';
@@ -23,6 +25,7 @@ interface OfflineDataContextType {
   surveys: SurveyResponse[];
   childVaccinations: ChildVaccinationRecord[];
   meetings: AshaMeetingRecord[];
+  visitLogs: VisitLog[];
   anmSessions: AnmSessionFolder[];
   outbox: OutboxItem[];
   pendingSyncCount: number;
@@ -71,6 +74,22 @@ interface OfflineDataContextType {
     memberName?: string
   ) => Promise<{ task: any; family: any; syncedOnline: boolean }>;
   markFamilyVisited: (familyId: string, priority: '7days' | '15days' | '30days') => Promise<void>;
+  logVisit: (input: {
+    familyUnitId?: string;
+    familyMemberId?: string;
+    broadcastId?: number;
+    buildingName?: string;
+    wing?: string;
+    floor?: string;
+    flatUnitNumber?: string;
+    startTime: string;
+    endTime?: string;
+    durationMins?: number;
+    visitStatus: VisitStatus;
+    outcome?: string;
+    notes?: string;
+    followUpId?: string;
+  }) => Promise<VisitLog>;
   sendToAnm: (sectionFilter: string, anmCode: string) => Promise<SyncResult>;
   createReferralToCho: (params: {
     familyUnitId: string;
@@ -102,6 +121,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const [surveys, setSurveys] = useState<SurveyResponse[]>([]);
   const [childVaccinations, setChildVaccinations] = useState<ChildVaccinationRecord[]>([]);
   const [meetings, setMeetings] = useState<AshaMeetingRecord[]>([]);
+  const [visitLogs, setVisitLogs] = useState<VisitLog[]>([]);
   const [anmSessions, setAnmSessions] = useState<AnmSessionFolder[]>([]);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -128,13 +148,14 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         setStorageWorkerPhone(user.phone);
       }
       await OfflineStorageService.initialize();
-      const [fams, mems, flws, srvs, vaxs, mtgs, anmSess, obox] = await Promise.all([
+      const [fams, mems, flws, srvs, vaxs, mtgs, vLogs, anmSess, obox] = await Promise.all([
         OfflineStorageService.getFamilies(),
         OfflineStorageService.getMembers(),
         OfflineStorageService.getFollowUps(),
         OfflineStorageService.getSurveys(),
         OfflineStorageService.getChildVaccinations(),
         OfflineStorageService.getMeetings(),
+        OfflineStorageService.getVisitLogs(),
         OfflineStorageService.getAnmSessions(),
         OfflineStorageService.getOutbox(),
       ]);
@@ -144,6 +165,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       setSurveys(srvs);
       setChildVaccinations(vaxs);
       setMeetings(mtgs);
+      setVisitLogs(vLogs);
       setAnmSessions(anmSess);
       setOutbox(obox);
     } catch (e) {
@@ -411,13 +433,35 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       status: 'visited',
       visitIntervalDays: intervalDays,
       nextVisitDate: nextDateFormatted,
-      lastVisitedAt: 'आज (Today)',
+      lastVisitedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
     await OfflineStorageService.saveFamily(updated);
     await refreshData();
     syncIfOnline().catch(() => {});
+  };
+
+  const logVisit = async (input: {
+    familyUnitId?: string;
+    familyMemberId?: string;
+    broadcastId?: number;
+    buildingName?: string;
+    wing?: string;
+    floor?: string;
+    flatUnitNumber?: string;
+    startTime: string;
+    endTime?: string;
+    durationMins?: number;
+    visitStatus: VisitStatus;
+    outcome?: string;
+    notes?: string;
+    followUpId?: string;
+  }): Promise<VisitLog> => {
+    const saved = await OfflineStorageService.saveVisitLog(input);
+    await refreshData();
+    syncIfOnline().catch(() => {});
+    return saved;
   };
 
   const createReferralToCho = async (params: {
@@ -516,6 +560,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         surveys,
         childVaccinations,
         meetings,
+        visitLogs,
         anmSessions,
         outbox,
         pendingSyncCount,
@@ -541,6 +586,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         triggerSync,
         simulateMissedReferral,
         markFamilyVisited,
+        logVisit,
         sendToAnm,
         createReferralToCho,
         approveReferralByCho,

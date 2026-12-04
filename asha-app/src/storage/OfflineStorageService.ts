@@ -7,6 +7,8 @@ import {
   ChildVaccinationRecord,
   AshaMeetingRecord,
   AnmSessionFolder,
+  VisitLog,
+  VisitStatus,
   OutboxItem,
   OutboxAction,
 } from '../types/storage';
@@ -60,6 +62,7 @@ const STORAGE_KEYS = {
   get FOLLOWUPS() { return `@asha_${currentWorkerPhone}_followups_v6`; },
   get VACCINATIONS() { return `@asha_${currentWorkerPhone}_vaccinations_v6`; },
   get MEETINGS() { return `@asha_${currentWorkerPhone}_meetings_v6`; },
+  get VISIT_LOGS() { return `@asha_${currentWorkerPhone}_visit_logs_v6`; },
   get ANM_SESSIONS() { return `@asha_${currentWorkerPhone}_anm_sessions_v6`; },
   get OUTBOX() { return `@asha_${currentWorkerPhone}_outbox_v6`; },
   get INITIALIZED() { return `@asha_${currentWorkerPhone}_initialized_v6`; },
@@ -925,6 +928,104 @@ class OfflineStorageServiceImpl {
     return newMeeting;
   }
 
+  // ----------------------------------------------------
+  // STRUCTURED VISIT LOGS (Subtask #5)
+  // ----------------------------------------------------
+
+  async getVisitLogs(): Promise<VisitLog[]> {
+    await this.initialize();
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.VISIT_LOGS);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      console.error('Error reading visit logs:', e);
+      return [];
+    }
+  }
+
+  async saveVisitLog(input: {
+    familyUnitId?: string;
+    familyMemberId?: string;
+    broadcastId?: number;
+    buildingName?: string;
+    wing?: string;
+    floor?: string;
+    flatUnitNumber?: string;
+    startTime: string;
+    endTime?: string;
+    durationMins?: number;
+    visitStatus: VisitStatus;
+    outcome?: string;
+    notes?: string;
+    followUpId?: string;
+  }): Promise<VisitLog> {
+    await this.initialize();
+    const nowIso = new Date().toISOString();
+    const startMs = Date.parse(input.startTime) || Date.now();
+    const endIso = input.endTime || nowIso;
+    const endMs = Date.parse(endIso) || Date.now();
+    const durationMins =
+      typeof input.durationMins === 'number' && input.durationMins >= 0
+        ? input.durationMins
+        : Math.max(1, Math.round(Math.max(0, endMs - startMs) / 60000));
+    const d = new Date(startMs);
+    const visitDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const entry: VisitLog = {
+      id: generateUUID(),
+      familyUnitId: input.familyUnitId,
+      familyMemberId: input.familyMemberId,
+      broadcastId: input.broadcastId,
+      buildingName: input.buildingName,
+      wing: input.wing,
+      floor: input.floor,
+      flatUnitNumber: input.flatUnitNumber,
+      startTime: new Date(startMs).toISOString(),
+      endTime: endIso,
+      durationMins,
+      visitStatus: input.visitStatus,
+      outcome: input.outcome,
+      notes: input.notes?.trim() || undefined,
+      visitDate,
+      createdAt: nowIso,
+    };
+
+    const existing = await this.getVisitLogs();
+    existing.unshift(entry);
+    await AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(existing));
+    await this.addToOutbox('LOG_VISIT', entry);
+
+    // Only 'Completed' updates household completion timestamps/status cleanly.
+    if (input.visitStatus === 'Completed' && input.familyUnitId) {
+      const families = await this.getFamilies();
+      const idx = families.findIndex((f) => f.id === input.familyUnitId);
+      if (idx >= 0) {
+        const fam = families[idx];
+        const intervalDays = fam.visitIntervalDays || 30;
+        const nextVisitDate = new Date(Date.now() + intervalDays * 86400000).toISOString().split('T')[0];
+        families[idx] = {
+          ...fam,
+          status: 'visited',
+          visitIntervalDays: intervalDays,
+          nextVisitDate,
+          lastVisitedAt: endIso,
+          updatedAt: nowIso,
+        };
+        await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
+      }
+    }
+
+    if (input.visitStatus === 'Completed' && input.followUpId) {
+      const followUps = await this.getFollowUps();
+      const target = followUps.find((t) => t.id === input.followUpId);
+      if (target && !target.isCompleted) {
+        await this.toggleFollowUp(target.id);
+      }
+    }
+
+    return entry;
+  }
+
   async clearAllData(): Promise<void> {
     await Promise.all([
       AsyncStorage.removeItem(STORAGE_KEYS.FAMILIES),
@@ -933,6 +1034,7 @@ class OfflineStorageServiceImpl {
       AsyncStorage.removeItem(STORAGE_KEYS.FOLLOWUPS),
       AsyncStorage.removeItem(STORAGE_KEYS.VACCINATIONS),
       AsyncStorage.removeItem(STORAGE_KEYS.MEETINGS),
+      AsyncStorage.removeItem(STORAGE_KEYS.VISIT_LOGS),
       AsyncStorage.removeItem(STORAGE_KEYS.ANM_SESSIONS),
       AsyncStorage.removeItem(STORAGE_KEYS.OUTBOX),
       AsyncStorage.removeItem(STORAGE_KEYS.INITIALIZED),
@@ -1087,7 +1189,8 @@ class OfflineStorageServiceImpl {
     remoteFamilies: any[] = [],
     remoteMembers: any[] = [],
     deletedFamilyIds: (number | string)[] = [],
-    deletedMemberIds: (number | string)[] = []
+    deletedMemberIds: (number | string)[] = [],
+    remoteVisitLogs: any[] = []
   ): Promise<{ mergedFamilies: number; mergedMembers: number }> {
     await this.initialize();
 
@@ -1262,6 +1365,42 @@ class OfflineStorageServiceImpl {
       activeFamilies[i].hasChild = famMems.some(m => m.isChild || (m.age && m.age <= 5));
     }
     await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(activeFamilies));
+
+    if (Array.isArray(remoteVisitLogs) && remoteVisitLogs.length > 0) {
+      const localLogs = await this.getVisitLogs();
+      const byId = new Map(localLogs.map((v) => [v.id, v]));
+      for (const rv of remoteVisitLogs) {
+        const oid = rv.offlineId ? String(rv.offlineId) : rv.id != null ? `srv-${rv.id}` : null;
+        if (!oid || byId.has(oid)) continue;
+        const matchedFam =
+          rv.familyUnitId != null
+            ? activeFamilies.find((f) => f.serverId != null && String(f.serverId) === String(rv.familyUnitId))
+            : undefined;
+        byId.set(oid, {
+          id: oid,
+          serverId: rv.id != null ? Number(rv.id) : undefined,
+          familyUnitId: matchedFam?.id || (rv.familyUnitId != null ? String(rv.familyUnitId) : undefined),
+          familyMemberId: rv.familyMemberId != null ? String(rv.familyMemberId) : undefined,
+          broadcastId: rv.broadcastId != null ? Number(rv.broadcastId) : undefined,
+          buildingName: rv.buildingName || undefined,
+          wing: rv.wing || undefined,
+          floor: rv.floor || undefined,
+          flatUnitNumber: rv.flatUnitNumber || undefined,
+          startTime: rv.startTime || new Date().toISOString(),
+          endTime: rv.endTime || rv.startTime || new Date().toISOString(),
+          durationMins: Number(rv.durationMins) || 0,
+          visitStatus: rv.visitStatus || 'Completed',
+          outcome: rv.outcome || undefined,
+          notes: rv.notes || undefined,
+          visitDate: rv.visitDate || String(rv.startTime || '').slice(0, 10),
+          createdAt: rv.startTime || new Date().toISOString(),
+        });
+      }
+      await AsyncStorage.setItem(
+        STORAGE_KEYS.VISIT_LOGS,
+        JSON.stringify(Array.from(byId.values()).sort((a, b) => String(b.endTime).localeCompare(String(a.endTime))))
+      );
+    }
 
     return { mergedFamilies: mergedFamCount, mergedMembers: mergedMemCount };
   }

@@ -167,9 +167,9 @@ export const DotGrid: React.FC<DotGridProps> = ({ dots, onDotPress, selectedDotI
               icon={FolderOpen}
               onPress={() => (onViewFamilyDetail ? onViewFamilyDetail(activeDot) : onDotPress(activeDot))}
             />
-            {onMarkVisited && activeDot.familyUnitId && activeDot.status !== 'visited' ? (
+            {onMarkVisited && activeDot.familyUnitId ? (
               <Button
-                label={tr('भेंट पूर्ण', 'भेट पूर्ण', 'Visit done')}
+                label={tr('भेंट दर्ज', 'भेट नोंदवा', 'Log visit')}
                 icon={CircleCheck}
                 variant="secondary"
                 onPress={() => onMarkVisited(activeDot.familyUnitId as string)}

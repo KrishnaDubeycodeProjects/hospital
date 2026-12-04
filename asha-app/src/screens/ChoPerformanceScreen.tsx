@@ -33,7 +33,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react-native';
-import { SyncApi, ChoSectorWorker, ChoWorkerActivity } from '../api/syncApi';
+import { SyncApi, ChoSectorWorker, ChoWorkerActivity, ChoDailyVisitsResponse } from '../api/syncApi';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { downloadChoReport } from '../utils/choReport';
@@ -43,6 +43,7 @@ import {
   SectionTitle,
   StatusPill,
   Button,
+  Chips,
   ListRow,
   Segmented,
   EmptyState,
@@ -57,6 +58,24 @@ import {
   useTr,
   type Tone,
 } from '../ui';
+
+const fmtTime = (iso?: string | null) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+const fmtDuration = (mins?: number | null) => {
+  const m = Number(mins) || 0;
+  if (m <= 0) return '0m';
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return h > 0 ? `${h}h ${rem}m` : `${rem}m`;
+};
+
+const attendanceTone = (st?: string): Tone =>
+  st === 'PRESENT' ? 'green' : st === 'OD' ? 'accent' : st === 'ABSENT' ? 'red' : 'neutral';
 
 type Filter = 'all' | 'attention' | 'top';
 
@@ -170,6 +189,15 @@ export const ChoPerformanceScreen: React.FC = () => {
       : d === 1
       ? tr('कल सक्रिय', 'काल सक्रिय', 'Active yesterday')
       : tr(`${d} दिन पहले`, `${d} दिवसांपूर्वी`, `${d} days ago`);
+
+  const attLabel = (st?: string) =>
+    st === 'PRESENT'
+      ? tr('उपस्थित', 'हजर', 'Present')
+      : st === 'OD'
+      ? tr('ऑन ड्यूटी (OD)', 'ऑन ड्युटी (OD)', 'OD (On Duty)')
+      : st === 'ABSENT'
+      ? tr('अनुपस्थित', 'गैरहजर', 'Absent')
+      : tr('दर्ज नहीं', 'नोंद नाही', 'Not marked');
 
   const handleDownload = async () => {
     setExporting(true);
@@ -359,21 +387,40 @@ export const ChoPerformanceScreen: React.FC = () => {
                 <View style={styles.inline}>
                   <Clock size={13} color={w.daysIdle != null && w.daysIdle <= 2 ? color.green : color.muted} strokeWidth={2} />
                   <Text style={[text.micro, w.daysIdle != null && w.daysIdle <= 2 && { color: color.greenText }]}>
-                    {idleLabel(w.daysIdle)}
+                    {w.firstCheckIn ? `${fmtTime(w.firstCheckIn)}–${fmtTime(w.latestTimestamp)}` : idleLabel(w.daysIdle)}
                   </Text>
                 </View>
-                {w.daysIdle == null || w.daysIdle > 7 ? (
-                  <StatusPill tone="red" icon={AlertTriangle} label={tr('निष्क्रिय', 'निष्क्रिय', 'Inactive')} />
-                ) : w.pendingReferralCount > 0 ? (
+                <StatusPill tone={attendanceTone(w.attendanceStatus)} label={attLabel(w.attendanceStatus)} />
+                <StatusPill
+                  tone={(w.completedFlatsToday || 0) > 0 ? 'green' : 'neutral'}
+                  label={`${w.completedFlatsToday || 0}/${w.familyCount} ${tr('फ्लैट', 'फ्लॅट', 'Flats')} · ${pct(w.completedFlatsToday || 0, w.familyCount)}%`}
+                />
+                {w.pendingReferralCount > 0 ? (
                   <StatusPill tone="amber" icon={Route} label={`${w.pendingReferralCount} ${tr('रेफरल', 'रेफरल', 'Referrals')}`} />
                 ) : null}
+              </View>
+              <View style={styles.dailySubRow}>
+                <Text style={text.micro}>
+                  {tr('फील्ड समय', 'फील्ड वेळ', 'Duration')}: {fmtDuration(w.totalFieldMinsToday)} · {tr('ड्राइव', 'ड्राईव्ह', 'Drives')}:{' '}
+                  {w.completedDrivesToday || 0} · {tr('सर्वे आज', 'आजचे सर्वे', 'Surveys')}: {w.completedSurveysToday || 0}
+                </Text>
               </View>
             </Card>
           );
         })}
       </View>
 
-      <WorkerSheet worker={selected} onClose={() => setSelected(null)} gradeLabel={gradeLabel} idleLabel={idleLabel} />
+      <WorkerSheet
+        worker={selected}
+        onClose={() => setSelected(null)}
+        gradeLabel={gradeLabel}
+        idleLabel={idleLabel}
+        attLabel={attLabel}
+        onAttendanceSaved={(phone, status) => {
+          setWorkers((prev) => prev.map((x) => (x.phone === phone ? { ...x, attendanceStatus: status, attendanceSource: 'MANUAL' } : x)));
+          setSelected((prev) => (prev && prev.phone === phone ? { ...prev, attendanceStatus: status, attendanceSource: 'MANUAL' } : prev));
+        }}
+      />
     </Screen>
   );
 };
@@ -387,26 +434,53 @@ const WorkerSheet: React.FC<{
   onClose: () => void;
   gradeLabel: (s: number) => string;
   idleLabel: (d: number | null) => string;
-}> = ({ worker, onClose, gradeLabel, idleLabel }) => {
+  attLabel: (st?: string) => string;
+  onAttendanceSaved: (phone: string, status: 'PRESENT' | 'OD' | 'ABSENT') => void;
+}> = ({ worker, onClose, gradeLabel, idleLabel, attLabel, onAttendanceSaved }) => {
   const tr = useTr();
   const [activity, setActivity] = useState<ChoWorkerActivity | null>(null);
+  const [dailyVisits, setDailyVisits] = useState<ChoDailyVisitsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [savingAtt, setSavingAtt] = useState(false);
 
   useEffect(() => {
     if (!worker) return;
     let alive = true;
     setActivity(null);
+    setDailyVisits(null);
     setFailed(false);
     setLoading(true);
-    SyncApi.getChoWorkerActivity(worker.phone)
-      .then((a) => alive && setActivity(a))
+    Promise.all([
+      SyncApi.getChoWorkerActivity(worker.phone),
+      SyncApi.getChoWorkerDailyVisits(worker.phone).catch(() => null),
+    ])
+      .then(([a, dv]) => {
+        if (!alive) return;
+        setActivity(a);
+        setDailyVisits(dv);
+      })
       .catch(() => alive && setFailed(true))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
   }, [worker?.phone]);
+
+  const handleSetAttendance = async (status: 'PRESENT' | 'OD' | 'ABSENT') => {
+    if (!worker || savingAtt) return;
+    setSavingAtt(true);
+    try {
+      const ok = await SyncApi.markChoWorkerAttendance(worker.phone, status);
+      if (ok) {
+        onAttendanceSaved(worker.phone, status);
+        const dv = await SyncApi.getChoWorkerDailyVisits(worker.phone).catch(() => null);
+        if (dv) setDailyVisits(dv);
+      }
+    } finally {
+      setSavingAtt(false);
+    }
+  };
 
   const catLabel = (kind: string, cat: string) => {
     if (kind === 'SURVEY') {
@@ -460,9 +534,9 @@ const WorkerSheet: React.FC<{
 
         {/* Work numbers */}
         <View style={styles.grid}>
-          <Kpi icon={Home} tone="accent" value={`${worker.familiesVisited30d}/${worker.familyCount}`} label={tr('घर भ्रमण (30 दिन)', 'घर भेटी (30 दिवस)', 'Home visits (30 days)')} />
-          <Kpi icon={ClipboardCheck} tone="green" value={worker.surveys30d} label={tr('सर्वे (30 दिन)', 'सर्वे (30 दिवस)', 'Surveys (30 days)')} />
-          <Kpi icon={TrendingUp} tone="green" value={worker.tasksDone} label={tr('कार्य पूर्ण', 'काम पूर्ण', 'Tasks done')} />
+          <Kpi icon={Home} tone="accent" value={`${worker.completedFlatsToday || 0}/${worker.familyCount}`} label={tr('आज के फ्लैट', 'आजचे फ्लॅट', 'Flats today')} />
+          <Kpi icon={Clock} tone="green" value={fmtDuration(worker.totalFieldMinsToday)} label={tr('फील्ड समय', 'फील्ड वेळ', 'Field duration')} />
+          <Kpi icon={ClipboardCheck} tone="green" value={worker.completedSurveysToday || 0} label={tr('आज के सर्वे', 'आजचे सर्वे', 'Surveys today')} />
           <Kpi
             icon={CalendarClock}
             tone={worker.tasksOverdue > 0 ? 'red' : 'neutral'}
@@ -470,6 +544,53 @@ const WorkerSheet: React.FC<{
             label={tr('अतिदेय / खुले', 'थकीत / खुले', 'Overdue / open')}
           />
         </View>
+
+        {/* Attendance & Manual OD Override */}
+        <Card>
+          <View style={styles.inline}>
+            <Text style={[text.label, styles.flex]}>{tr('आज की उपस्थिति / OD', 'आजची हजेरी / OD', 'Attendance / OD')}</Text>
+            <StatusPill tone={attendanceTone(worker.attendanceStatus)} label={attLabel(worker.attendanceStatus)} />
+          </View>
+          <Text style={text.micro}>
+            {tr('चेक-इन', 'चेक-इन', 'First check-in')}: {fmtTime(worker.firstCheckIn)} · {tr('अंतिम', 'शेवटचा', 'Latest')}: {fmtTime(worker.latestTimestamp)}
+          </Text>
+          <View style={styles.attChipsWrap}>
+            <Chips
+              value={(worker.attendanceStatus as 'PRESENT' | 'OD' | 'ABSENT') || 'PRESENT'}
+              onChange={(st) => !savingAtt && handleSetAttendance(st)}
+              options={[
+                { key: 'PRESENT', label: tr('उपस्थित', 'हजर', 'Present'), tone: 'green' },
+                { key: 'OD', label: tr('ऑन ड्यूटी (OD)', 'ऑन ड्युटी (OD)', 'OD'), tone: 'accent' },
+                { key: 'ABSENT', label: tr('अनुपस्थित', 'गैरहजर', 'Absent'), tone: 'red' },
+              ]}
+            />
+          </View>
+        </Card>
+
+        {/* Flat-by-flat daily visit log breakdown */}
+        <Text style={text.label}>{tr('आज के फ्लैट भ्रमण', 'आजच्या फ्लॅट भेटी', 'Today flat visits')} ({dailyVisits?.visits?.length || 0})</Text>
+        {dailyVisits && dailyVisits.visits.length > 0 ? (
+          <View style={styles.trail}>
+            {dailyVisits.visits.map((v) => (
+              <View key={v.id} style={styles.trailRow}>
+                <View style={[styles.trailDot, { backgroundColor: v.visitStatus === 'Completed' ? color.green : v.visitStatus === 'Follow-up Needed' ? color.red : color.amber }]} />
+                <View style={styles.flex}>
+                  <Text style={text.body} numberOfLines={1}>
+                    {[v.buildingName, v.wing ? `W-${v.wing}` : null, v.flatUnitNumber || '—'].filter(Boolean).join(' · ')}
+                    {v.headName ? ` • ${v.headName}` : ''}
+                  </Text>
+                  <Text style={text.micro} numberOfLines={1}>
+                    {fmtTime(v.startTime)}–{fmtTime(v.endTime)} ({fmtDuration(v.durationMins)})
+                    {v.outcome ? ` · ${v.outcome}` : ''}
+                  </Text>
+                </View>
+                <StatusPill tone={v.visitStatus === 'Completed' ? 'green' : v.visitStatus === 'Follow-up Needed' ? 'red' : 'amber'} label={v.visitStatus} />
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text style={text.caption}>{tr('आज अभी कोई विज़िट लॉग नहीं है', 'आज अद्याप कोणतीही भेट नोंद नाही', 'No visits logged today')}</Text>
+        )}
 
         <View style={styles.benefRow}>
           <Benef icon={HeartPulse} tone="red" value={worker.pregnantCount} label={tr('गर्भवती', 'गर्भवती', 'Pregnant')} />
@@ -666,12 +787,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: space.xs,
     marginTop: space.md,
     paddingTop: space.sm,
     borderTopWidth: 1,
     borderTopColor: color.lineSoft,
     minHeight: 36,
   },
+  dailySubRow: { marginTop: space.xs },
+  attChipsWrap: { marginTop: space.sm },
 
   // Sheet
   sheetScroll: { maxHeight: 620 },

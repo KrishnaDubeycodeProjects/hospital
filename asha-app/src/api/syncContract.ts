@@ -27,6 +27,7 @@ export interface UploadBody {
   surveys: Record<string, any>[];
   followUps: Record<string, any>[];
   meetings: Record<string, any>[];
+  visitLogs: Record<string, any>[];
   deletedFamilies: Record<string, any>[];
   deletedMembers: Record<string, any>[];
 }
@@ -92,6 +93,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
     surveys: [],
     followUps: [],
     meetings: [],
+    visitLogs: [],
     deletedFamilies: [],
     deletedMembers: [],
   };
@@ -261,6 +263,31 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           clientUuid: p.id || item.id,
           meetingDate: toIsoDate(p.meetingDate),
           payload: meeting,
+        });
+        uploadedIds.push(item.id);
+        break;
+      }
+      case 'LOG_VISIT': {
+        const famId = p.familyUnitId || null;
+        body.visitLogs.push({
+          ...base,
+          clientUuid: p.id || item.id,
+          offlineId: p.id || item.id,
+          familyClientUuid: famId,
+          sequentialNumber: famSeq(famId) ?? null,
+          memberClientUuid: p.familyMemberId || null,
+          broadcastId: p.broadcastId ?? null,
+          buildingName: p.buildingName || null,
+          wing: p.wing || null,
+          floor: p.floor || null,
+          flatUnitNumber: p.flatUnitNumber || null,
+          startTime: p.startTime || item.createdAt,
+          endTime: p.endTime || item.createdAt,
+          durationMins: typeof p.durationMins === 'number' ? p.durationMins : 0,
+          visitStatus: p.visitStatus || 'Completed',
+          outcome: p.outcome || null,
+          notes: p.notes || null,
+          visitDate: toIsoDate(p.visitDate) || today(),
         });
         uploadedIds.push(item.id);
         break;

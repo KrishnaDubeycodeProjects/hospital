@@ -150,6 +150,28 @@ export interface FollowUpTask {
   choAdvice?: string;
 }
 
+export type VisitStatus = 'Completed' | 'House Locked' | 'Follow-up Needed' | 'Not Available';
+
+export interface VisitLog {
+  id: string; // UUID (offlineId / clientUuid)
+  serverId?: number;
+  familyUnitId?: string;
+  familyMemberId?: string;
+  broadcastId?: number;
+  buildingName?: string;
+  wing?: string;
+  floor?: string;
+  flatUnitNumber?: string;
+  startTime: string; // ISO-8601
+  endTime: string; // ISO-8601
+  durationMins: number;
+  visitStatus: VisitStatus;
+  outcome?: string;
+  notes?: string;
+  visitDate: string; // YYYY-MM-DD (local business date)
+  createdAt: string;
+}
+
 export type OutboxAction =
   | 'CREATE_FAMILY'
   | 'UPDATE_FAMILY'
@@ -159,6 +181,7 @@ export type OutboxAction =
   | 'SUBMIT_SURVEY'
   | 'COMPLETE_FOLLOWUP'
   | 'SAVE_MEETING'
+  | 'LOG_VISIT'
   | 'UPDATE_CHILD_VACCINE'
   | 'SEND_TO_ANM'
   | 'CREATE_REFERRAL'

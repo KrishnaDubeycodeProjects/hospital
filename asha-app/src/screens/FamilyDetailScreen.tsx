@@ -42,6 +42,7 @@ import {
 } from 'lucide-react-native';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
+import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { ChildVaccinationRecord, FamilyMember } from '../types/storage';
 import {
@@ -128,7 +129,8 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setTimeout(() => setToast(null), 3000);
   };
 
-  // Visit priority sheet
+  // Visit logging & priority sheets
+  const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
   const [showPriority, setShowPriority] = useState(false);
   const [savingVisit, setSavingVisit] = useState(false);
   const recordVisit = async (p: Priority) => {
@@ -434,12 +436,32 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
 
           <View style={styles.headAction}>
             <Button
-              label={visited ? tr('प्राथमिकता बदलें', 'प्राधान्य बदला', 'Change priority') : tr('भेंट पूर्ण', 'भेट पूर्ण', 'Visit done')}
-              icon={visited ? CircleCheck : UserCheck}
-              variant={visited ? 'secondary' : 'primary'}
-              onPress={() => setShowPriority(true)}
+              label={tr('भेंट दर्ज करें', 'भेट नोंदवा', 'Log visit')}
+              icon={UserCheck}
+              variant="primary"
+              onPress={() =>
+                currentFamily &&
+                setVisitTarget({
+                  familyUnitId: currentFamily.id,
+                  title: currentFamily.headName,
+                  subtitle: `${tr('घर', 'घर', 'House')} ${houseNo}`,
+                  buildingName: currentFamily.buildingName,
+                  wing: currentFamily.wing,
+                  floor: currentFamily.floor,
+                  flatUnitNumber: currentFamily.flatUnitNumber,
+                })
+              }
               disabled={!currentFamily}
             />
+            {visited || currentFamily ? (
+              <Button
+                label={tr('अंतराल तय करें', 'अंतराल निवडा', 'Set schedule')}
+                icon={CircleCheck}
+                variant="secondary"
+                onPress={() => setShowPriority(true)}
+                disabled={!currentFamily}
+              />
+            ) : null}
           </View>
         </Card>
 
@@ -587,6 +609,12 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           })}
         </View>
       </Sheet>
+
+      <VisitLogSheet
+        target={visitTarget}
+        onClose={() => setVisitTarget(null)}
+        onLogged={() => flash(tr('भेंट दर्ज हुई', 'भेट नोंदवली', 'Visit logged'))}
+      />
 
       {/* Delete member confirmation */}
       <Sheet visible={!!memberToDelete} onClose={() => setMemberToDelete(null)} title={tr('सदस्य हटाएं?', 'सदस्य काढायचा?', 'Remove member?')} closeLabel={tr('बंद करें', 'बंद करा', 'Close')}>

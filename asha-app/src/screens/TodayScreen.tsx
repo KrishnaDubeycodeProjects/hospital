@@ -5,6 +5,10 @@
  */
 import React, { useMemo, useState } from 'react';
 import { BroadcastInbox } from '../components/BroadcastInbox';
+import { Broadcast } from '../api/broadcastApi';
+import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
+import { BuildingDrillDown } from '../components/BuildingDrillDown';
+import { buildAllottedBuildings, deduplicateTasks } from '../services/taskDeduplication';
 import { View, Text, StyleSheet } from 'react-native';
 import {
   AlertTriangle,
@@ -49,6 +53,8 @@ interface TodayScreenProps {
 type TaskKind = 'referral' | 'pregnancy' | 'vaccine' | 'visit';
 interface Task {
   id: string;
+  patientId?: string;
+  taskType: string;
   kind: TaskKind;
   tone: Tone;
   icon: LucideIcon;
@@ -63,13 +69,20 @@ const DAY = 86400000;
 
 export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMember, onOpenFollowUps }) => {
   const tr = useTr();
-  const { families, members, followUps, childVaccinations, isLoading, markFamilyVisited, lastSyncResult } = useOfflineData();
+  const { families, members, followUps, childVaccinations, visitLogs, isLoading, lastSyncResult } = useOfflineData();
   const [mode, setMode] = useState<'list' | 'grid'>('list');
   const [filter, setFilter] = useState<'all' | 'red' | 'amber'>('all');
   const [selectedDot, setSelectedDot] = useState<number | undefined>();
+  const [inboxRows, setInboxRows] = useState<Broadcast[]>([]);
+  const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
 
   const familyById = useMemo(() => new Map(families.map((f) => [f.id, f])), [families]);
   const houseOf = (f?: FamilyUnit) => (f ? Number(f.houseNumber) || f.sequentialNumber : 0);
+
+  const allottedBuildings = useMemo(
+    () => buildAllottedBuildings(families, members, visitLogs, inboxRows),
+    [families, members, visitLogs, inboxRows]
+  );
 
   const tasks = useMemo<Task[]>(() => {
     const out: Task[] = [];
@@ -78,11 +91,13 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
     // 1. Referrals & follow-ups
     for (const t of followUps) {
       if (t.isCompleted) continue;
-      const missed = /missed/i.test(t.taskType) || t.sourceReferralId != null && !t.referredToCho;
+      const missed = /missed/i.test(t.taskType) || (t.sourceReferralId != null && !t.referredToCho);
       const validated = t.choStatus === 'APPROVED_CHO';
       const fam = familyById.get(t.familyUnitId);
       out.push({
         id: `fu-${t.id}`,
+        patientId: t.familyMemberId || t.familyUnitId,
+        taskType: t.taskType || t.referralReason || 'referral',
         kind: 'referral',
         tone: validated ? 'green' : missed ? 'red' : 'amber',
         icon: validated ? CircleCheck : Route,
@@ -104,6 +119,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
       const high = m.isHrp === true;
       out.push({
         id: `pw-${m.id}`,
+        patientId: m.id,
+        taskType: 'anc',
         kind: 'pregnancy',
         tone: high || deliverySoon ? 'red' : 'amber',
         icon: high ? AlertTriangle : HeartPulse,
@@ -128,6 +145,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
       const child = members.find((m) => m.id === v.childMemberId);
       out.push({
         id: `vx-${v.id}`,
+        patientId: v.childMemberId || v.familyUnitId,
+        taskType: 'vaccine',
         kind: 'vaccine',
         tone: 'amber',
         icon: Syringe,
@@ -145,6 +164,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
       const urgent = f.status === '7days';
       out.push({
         id: `hv-${f.id}`,
+        patientId: f.id,
+        taskType: 'household_visit',
         kind: 'visit',
         tone: urgent ? 'red' : 'amber',
         icon: Home,
@@ -156,7 +177,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
       });
     }
 
-    return out.sort((a, b) => a.rank - b.rank);
+    return deduplicateTasks(out).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
   }, [families, members, followUps, childVaccinations, familyById, tr, onOpenFamily, onOpenMember, onOpenFollowUps]);
 
   const redCount = tasks.filter((t) => t.tone === 'red').length;
@@ -206,8 +227,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
 
   return (
     <Screen>
-      {/* NHM / CHO work messages (hidden when there are none); refreshed after every sync */}
-      <BroadcastInbox refreshKey={lastSyncResult} />
+      {/* NHM / CHO initiatives & work messages (refreshed after every sync) */}
+      <BroadcastInbox refreshKey={lastSyncResult} onLoaded={setInboxRows} />
 
       {/* Summary: three numbers, colour = meaning */}
       <Card>
@@ -238,11 +259,47 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
             selectedDotId={selectedDot}
             onDotPress={(d) => setSelectedDot(d.id)}
             onViewFamilyDetail={(d) => onOpenFamily(d.houseNo, d.familyName)}
-            onMarkVisited={(familyUnitId) => markFamilyVisited(familyUnitId, '30days')}
+            onMarkVisited={(familyUnitId) => {
+              const fam = familyById.get(familyUnitId);
+              if (!fam) return;
+              setVisitTarget({
+                familyUnitId: fam.id,
+                title: fam.headName,
+                subtitle: `${tr('घर', 'घर', 'House')} ${houseOf(fam)}${fam.villageName ? ` • ${fam.villageName}` : ''}`,
+                buildingName: fam.buildingName,
+                wing: fam.wing,
+                floor: fam.floor,
+                flatUnitNumber: fam.flatUnitNumber,
+              });
+            }}
           />
         )
       ) : (
         <>
+          {allottedBuildings.length > 0 ? (
+            <>
+              <SectionTitle
+                label={tr('आज की आवंटित इमारतें', 'आजच्या वाटप केलेल्या इमारती', "Today's allotted buildings")}
+                count={allottedBuildings.length}
+              />
+              <BuildingDrillDown
+                buildings={allottedBuildings}
+                onOpenFamily={(house, headName) => onOpenFamily(Number(house) || 1, headName)}
+                onLogFlatVisit={(flat, broadcastId) =>
+                  setVisitTarget({
+                    familyUnitId: flat.family.id,
+                    broadcastId,
+                    title: flat.family.headName,
+                    buildingName: flat.family.buildingName,
+                    wing: flat.wingLabel,
+                    floor: flat.floorLabel,
+                    flatUnitNumber: flat.flatLabel,
+                  })
+                }
+              />
+            </>
+          ) : null}
+
           <Chips
             value={filter}
             onChange={setFilter}
@@ -253,7 +310,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
             ]}
           />
 
-          <SectionTitle label={tr('आज के काम', 'आजची कामे', 'Today\'s tasks')} count={visible.length} />
+          <SectionTitle label={tr('सामान्य प्राथमिकता सूची', 'प्राधान्य यादी', 'Priority backlog')} count={visible.length} />
 
           {isLoading && tasks.length === 0 ? (
             <SkeletonRows count={4} />
@@ -281,6 +338,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
           ) : null}
         </>
       )}
+      <VisitLogSheet target={visitTarget} onClose={() => setVisitTarget(null)} />
     </Screen>
   );
 };

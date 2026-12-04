@@ -38,6 +38,7 @@ import {
   ListRow,
   Field,
   Segmented,
+  Chips,
   EmptyState,
   Sheet,
   color,
@@ -59,6 +60,9 @@ type WorkerRow = {
   surveys: number;
   referrals: number;
   isChoAdded: boolean;
+  attendanceStatus?: string;
+  completedFlatsToday?: number;
+  totalFieldMinsToday?: number;
 };
 
 export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = ({ view = 'referrals' }) => {
@@ -200,6 +204,9 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
       surveys: w.surveyCount,
       referrals: w.pendingReferralCount,
       isChoAdded: false,
+      attendanceStatus: w.attendanceStatus || 'NOT_MARKED',
+      completedFlatsToday: w.completedFlatsToday || 0,
+      totalFieldMinsToday: w.totalFieldMinsToday || 0,
     })),
     // Workers this CHO just authorized on this device that the server list doesn't show yet.
     ...authorizedWorkers
@@ -271,11 +278,17 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
                   ) : null}
                 </View>
                 <StatusPill tone={w.role === 'ANM' ? 'neutral' : 'accent'} label={roleLabel(w.role)} />
+                {w.role === 'ASHA' && w.attendanceStatus && w.attendanceStatus !== 'NOT_MARKED' ? (
+                  <StatusPill
+                    tone={w.attendanceStatus === 'PRESENT' ? 'green' : w.attendanceStatus === 'OD' ? 'accent' : 'red'}
+                    label={w.attendanceStatus}
+                  />
+                ) : null}
                 <ChevronRight size={20} color={color.faint} strokeWidth={2} />
               </View>
               <View style={styles.statRow}>
                 <Stat value={w.families} label={tr('परिवार', 'कुटुंबे', 'Families')} />
-                <Stat value={w.surveys} label={tr('सर्वे', 'सर्वे', 'Surveys')} />
+                <Stat value={w.completedFlatsToday ?? 0} label={tr('आज फ्लैट', 'आज फ्लॅट', 'Today flats')} />
                 <Stat value={w.referrals} label={tr('रेफरल', 'रेफरल', 'Referrals')} tone={w.referrals > 0 ? 'red' : 'neutral'} />
               </View>
               {w.isChoAdded ? (
@@ -308,6 +321,26 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
                 <Stat value={selectedWorker.surveys} label={tr('सर्वे', 'सर्वे', 'Surveys')} />
                 <Stat value={selectedWorker.referrals} label={tr('रेफरल', 'रेफरल', 'Referrals')} tone={selectedWorker.referrals > 0 ? 'red' : 'neutral'} />
               </View>
+              {selectedWorker.role === 'ASHA' ? (
+                <Card>
+                  <Text style={text.label}>{tr('आज की उपस्थिति / OD स्थिति', 'आजची हजेरी / OD स्थिती', 'Today attendance / OD')}</Text>
+                  <Chips
+                    value={(selectedWorker.attendanceStatus as 'PRESENT' | 'OD' | 'ABSENT') || 'PRESENT'}
+                    onChange={async (st) => {
+                      const ok = await SyncApi.markChoWorkerAttendance(selectedWorker.phone, st);
+                      if (ok) {
+                        setSelectedWorker((prev) => (prev ? { ...prev, attendanceStatus: st } : prev));
+                        loadSectorWorkers();
+                      }
+                    }}
+                    options={[
+                      { key: 'PRESENT', label: tr('उपस्थित', 'हजर', 'Present'), tone: 'green' },
+                      { key: 'OD', label: tr('ऑन ड्यूटी (OD)', 'ऑन ड्युटी (OD)', 'OD'), tone: 'accent' },
+                      { key: 'ABSENT', label: tr('अनुपस्थित', 'गैरहजर', 'Absent'), tone: 'red' },
+                    ]}
+                  />
+                </Card>
+              ) : null}
             </View>
           ) : null}
         </Sheet>
