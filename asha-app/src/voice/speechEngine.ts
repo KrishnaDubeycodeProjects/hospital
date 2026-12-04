@@ -1,20 +1,87 @@
-import { Alert, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import { Dictation } from './dictation';
 import { ensureTtsVoice, prefetchLanguagePacks, refreshVoiceCache } from './languagePack';
+import { clearVoiceNotice, emitVoiceNotice, getTtsUnavailableMessage } from './voiceFeedback';
+
+const normLocale = (l: string) => (l || '').replace('_', '-').toLowerCase();
+
+/**
+ * Selects the best matching Web SpeechSynthesisVoice for Hindi, Marathi, or English:
+ *  1. Exact locale match (`hi-IN`, `mr-IN`, `en-IN`), preferring localService voices.
+ *  2. Base-language match (`hi`, `mr`, `en`), preferring localService voices.
+ */
+export function selectWebVoice(
+  voices: SpeechSynthesisVoice[],
+  lang: string
+): SpeechSynthesisVoice | null {
+  const target = normLocale(lang);
+  const baseLang = target.split('-')[0];
+  if (baseLang !== 'en' && baseLang !== 'mr' && baseLang !== 'hi') return null;
+
+  const exact = voices.filter((v) => v.lang && normLocale(v.lang) === target);
+  if (exact.length > 0) {
+    return exact.find((v) => v.localService) || exact[0];
+  }
+
+  const base = voices.filter((v) => v.lang && normLocale(v.lang).split('-')[0] === baseLang);
+  if (base.length > 0) {
+    return base.find((v) => v.localService) || base[0];
+  }
+
+  return null;
+}
+
+/** Loads Web SpeechSynthesis voices, waiting for asynchronous `voiceschanged` if initially empty. */
+async function getWebVoicesAsync(timeoutMs = 800): Promise<SpeechSynthesisVoice[]> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  const synth = window.speechSynthesis;
+  const initial = synth.getVoices();
+  if (initial && initial.length > 0) return initial;
+
+  return new Promise<SpeechSynthesisVoice[]>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        synth.removeEventListener?.('voiceschanged', onVoicesChanged);
+      } catch { }
+      resolve(synth.getVoices() || []);
+    };
+    const onVoicesChanged = () => {
+      const list = synth.getVoices();
+      if (list && list.length > 0) finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    try {
+      synth.addEventListener?.('voiceschanged', onVoicesChanged);
+      if (!synth.addEventListener && 'onvoiceschanged' in synth) {
+        const prev = synth.onvoiceschanged;
+        synth.onvoiceschanged = (ev) => {
+          if (typeof prev === 'function') prev.call(synth, ev);
+          onVoicesChanged();
+        };
+      }
+    } catch {
+      finish();
+    }
+  });
+}
 
 // Zero-cost, 100% offline speech synthesis using Expo Speech (Native OS TTS) & Web Speech API
 export class SpeechEngine {
   private static isSpeakingNow = false;
   private static currentUtterance: any = null;
+  private static speakSeq = 0;
 
   /**
-   * Silently trigger background download of offline language models (Hindi, Marathi, English)
+   * Silently probe offline language models (Hindi, Marathi, English) on startup.
    * Designed specifically for rural field workers so they never have to manually configure settings.
    */
   static async initializeOfflineSpeech(): Promise<void> {
-    // Downloads only models that are actually missing (no repeated system dialogs).
-    await prefetchLanguagePacks().catch(() => {});
+    await prefetchLanguagePacks().catch(() => { });
   }
 
   static async speak(
@@ -25,8 +92,10 @@ export class SpeechEngine {
     onEnd?: () => void
   ): Promise<void> {
     if (!text || text.trim().length === 0) return;
-    this.isSpeakingNow = true;
-    if (onStart) onStart();
+    const seq = ++this.speakSeq;
+    const norm = normLocale(lang);
+    const targetLang = norm.startsWith('mr') ? 'mr-IN' : norm.startsWith('en') ? 'en-IN' : 'hi-IN';
+    clearVoiceNotice();
 
     if (Platform.OS === 'web') {
       if (
@@ -35,103 +104,122 @@ export class SpeechEngine {
         typeof (window as any).SpeechSynthesisUtterance !== 'undefined'
       ) {
         window.speechSynthesis.cancel();
-
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = lang;
-        utterance.rate = rate;
-
-        try {
-          const voices = window.speechSynthesis.getVoices();
-          const baseLang = lang.split('-')[0].toLowerCase();
-          const matchingVoice = voices.find(
-            (v) =>
-              v.lang.toLowerCase().startsWith(baseLang) ||
-              v.lang.toLowerCase() === lang.toLowerCase()
-          );
-          if (matchingVoice) {
-            utterance.voice = matchingVoice;
-          }
-        } catch (e) {
-          // Continue with default OS voice
+        const voices = await getWebVoicesAsync();
+        if (seq !== this.speakSeq) {
+          onEnd?.();
+          return;
         }
 
+        const matchingVoice = selectWebVoice(voices, targetLang);
+        if (!matchingVoice) {
+          const reason = voices.length === 0 ? 'unknown' : 'missing';
+          const notice = getTtsUnavailableMessage(targetLang, reason);
+          emitVoiceNotice(notice.title, notice.message, 'amber', false);
+          this.isSpeakingNow = false;
+          this.currentUtterance = null;
+          onEnd?.();
+          return;
+        }
+
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = matchingVoice.lang || targetLang;
+        utterance.voice = matchingVoice;
+        utterance.rate = rate;
         this.currentUtterance = utterance;
+        this.isSpeakingNow = true;
+        onStart?.();
 
         utterance.onstart = () => {
+          if (seq !== this.speakSeq) return;
           this.isSpeakingNow = true;
-          if (onStart) onStart();
+          onStart?.();
         };
 
         utterance.onend = () => {
-          this.isSpeakingNow = false;
-          this.currentUtterance = null;
-          if (onEnd) onEnd();
+          if (seq === this.speakSeq) {
+            this.isSpeakingNow = false;
+            this.currentUtterance = null;
+          }
+          onEnd?.();
         };
 
         utterance.onerror = () => {
-          this.isSpeakingNow = false;
-          this.currentUtterance = null;
-          if (onEnd) onEnd();
+          if (seq === this.speakSeq) {
+            this.isSpeakingNow = false;
+            this.currentUtterance = null;
+          }
+          onEnd?.();
         };
 
         window.speechSynthesis.speak(utterance);
         return;
       }
-    } else {
-      // Native Android & iOS via expo-speech. The Hindi/Marathi voice must be installed
-      // first; otherwise the engine reads Devanagari with a foreign voice or stays silent.
-      try {
-        const pack = await ensureTtsVoice(lang);
-        if (pack.status === 'missing') {
-          const code = lang.toLowerCase();
-          const mr = code.startsWith('mr');
-          const en = code.startsWith('en');
-          Alert.alert(
-            mr ? 'आवाज डाउनलोड करा' : en ? 'Download voice' : 'आवाज़ डाउनलोड करें',
-            mr
-              ? 'मराठी आवाज फोनमध्ये नाही. सेटिंगमध्ये "मराठी" आवाज डाउनलोड करा, मग पुन्हा ऐका.'
-              : en
-              ? 'English voice is not installed. Download the "English (India)" voice in settings, then listen again.'
-              : 'हिंदी आवाज़ फ़ोन में नहीं है। सेटिंग में "हिंदी" आवाज़ डाउनलोड करें, फिर दोबारा सुनें।'
-          );
-          refreshVoiceCache();
-          this.isSpeakingNow = false;
-          if (onEnd) onEnd();
-          return;
-        }
-        await Speech.stop();
-        Speech.speak(text, {
-          language: lang,
-          ...(pack.voice ? { voice: pack.voice } : {}),
-          pitch: 1.0,
-          rate: rate,
-          onStart: () => {
-            this.isSpeakingNow = true;
-            if (onStart) onStart();
-          },
-          onDone: () => {
-            this.isSpeakingNow = false;
-            if (onEnd) onEnd();
-          },
-          onError: () => {
-            this.isSpeakingNow = false;
-            if (onEnd) onEnd();
-          },
-        });
-        return;
-      } catch (err) {
-        console.warn('Expo speech invocation note:', err);
-      }
+
+      const notice = getTtsUnavailableMessage(targetLang, 'missing');
+      emitVoiceNotice(notice.title, notice.message, 'amber', false);
+      this.isSpeakingNow = false;
+      onEnd?.();
+      return;
     }
 
-    // Fallback timer if platform TTS is unavailable
-    setTimeout(() => {
+    // Native Android & iOS via expo-speech. Do not silently play an unrelated or unverified voice.
+    try {
+      const pack = await ensureTtsVoice(targetLang);
+      if (seq !== this.speakSeq) {
+        onEnd?.();
+        return;
+      }
+      if (pack.status !== 'ready') {
+        const reason = pack.status === 'unknown' ? 'unknown' : 'missing';
+        const notice = getTtsUnavailableMessage(targetLang, reason);
+        emitVoiceNotice(notice.title, notice.message, 'amber', true);
+        refreshVoiceCache();
+        this.isSpeakingNow = false;
+        onEnd?.();
+        return;
+      }
+      await Speech.stop();
+      if (seq !== this.speakSeq) {
+        onEnd?.();
+        return;
+      }
+      this.isSpeakingNow = true;
+      onStart?.();
+      Speech.speak(text, {
+        language: targetLang,
+        ...(pack.voice ? { voice: pack.voice } : {}),
+        pitch: 1.0,
+        rate: rate,
+        onStart: () => {
+          if (seq !== this.speakSeq) return;
+          this.isSpeakingNow = true;
+          onStart?.();
+        },
+        onDone: () => {
+          if (seq === this.speakSeq) this.isSpeakingNow = false;
+          onEnd?.();
+        },
+        onStopped: () => {
+          if (seq === this.speakSeq) this.isSpeakingNow = false;
+          onEnd?.();
+        },
+        onError: () => {
+          if (seq === this.speakSeq) this.isSpeakingNow = false;
+          onEnd?.();
+        },
+      });
+      return;
+    } catch (err) {
+      console.warn('Expo speech invocation note:', err);
+      const notice = getTtsUnavailableMessage(targetLang, 'unknown');
+      emitVoiceNotice(notice.title, notice.message, 'amber', true);
       this.isSpeakingNow = false;
-      if (onEnd) onEnd();
-    }, 2500);
+      onEnd?.();
+    }
   }
 
   static stop(): void {
+    this.speakSeq++;
     this.isSpeakingNow = false;
     this.currentUtterance = null;
 
@@ -142,7 +230,7 @@ export class SpeechEngine {
     } else {
       try {
         Speech.stop();
-      } catch (e) {}
+      } catch { }
     }
   }
 

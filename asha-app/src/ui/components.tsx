@@ -409,14 +409,17 @@ export const Field: React.FC<{
   voice?: VoiceKind;
 }> = ({ label, value, onChangeText, keyboardType, error, helper, maxLength, placeholder, multiline, autoFocus, right, voice }) => {
   const tr = useTr();
-  const [vs, setVs] = useState<VoiceState>({ listening: false, partial: null, notUnderstood: false });
+  const [vs, setVs] = useState<VoiceState>({ listening: false, partial: null, notUnderstood: false, error: null });
   const voiceLine = vs.listening
     ? vs.partial
       ? `${tr('सुन रहे हैं', 'ऐकत आहे', 'Listening')}: ${vs.partial}`
       : tr('बोलिए…', 'बोला…', 'Speak…')
+    : vs.error
+    ? vs.error
     : vs.notUnderstood
     ? tr('समझ नहीं आया, फिर से बोलें', 'समजले नाही, पुन्हा बोला', 'Didn\'t catch that, please speak again')
     : null;
+  const voiceIsErr = (vs.notUnderstood || Boolean(vs.error)) && !vs.listening;
   return (
     <View style={styles.field}>
       <Text style={text.label}>{label}</Text>
@@ -445,7 +448,7 @@ export const Field: React.FC<{
         ) : null}
       </View>
       {voiceLine ? (
-        <Text style={[text.caption, vs.notUnderstood && !vs.listening ? styles.errorText : null]} accessibilityLiveRegion="polite">
+        <Text style={[text.caption, voiceIsErr ? styles.errorText : null]} accessibilityLiveRegion="polite">
           {voiceLine}
         </Text>
       ) : error ? (

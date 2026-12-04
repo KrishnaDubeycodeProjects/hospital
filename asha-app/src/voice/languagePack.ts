@@ -198,21 +198,33 @@ export async function ensureSttModel(locale: string): Promise<PackStatus> {
 const ttsVoice = new Map<string, string | null>(); // locale -> voice identifier
 let ttsInstallPrompted = false;
 
-/** Best installed TTS voice for the locale (offline `-local` voices first), or null. */
-async function findTtsVoice(locale: string): Promise<string | null | undefined> {
+const pickBestTtsVoice = (list: Speech.Voice[]): Speech.Voice | undefined =>
+  list.find((v) => /local/i.test(v.identifier || '')) ||
+  list.find((v) => !/network/i.test(v.identifier || '')) ||
+  list[0];
+
+/** Best installed TTS voice for the locale (exact locale match + offline `-local` first), or null. */
+export async function findTtsVoice(locale: string): Promise<string | null | undefined> {
   const key = norm(locale);
+  const base = baseOf(key);
+  if (base !== 'en' && base !== 'mr' && base !== 'hi') return null;
+
   if (ttsVoice.has(key) && ttsVoice.get(key)) return ttsVoice.get(key);
   let voices: Speech.Voice[] = [];
   try {
     voices = await Speech.getAvailableVoicesAsync();
+    if (!voices || voices.length === 0) {
+      await new Promise((r) => setTimeout(r, 150));
+      voices = await Speech.getAvailableVoicesAsync();
+    }
   } catch {
     return undefined;
   }
   if (!voices || voices.length === 0) return undefined;
-  const base = baseOf(key);
-  const matches = voices.filter((v) => v.language && (norm(v.language) === key || baseOf(v.language) === base));
-  const local = matches.find((v) => /local/i.test(v.identifier || '')) || matches.find((v) => !/network/i.test(v.identifier || ''));
-  const chosen = (local || matches[0])?.identifier ?? null;
+
+  const exactMatches = voices.filter((v) => v.language && norm(v.language) === key);
+  const baseMatches = voices.filter((v) => v.language && norm(v.language) !== key && baseOf(v.language) === base);
+  const chosen = (pickBestTtsVoice(exactMatches) || pickBestTtsVoice(baseMatches))?.identifier ?? null;
   ttsVoice.set(key, chosen);
   return chosen;
 }

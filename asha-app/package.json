@@ -10,7 +10,8 @@
     "web": "expo start --web",
     "deploy": "eas build --platform android --profile preview --non-interactive --no-wait",
     "deploy:prod": "eas build --platform android --profile production --non-interactive --no-wait",
-    "build:apk": "eas build --platform android --profile preview --non-interactive --no-wait"
+    "build:apk": "eas build --platform android --profile preview --non-interactive --no-wait",
+    "test:voice": "node --test __tests__/voiceRegression.test.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~4.0.1",
