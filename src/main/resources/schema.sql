@@ -716,3 +716,58 @@ CREATE TABLE IF NOT EXISTS cho_officers (
   is_active     BOOLEAN DEFAULT TRUE,
   created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Subtask #5: CHO initiatives, audio instructions, structured visit logs & attendance/OD
+ALTER TABLE nhm_broadcasts ADD COLUMN IF NOT EXISTS initiative_type VARCHAR(30) DEFAULT 'BROADCAST';
+ALTER TABLE nhm_broadcasts ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE nhm_broadcasts ADD COLUMN IF NOT EXISTS end_date DATE;
+ALTER TABLE nhm_broadcasts ADD COLUMN IF NOT EXISTS target_buildings JSONB;
+ALTER TABLE nhm_broadcasts ADD COLUMN IF NOT EXISTS assigned_ashas JSONB;
+ALTER TABLE nhm_broadcasts ADD COLUMN IF NOT EXISTS has_voice_note BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE nhm_broadcasts ADD COLUMN IF NOT EXISTS audio_duration_sec INT;
+
+CREATE TABLE IF NOT EXISTS nhm_broadcast_audio (
+  broadcast_id INT PRIMARY KEY REFERENCES nhm_broadcasts(id),
+  content_type VARCHAR(64) NOT NULL,
+  file_size    INT NOT NULL,
+  duration_sec INT,
+  audio_data   BYTEA NOT NULL,
+  created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS visit_logs (
+  id                SERIAL PRIMARY KEY,
+  offline_id        VARCHAR(64),
+  asha_worker_phone VARCHAR(50) NOT NULL,
+  family_unit_id    INT,
+  family_member_id  INT,
+  broadcast_id      INT,
+  building_name     VARCHAR(100),
+  wing              VARCHAR(50),
+  floor             VARCHAR(20),
+  flat_unit_number  VARCHAR(50),
+  start_time        TIMESTAMP,
+  end_time          TIMESTAMP,
+  duration_mins     INT,
+  visit_status      VARCHAR(30) NOT NULL,
+  outcome           VARCHAR(100),
+  notes             TEXT,
+  visit_date        DATE NOT NULL DEFAULT CURRENT_DATE,
+  created_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vl_offline ON visit_logs (offline_id) WHERE offline_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_vl_asha_date ON visit_logs (asha_worker_phone, visit_date);
+CREATE INDEX IF NOT EXISTS idx_vl_family ON visit_logs (family_unit_id);
+
+CREATE TABLE IF NOT EXISTS worker_attendance (
+  id                SERIAL PRIMARY KEY,
+  asha_worker_phone VARCHAR(20) NOT NULL,
+  attendance_date   DATE NOT NULL,
+  status            VARCHAR(20) NOT NULL DEFAULT 'PRESENT',
+  source            VARCHAR(10) NOT NULL DEFAULT 'AUTO',
+  marked_by         VARCHAR(50),
+  marked_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  note              TEXT,
+  UNIQUE (asha_worker_phone, attendance_date)
+);
+

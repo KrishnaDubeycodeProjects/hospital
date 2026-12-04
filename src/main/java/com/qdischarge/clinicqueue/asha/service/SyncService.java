@@ -10,6 +10,7 @@ import com.qdischarge.clinicqueue.asha.dto.SurveyTemplateDto;
 import com.qdischarge.clinicqueue.asha.dto.SyncDownloadResponse;
 import com.qdischarge.clinicqueue.asha.dto.SyncRecordResult;
 import com.qdischarge.clinicqueue.asha.dto.SyncUploadRequest;
+import com.qdischarge.clinicqueue.asha.dto.VisitLogDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -22,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -69,6 +72,14 @@ public class SyncService {
     private static final Pattern SERVER_ID = Pattern.compile("^\\d{1,9}$");
     private static final Pattern INT_LIKE = Pattern.compile("^\\d{1,9}(\\.0+)?$");
     private static final Set<String> CATEGORIES = Set.of("PREGNANCY", "CHILD", "DISEASE", "GENERAL");
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+    private static final Map<String, String> VISIT_STATUS_CANONICAL = Map.of(
+            "completed", "Completed",
+            "house locked", "House Locked",
+            "follow-up needed", "Follow-up Needed",
+            "followup needed", "Follow-up Needed",
+            "not available", "Not Available"
+    );
 
     private static final String PHONE_MATCH = "(asha_worker_phone = :ashaPhone OR asha_worker_phone = :rawPhone)";
     private static final String F_PHONE_MATCH = "(f.asha_worker_phone = :ashaPhone OR f.asha_worker_phone = :rawPhone)";
@@ -116,7 +127,22 @@ public class SyncService {
             "CREATE TABLE IF NOT EXISTS clinicqueue.cho_officers (" +
                 "id SERIAL PRIMARY KEY, phone VARCHAR(50) NOT NULL UNIQUE, name VARCHAR(100), " +
                 "block_name VARCHAR(200), district_name VARCHAR(200), is_active BOOLEAN DEFAULT TRUE, " +
-                "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+                "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE IF NOT EXISTS clinicqueue.visit_logs (" +
+                "id SERIAL PRIMARY KEY, offline_id VARCHAR(64), asha_worker_phone VARCHAR(50) NOT NULL, " +
+                "family_unit_id INT, family_member_id INT, broadcast_id INT, " +
+                "building_name VARCHAR(100), wing VARCHAR(50), floor VARCHAR(20), flat_unit_number VARCHAR(50), " +
+                "start_time TIMESTAMP, end_time TIMESTAMP, duration_mins INT, " +
+                "visit_status VARCHAR(30) NOT NULL, outcome VARCHAR(100), notes TEXT, " +
+                "visit_date DATE NOT NULL DEFAULT CURRENT_DATE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_vl_offline ON clinicqueue.visit_logs (offline_id) WHERE offline_id IS NOT NULL",
+            "CREATE INDEX IF NOT EXISTS idx_vl_asha_date ON clinicqueue.visit_logs (asha_worker_phone, visit_date)",
+            "CREATE INDEX IF NOT EXISTS idx_vl_family ON clinicqueue.visit_logs (family_unit_id)",
+            "CREATE TABLE IF NOT EXISTS clinicqueue.worker_attendance (" +
+                "id SERIAL PRIMARY KEY, asha_worker_phone VARCHAR(20) NOT NULL, attendance_date DATE NOT NULL, " +
+                "status VARCHAR(20) NOT NULL DEFAULT 'PRESENT', source VARCHAR(10) NOT NULL DEFAULT 'AUTO', " +
+                "marked_by VARCHAR(50), marked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, note TEXT, " +
+                "UNIQUE (asha_worker_phone, attendance_date))"
         };
         boolean allOk = true;
         for (String statement : ddl) {
@@ -283,6 +309,8 @@ public class SyncService {
             results.add(guarded("FOLLOW_UP", rec, () -> upsertFollowUp(rec, ashaPhone, rawPhone)));
         for (Map<String, Object> rec : nz(request.getMeetings()))
             results.add(guarded("MEETING", rec, () -> upsertMeeting(rec, ashaPhone)));
+        for (Map<String, Object> rec : nz(request.getVisitLogs()))
+            results.add(guarded("VISIT_LOG", rec, () -> upsertVisitLog(rec, ashaPhone, rawPhone)));
         for (Map<String, Object> rec : nz(request.getDeletedFamilies()))
             results.add(guarded("DELETE_FAMILY", rec, () -> deleteFamily(rec, ashaPhone, rawPhone)));
         for (Map<String, Object> rec : nz(request.getDeletedMembers()))
@@ -570,6 +598,125 @@ public class SyncService {
         return SyncRecordResult.accepted(outboxId, uuid, "MEETING", saved.get(0), null);
     }
 
+    private static Instant parseInstant(Object raw) {
+        String s = str(raw);
+        if (s == null) return null;
+        try {
+            return Instant.parse(s);
+        } catch (Exception ignored) {
+            try {
+                return Timestamp.valueOf(s).toInstant();
+            } catch (Exception ignored2) {
+                return null;
+            }
+        }
+    }
+
+    private SyncRecordResult upsertVisitLog(Map<String, Object> rec, String ashaPhone, String rawPhone) {
+        String outboxId = str(rec.get("outboxId"));
+        String offlineId = truncate(firstNonNull(str(rec.get("clientUuid")), str(rec.get("offlineId"))), 64);
+        if (offlineId == null) return SyncRecordResult.rejected(outboxId, null, "VISIT_LOG", "MISSING_ID", false);
+
+        String rawStatus = str(rec.get("visitStatus"));
+        String canonicalStatus = rawStatus == null ? null : VISIT_STATUS_CANONICAL.get(rawStatus.toLowerCase());
+        if (canonicalStatus == null) {
+            return SyncRecordResult.rejected(outboxId, offlineId, "VISIT_LOG", "INVALID_VISIT_STATUS", false);
+        }
+
+        String famRef = firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId")));
+        Integer seqHint = strictInt(rec.get("sequentialNumber"));
+        Integer famId = null;
+        if (famRef != null || seqHint != null) {
+            famId = resolveFamilyId(famRef, seqHint, ashaPhone, rawPhone);
+            if (famId == null) {
+                return SyncRecordResult.rejected(outboxId, offlineId, "VISIT_LOG", "FAMILY_NOT_FOUND", true);
+            }
+        }
+
+        String memRef = firstNonNull(str(rec.get("memberClientUuid")), str(rec.get("familyMemberId")));
+        Integer memId = memRef != null ? resolveMemberId(memRef, famId, str(rec.get("memberName")), ashaPhone, rawPhone) : null;
+        Integer broadcastId = strictInt(rec.get("broadcastId"));
+
+        Instant now = Instant.now();
+        Instant startInst = parseInstant(rec.get("startTime"));
+        Instant endInst = parseInstant(rec.get("endTime"));
+        if (startInst == null) startInst = endInst != null ? endInst : now;
+        if (endInst == null) endInst = now;
+        Integer explicitDur = strictInt(rec.get("durationMins"));
+        int durationMins = explicitDur != null ? Math.max(0, explicitDur)
+                : (int) Math.max(0, ChronoUnit.MINUTES.between(startInst, endInst));
+
+        String visitDate = firstNonNull(isoDate(rec.get("visitDate")), startInst.atZone(IST).toLocalDate().toString());
+        Timestamp startTs = Timestamp.from(startInst);
+        Timestamp endTs = Timestamp.from(endInst);
+
+        MapSqlParameterSource params = new MapSqlParameterSource("oid", offlineId)
+                .addValue("ashaPhone", ashaPhone)
+                .addValue("fid", famId)
+                .addValue("mid", memId)
+                .addValue("bid", broadcastId)
+                .addValue("bldg", truncate(str(rec.get("buildingName")), 100))
+                .addValue("wing", truncate(str(rec.get("wing")), 50))
+                .addValue("floor", truncate(str(rec.get("floor")), 20))
+                .addValue("flat", truncate(str(rec.get("flatUnitNumber")), 50))
+                .addValue("startTs", startTs)
+                .addValue("endTs", endTs)
+                .addValue("dur", durationMins)
+                .addValue("status", canonicalStatus)
+                .addValue("outcome", truncate(str(rec.get("outcome")), 100))
+                .addValue("notes", str(rec.get("notes")))
+                .addValue("vDate", visitDate);
+
+        List<Integer> inserted = ids(
+                "INSERT INTO clinicqueue.visit_logs " +
+                        "(offline_id, asha_worker_phone, family_unit_id, family_member_id, broadcast_id, " +
+                        " building_name, wing, floor, flat_unit_number, start_time, end_time, duration_mins, " +
+                        " visit_status, outcome, notes, visit_date, created_at) " +
+                        "VALUES (:oid, :ashaPhone, :fid, :mid, :bid, :bldg, :wing, :floor, :flat, " +
+                        " :startTs, :endTs, :dur, :status, :outcome, :notes, CAST(:vDate AS date), NOW()) " +
+                        "ON CONFLICT (offline_id) DO NOTHING RETURNING id",
+                params);
+
+        Integer savedId;
+        if (inserted.isEmpty()) {
+            String caller10 = ChoReferralService.lastTenDigits(ashaPhone);
+            List<Map<String, Object>> existing = jdbcTemplate.queryForList(
+                    "SELECT id, RIGHT(regexp_replace(COALESCE(asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) AS w10 " +
+                            "FROM clinicqueue.visit_logs WHERE offline_id = :oid",
+                    new MapSqlParameterSource("oid", offlineId));
+            if (existing.isEmpty()) {
+                return SyncRecordResult.rejected(outboxId, offlineId, "VISIT_LOG", "CONFLICT", true);
+            }
+            Object owner10 = existing.get(0).get("w10");
+            if (owner10 != null && !caller10.isEmpty() && !caller10.equals(owner10.toString())) {
+                return SyncRecordResult.rejected(outboxId, offlineId, "VISIT_LOG", "OWNED_BY_OTHER_WORKER", false);
+            }
+            savedId = ((Number) existing.get(0).get("id")).intValue();
+        } else {
+            savedId = inserted.get(0);
+        }
+
+        String w10 = ChoReferralService.lastTenDigits(ashaPhone);
+        if (w10.isEmpty()) w10 = rawPhone;
+        if (w10 != null && !w10.isEmpty()) {
+            jdbcTemplate.update(
+                    "INSERT INTO clinicqueue.worker_attendance (asha_worker_phone, attendance_date, status, source, marked_by, marked_at) " +
+                            "VALUES (:w10, CAST(:vDate AS date), 'PRESENT', 'AUTO', 'SYSTEM_VISIT_LOG', NOW()) " +
+                            "ON CONFLICT (asha_worker_phone, attendance_date) DO UPDATE SET " +
+                            "status = CASE WHEN clinicqueue.worker_attendance.source = 'MANUAL' THEN clinicqueue.worker_attendance.status ELSE 'PRESENT' END, " +
+                            "marked_at = CASE WHEN clinicqueue.worker_attendance.source = 'MANUAL' THEN clinicqueue.worker_attendance.marked_at ELSE NOW() END",
+                    new MapSqlParameterSource("w10", w10).addValue("vDate", visitDate));
+        }
+
+        if (famId != null && "Completed".equals(canonicalStatus)) {
+            jdbcTemplate.update(
+                    "UPDATE clinicqueue.family_units SET last_visited_at = COALESCE(:endTs, NOW()), updated_at = NOW() WHERE id = :fid",
+                    new MapSqlParameterSource("fid", famId).addValue("endTs", endTs));
+        }
+
+        return SyncRecordResult.accepted(outboxId, offlineId, "VISIT_LOG", savedId, null);
+    }
+
     private SyncRecordResult deleteFamily(Map<String, Object> rec, String ashaPhone, String rawPhone) {
         String outboxId = str(rec.get("outboxId"));
         String uuid = str(rec.get("clientUuid"));
@@ -734,6 +881,39 @@ public class SyncService {
             return dto;
         });
         response.setFollowUps(followUps);
+
+        String w10 = ChoReferralService.lastTenDigits(ashaPhone);
+        String visitSql = "SELECT * FROM clinicqueue.visit_logs " +
+                "WHERE (asha_worker_phone = :ashaPhone OR asha_worker_phone = :rawPhone " +
+                "   OR RIGHT(regexp_replace(COALESCE(asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :w10) " +
+                "  AND visit_date >= CURRENT_DATE - 30 " +
+                "ORDER BY COALESCE(end_time, created_at) DESC LIMIT 500";
+        List<VisitLogDto> visitLogs = jdbcTemplate.query(visitSql,
+                scoped(ashaPhone, rawPhone).addValue("w10", w10), (rs, rn) -> {
+                    VisitLogDto dto = new VisitLogDto();
+                    dto.setId(rs.getInt("id"));
+                    dto.setOfflineId(rs.getString("offline_id"));
+                    dto.setFamilyUnitId(rs.getObject("family_unit_id", Integer.class));
+                    dto.setFamilyMemberId(rs.getObject("family_member_id", Integer.class));
+                    dto.setBroadcastId(rs.getObject("broadcast_id", Integer.class));
+                    dto.setBuildingName(rs.getString("building_name"));
+                    dto.setWing(rs.getString("wing"));
+                    dto.setFloor(rs.getString("floor"));
+                    dto.setFlatUnitNumber(rs.getString("flat_unit_number"));
+                    Timestamp st = rs.getTimestamp("start_time");
+                    Timestamp et = rs.getTimestamp("end_time");
+                    dto.setStartTime(st != null ? st.toInstant().toString() : null);
+                    dto.setEndTime(et != null ? et.toInstant().toString() : null);
+                    dto.setDurationMins(rs.getObject("duration_mins", Integer.class));
+                    dto.setVisitStatus(rs.getString("visit_status"));
+                    dto.setOutcome(rs.getString("outcome"));
+                    dto.setNotes(rs.getString("notes"));
+                    if (rs.getDate("visit_date") != null) {
+                        dto.setVisitDate(rs.getDate("visit_date").toLocalDate().toString());
+                    }
+                    return dto;
+                });
+        response.setVisitLogs(visitLogs);
 
         response.setServerTimestamp(Instant.now().toString());
         return response;

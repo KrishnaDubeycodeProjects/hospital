@@ -32,6 +32,9 @@ public class SyncUploadRequest {
     /** ASHA meeting records (VHSNC / Gram Sabha) keyed by clientUuid */
     private List<Map<String, Object>> meetings;
 
+    /** Structured home/flat visit logs (Subtask #5) keyed by clientUuid / offlineId */
+    private List<Map<String, Object>> visitLogs;
+
     /**
      * Sync contract v2 tombstones: each entry carries outboxId, clientUuid, optional serverId
      * and (families) sequentialNumber, so deletes bind to the exact record.
