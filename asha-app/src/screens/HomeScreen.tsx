@@ -48,9 +48,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigateToSync,
   onNavigateToFamilyDetail,
 }) => {
-  const { families, members, surveys, updateChildVaccine, childVaccinations, outbox, pendingSyncCount } = useOfflineData();
+  const { families, members, surveys, visitLogs, updateChildVaccine, childVaccinations, outbox, pendingSyncCount } = useOfflineData();
   const { t } = useLanguage();
   const tr = useTr();
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const completedTodayFamilyIds = new Set(
+    visitLogs
+      .filter((v) => v.visitDate === todayIso && v.visitStatus === 'Completed' && v.familyUnitId)
+      .map((v) => String(v.familyUnitId))
+  );
 
   const [activeSection, setActiveSection] = useState<MainSection>('All');
   const [viewMode, setViewMode] = useState<'grid' | 'dueList' | 'families'>('grid');
@@ -76,13 +83,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       const hasDisease = famMembers.some((m) => m.hasChronicCondition || m.isNcdPatient) || fam.hasDisease;
 
       let status: HouseholdDot['status'] = (fam.status as HouseholdDot['status']) || 'noData';
-      if (fam.visitIntervalDays === 7) status = '7days';
-      else if (fam.visitIntervalDays === 15) status = '15days';
-      else if (fam.visitIntervalDays === 30) status = '30days';
+      if (fam.status === 'visited' || completedTodayFamilyIds.has(String(fam.id))) status = 'visited';
       else if (fam.status === '7days') status = '7days';
       else if (fam.status === '15days') status = '15days';
       else if (fam.status === '30days') status = '30days';
-      else if (fam.status === 'visited') status = 'visited';
+      else if (fam.visitIntervalDays === 7) status = '7days';
+      else if (fam.visitIntervalDays === 15) status = '15days';
+      else if (fam.visitIntervalDays === 30) status = '30days';
       else if (fam.status === 'noData') status = 'noData';
 
       // Check if family has beneficiaries matching active activity switch

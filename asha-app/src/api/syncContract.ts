@@ -189,6 +189,8 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
   const vaxByChild = new Map(ledger.vaccinations.map((v) => [v.childMemberId, v]));
   const famSeq = (familyId?: string) =>
     familyId && famById.get(familyId)?.sequentialNumber != null ? famById.get(familyId)!.sequentialNumber : undefined;
+  const famServerId = (familyId?: string) =>
+    familyId && famById.get(familyId)?.serverId != null ? famById.get(familyId)!.serverId : undefined;
 
   const body: UploadBody = {
     contractVersion: 2,
@@ -240,6 +242,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           ...base,
           clientUuid: p.id,
           familyClientUuid: p.familyUnitId,
+          familyServerId: famServerId(p.familyUnitId) ?? null,
           familySequentialNumber: famSeq(p.familyUnitId) ?? null,
           name: p.name || null,
           relationship: p.relationship || null,
@@ -276,6 +279,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           ...base,
           offlineId: String(p.id || item.id).slice(0, 50),
           familyClientUuid: p.familyUnitId,
+          familyServerId: famServerId(p.familyUnitId) ?? null,
           familySequentialNumber: famSeq(p.familyUnitId) ?? null,
           memberClientUuid: p.familyMemberId,
           memberName: member?.name || p.answers?.memberName || null,
@@ -292,6 +296,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           ...base,
           offlineId: String(item.id).slice(0, 50),
           familyClientUuid: familyId || null,
+          familyServerId: famServerId(familyId) ?? null,
           familySequentialNumber: famSeq(familyId) ?? null,
           memberClientUuid: p.childMemberId,
           memberName: p.childName || child?.name || vaxByChild.get(p.childMemberId)?.childName || null,
@@ -319,6 +324,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           ...(serverId != null ? { serverId } : {}),
           status: p.isCompleted ? 'COMPLETED' : 'PENDING',
           familyClientUuid: familyId || null,
+          familyServerId: famServerId(familyId) ?? null,
           familySequentialNumber: famSeq(familyId) ?? null,
           memberClientUuid: p.familyMemberId || task?.familyMemberId || null,
           memberName: task?.name || null,
@@ -335,6 +341,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           offlineId: String(p.id || item.id).slice(0, 50),
           status: 'PENDING',
           familyClientUuid: p.familyUnitId || null,
+          familyServerId: famServerId(p.familyUnitId) ?? null,
           familySequentialNumber: famSeq(p.familyUnitId) ?? null,
           memberClientUuid: p.familyMemberId || null,
           memberName: p.name || null,
@@ -382,6 +389,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           clientUuid: p.id || item.id,
           offlineId: p.id || item.id,
           familyClientUuid: famId,
+          familyServerId: famServerId(famId ?? undefined) ?? null,
           sequentialNumber: famSeq(famId) ?? null,
           memberClientUuid: p.familyMemberId || null,
           broadcastId: p.broadcastId ?? null,

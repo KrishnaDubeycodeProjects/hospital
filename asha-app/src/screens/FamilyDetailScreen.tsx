@@ -19,7 +19,7 @@ import {
   validateWing,
 } from '../services/formValidation';
 import { validateMemberInput } from '../services/syncValidation';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Linking } from 'react-native';
 import {
   Plus,
@@ -46,7 +46,7 @@ import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
 import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { formatTileLabel } from '../services/locationHeatmap';
-import { ChildVaccinationRecord, FamilyMember } from '../types/storage';
+import { ChildVaccinationRecord, FamilyMember, VisitStatus } from '../types/storage';
 import {
   AppBar,
   Button,
@@ -96,7 +96,7 @@ const toneOfStatus = (s?: string): Tone =>
 
 export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo, familyName, onBack, onSelectMember }) => {
   const tr = useTr();
-  const { families, members, childVaccinations, addMember, updateFamily, markFamilyVisited, deleteMember, deleteFamily } = useOfflineData();
+  const { families, members, childVaccinations, visitLogs, addMember, updateFamily, markFamilyVisited, deleteMember, deleteFamily } = useOfflineData();
 
   const currentFamily =
     families.find((f) => String(f.houseNumber) === String(houseNo)) ||
@@ -431,6 +431,46 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
   const status = currentFamily?.status;
   const statusTone = tonePalette(toneOfStatus(status));
   const visited = status === 'visited';
+  const latestVisitLog = useMemo(() => {
+    if (!currentFamily) return null;
+    return (
+      visitLogs
+        .filter((v) => String(v.familyUnitId) === String(currentFamily.id))
+        .slice()
+        .sort((a, b) => String(b.endTime || b.createdAt).localeCompare(String(a.endTime || a.createdAt)))[0] || null
+    );
+  }, [visitLogs, currentFamily]);
+  const visitStatusDisplay = (vs: VisitStatus): { tone: Tone; label: string } => {
+    switch (vs) {
+      case 'Completed':
+        return { tone: 'green', label: tr('Completed', 'पूर्ण') };
+      case 'House Locked':
+        return { tone: 'amber', label: tr('House Locked', 'घर बंद') };
+      case 'Follow-up Needed':
+        return { tone: 'red', label: tr('Follow-up Needed', 'पाठपुरावा') };
+      case 'Not Available':
+        return { tone: 'amber', label: tr('Not Available', 'उपलब्ध नाही') };
+      default:
+        return { tone: 'neutral', label: vs };
+    }
+  };
+  const visitOutcomeDisplay = (outcome?: string): string | null => {
+    if (!outcome) return null;
+    switch (outcome) {
+      case 'Routine Visit':
+        return tr('Routine Visit', 'नियमित भेट');
+      case 'Drive Completed':
+        return tr('Drive Completed', 'मोहीम पूर्ण');
+      case 'Survey Completed':
+        return tr('Survey Completed', 'सर्वेक्षण पूर्ण');
+      case 'Counseling Given':
+        return tr('Counseling Given', 'समुपदेशन');
+      case 'House Locked':
+        return tr('House Locked', 'घर बंद');
+      default:
+        return outcome;
+    }
+  };
   const urgent = status === '7days' || !!currentFamily?.nextVisitDate?.includes('Missed Referral');
   const headPhone = currentFamily?.primaryPhone;
 
@@ -512,9 +552,21 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
               <Text style={[text.caption, tabularNum]} numberOfLines={1}>
                 {[currentFamily?.villageName, `${familyMembers.length} ${tr('Members', 'सदस्य')}`].filter(Boolean).join(' • ')}
               </Text>
-              {status ? (
+              {status || latestVisitLog ? (
                 <View style={styles.pillRow}>
-                  <StatusBadge type={status} />
+                  {status ? <StatusBadge type={status} /> : null}
+                  {latestVisitLog ? (() => {
+                    const meta = visitStatusDisplay(latestVisitLog.visitStatus);
+                    const outcomeLabel = visitOutcomeDisplay(latestVisitLog.outcome);
+                    const label = [
+                      meta.label,
+                      outcomeLabel && outcomeLabel !== meta.label ? outcomeLabel : null,
+                      latestVisitLog.visitDate || null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                    return <StatusPill tone={meta.tone} label={label} />;
+                  })() : null}
                 </View>
               ) : null}
             </View>

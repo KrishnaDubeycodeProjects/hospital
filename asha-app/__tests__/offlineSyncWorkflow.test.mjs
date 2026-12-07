@@ -757,3 +757,107 @@ test('SyncApi marks SEND_TO_ANM 422 as FAILED (no retry loop) and 401 as require
     globalThis.fetch = origFetch;
   }
 });
+
+test('Log Visit sync preserves visited status, reconciles remoteVisitLogs, guards cho: followUpId, and sends familyServerId', async () => {
+  const disk = new Map();
+  const rt = loadAppRuntime(disk);
+  const { OfflineStorageService, setStorageWorkerPhone } = rt.loadTsModule('src/storage/OfflineStorageService.ts');
+  const { buildUploadPayload } = rt.loadTsModule('src/api/syncContract.ts');
+
+  setStorageWorkerPhone('9876543211');
+  const fam = await OfflineStorageService.saveFamily({
+    serverId: 777,
+    houseNumber: '205',
+    headName: 'Kadam Family',
+    primaryPhone: '9876500111',
+    villageName: 'Ward 2',
+    sequentialNumber: 205,
+    visitIntervalDays: 7,
+    nextVisitDate: '2026-12-01',
+    ashaWorkerPhone: '9876543211',
+    status: '7days',
+    totalMembers: 0,
+    hasPregnancy: false,
+    hasDisease: false,
+    hasChild: false,
+  });
+
+  // Retiring initial UPDATE/CREATE_FAMILY as SYNCED
+  const initOutbox = await OfflineStorageService.getOutbox();
+  await OfflineStorageService.markOutboxSynced(initOutbox.map((o) => o.id));
+
+  // Save a CHO sector referral task and log Completed visit against it -> must NOT enqueue COMPLETE_FOLLOWUP
+  await OfflineStorageService.mergeChoSectorReferrals([
+    { id: 99, patientName: 'Kadam Patient', title: 'BP Check', status: 'PENDING_CHO' },
+  ]);
+
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const doneLog = await OfflineStorageService.saveVisitLog({
+    familyUnitId: fam.id,
+    followUpId: 'cho:99',
+    buildingName: 'Gokuldham',
+    wing: 'B',
+    floor: '2',
+    flatUnitNumber: '205',
+    startTime: now.toISOString(),
+    durationMins: 8,
+    visitStatus: 'Completed',
+    outcome: 'Routine Visit',
+  });
+
+  const pendingAfterLog = await OfflineStorageService.getPendingOutbox();
+  assert.equal(pendingAfterLog.some((o) => o.action === 'COMPLETE_FOLLOWUP'), false, 'cho: sector task must not queue COMPLETE_FOLLOWUP');
+  const built = buildUploadPayload(pendingAfterLog, { families: [fam], members: [], followUps: [], vaccinations: [] });
+  assert.equal(built.body.visitLogs[0].familyServerId, 777);
+
+  // Mark LOG_VISIT SYNCED, then simulate server download returning fam (still interval=7) + same visitLog with serverId
+  await OfflineStorageService.markOutboxSynced(pendingAfterLog.map((o) => o.id));
+  await OfflineStorageService.mergeRemoteLedger(
+    [{
+      id: 777,
+      clientUuid: fam.id,
+      headName: 'Kadam Family',
+      houseNumber: '205',
+      visitIntervalDays: 7,
+      nextVisitDate: '2026-12-14',
+      lastVisitedAt: now.toISOString(),
+    }],
+    [],
+    [],
+    [],
+    [{
+      id: 888,
+      offlineId: doneLog.id,
+      familyUnitId: 777,
+      visitStatus: 'Completed',
+      outcome: 'Routine Visit',
+      visitDate: todayIso,
+      durationMins: 8,
+    }]
+  );
+
+  const syncedFam = (await OfflineStorageService.getFamilies()).find((f) => f.id === fam.id);
+  assert.equal(syncedFam.status, 'visited', 'visited status must survive mergeRemoteLedger even when visitIntervalDays is 7');
+  assert.equal(syncedFam.visitIntervalDays, 7);
+
+  const syncedLogs = await OfflineStorageService.getVisitLogs();
+  const reconciled = syncedLogs.find((v) => v.id === doneLog.id);
+  assert.equal(reconciled.serverId, 888, 'Existing local VisitLog must be reconciled with remote serverId');
+  assert.equal(reconciled.visitStatus, 'Completed');
+
+  // Fresh second device: only remote family + today Completed visitLog -> status must be 'visited'
+  const disk2 = new Map();
+  const rt2 = loadAppRuntime(disk2);
+  const s2 = rt2.loadTsModule('src/storage/OfflineStorageService.ts');
+  s2.setStorageWorkerPhone('9876543211');
+  await s2.OfflineStorageService.mergeRemoteLedger(
+    [{ id: 778, clientUuid: 'fam-fresh-1', headName: 'Patel', houseNumber: '12', visitIntervalDays: 15 }],
+    [],
+    [],
+    [],
+    [{ id: 889, offlineId: 'vl-fresh-1', familyUnitId: 778, visitStatus: 'Completed', visitDate: todayIso, durationMins: 5 }]
+  );
+  const freshFam = (await s2.OfflineStorageService.getFamilies()).find((f) => f.id === 'fam-fresh-1');
+  assert.equal(freshFam.status, 'visited', 'Cross-device download with today Completed visitLog must show visited');
+});

@@ -1203,7 +1203,7 @@ class OfflineStorageServiceImpl {
       }
     }
 
-    if (input.visitStatus === 'Completed' && input.followUpId) {
+    if (input.visitStatus === 'Completed' && input.followUpId && !input.followUpId.startsWith(CHO_SECTOR_PREFIX)) {
       const followUps = await this.getFollowUps();
       const target = followUps.find((t) => t.id === input.followUpId);
       if (target && !target.isCompleted) {
@@ -1457,6 +1457,9 @@ class OfflineStorageServiceImpl {
       f => !delFamSet.has(String(f.id)) && !(f.serverId != null && delFamSet.has(String(f.serverId)))
     );
 
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
     let mergedFamCount = 0;
     for (const remFam of remoteFamilies) {
       if (delFamSet.has(String(remFam.id)) || (remFam.clientUuid && delFamSet.has(String(remFam.clientUuid)))) {
@@ -1476,6 +1479,17 @@ class OfflineStorageServiceImpl {
              ))
       );
 
+      const intervalDays = [7, 15, 30].includes(Number(remFam.visitIntervalDays))
+        ? (Number(remFam.visitIntervalDays) as 7 | 15 | 30)
+        : null;
+      const intervalStatus: FamilyUnit['status'] =
+        intervalDays === 7 ? '7days' : intervalDays === 15 ? '15days' : intervalDays === 30 ? '30days' : 'noData';
+      const remLastVisitedDay = remFam.lastVisitedAt ? String(remFam.lastVisitedAt).slice(0, 10) : '';
+      const remNextVisitDay = remFam.nextVisitDate ? String(remFam.nextVisitDate).slice(0, 10) : '';
+      const remLooksVisited = Boolean(
+        remFam.lastVisitedAt && (remLastVisitedDay === todayIso || (remNextVisitDay && remNextVisitDay > todayIso))
+      );
+
       const mappedFamily: FamilyUnit = {
         id: remKey || generateUUID(),
         serverId: remFam.id != null ? Number(remFam.id) : undefined,
@@ -1488,11 +1502,11 @@ class OfflineStorageServiceImpl {
         wing: remFam.wing ? String(remFam.wing) : undefined,
         floor: remFam.floor ? String(remFam.floor) : undefined,
         flatUnitNumber: remFam.flatUnitNumber ? String(remFam.flatUnitNumber) : undefined,
-        visitIntervalDays: [7, 15, 30].includes(Number(remFam.visitIntervalDays)) ? (Number(remFam.visitIntervalDays) as 7 | 15 | 30) : null,
+        visitIntervalDays: intervalDays,
         nextVisitDate: remFam.nextVisitDate || '',
         lastVisitedAt: remFam.lastVisitedAt || null,
         ashaWorkerPhone: currentWorkerPhone,
-        status: (remFam.visitIntervalDays === 7 ? '7days' : remFam.visitIntervalDays === 15 ? '15days' : remFam.visitIntervalDays === 30 ? '30days' : 'noData') as any,
+        status: remLooksVisited ? 'visited' : intervalStatus,
         totalMembers: remFam.totalMembers || 0,
         hasPregnancy: Boolean(remFam.hasPregnancy),
         hasDisease: Boolean(remFam.hasDisease),
@@ -1517,6 +1531,13 @@ class OfflineStorageServiceImpl {
             flatUnitNumber: resolveAddressField(remFam, 'flatUnitNumber', local.flatUnitNumber, true),
           };
         } else {
+          const effectiveLastVisited = mappedFamily.lastVisitedAt ?? local.lastVisitedAt;
+          const effectiveNextVisit = mappedFamily.nextVisitDate || local.nextVisitDate;
+          const effectiveNextDay = effectiveNextVisit ? String(effectiveNextVisit).slice(0, 10) : '';
+          const preserveLocalVisited =
+            local.status === 'visited' &&
+            Boolean(effectiveLastVisited) &&
+            (!effectiveNextDay || effectiveNextDay > todayIso || String(effectiveLastVisited).slice(0, 10) === todayIso);
           activeFamilies[existingIdx] = {
             ...local,
             ...mappedFamily,
@@ -1530,7 +1551,11 @@ class OfflineStorageServiceImpl {
             visitIntervalDays: mappedFamily.visitIntervalDays ?? local.visitIntervalDays,
             nextVisitDate: mappedFamily.nextVisitDate || local.nextVisitDate,
             lastVisitedAt: mappedFamily.lastVisitedAt ?? local.lastVisitedAt,
-            status: mappedFamily.visitIntervalDays ? mappedFamily.status : local.status,
+            status: preserveLocalVisited
+              ? 'visited'
+              : mappedFamily.visitIntervalDays
+              ? intervalStatus
+              : local.status,
             buildingName: resolveAddressField(remFam, 'buildingName', local.buildingName, false),
             wing: resolveAddressField(remFam, 'wing', local.wing, false),
             floor: resolveAddressField(remFam, 'floor', local.floor, false),
@@ -1643,44 +1668,107 @@ class OfflineStorageServiceImpl {
     }
     await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(activeFamilies));
 
+    let mergedVisitLogs = await this.getVisitLogs();
     if (Array.isArray(remoteVisitLogs) && remoteVisitLogs.length > 0) {
-      const localLogs = await this.getVisitLogs();
-      const byId = new Map(localLogs.map((v) => [v.id, v]));
+      const famById = new Map<string, FamilyUnit>();
+      const famByServerId = new Map<string, FamilyUnit>();
+      for (const f of activeFamilies) {
+        famById.set(String(f.id), f);
+        if (f.serverId != null) famByServerId.set(String(f.serverId), f);
+      }
+      const memById = new Map<string, FamilyMember>();
+      const memByServerId = new Map<string, FamilyMember>();
+      for (const m of activeMembers) {
+        memById.set(String(m.id), m);
+        if (m.serverId != null) memByServerId.set(String(m.serverId), m);
+      }
+
+      const byId = new Map<string, VisitLog>(mergedVisitLogs.map((v) => [v.id, v]));
       for (const rv of remoteVisitLogs) {
         const oid = rv.offlineId ? String(rv.offlineId) : rv.id != null ? `srv-${rv.id}` : null;
-        if (!oid || byId.has(oid)) continue;
+        if (!oid) continue;
+        const existing = byId.get(oid);
         const matchedFam =
-          rv.familyUnitId != null
-            ? activeFamilies.find((f) => f.serverId != null && String(f.serverId) === String(rv.familyUnitId))
-            : undefined;
+          (rv.familyClientUuid && famById.get(String(rv.familyClientUuid))) ||
+          (rv.familyUnitId != null && famByServerId.get(String(rv.familyUnitId))) ||
+          (rv.familyUnitId != null && famById.get(String(rv.familyUnitId))) ||
+          undefined;
         const matchedMem =
-          rv.familyMemberId != null
-            ? activeMembers.find((m) => m.serverId != null && String(m.serverId) === String(rv.familyMemberId))
-            : undefined;
+          (rv.memberClientUuid && memById.get(String(rv.memberClientUuid))) ||
+          (rv.familyMemberId != null && memByServerId.get(String(rv.familyMemberId))) ||
+          (rv.familyMemberId != null && memById.get(String(rv.familyMemberId))) ||
+          undefined;
+        const startTime = rv.startTime || existing?.startTime || new Date().toISOString();
+        const endTime = rv.endTime || rv.startTime || existing?.endTime || startTime;
+        const visitDate = rv.visitDate || String(startTime).slice(0, 10) || existing?.visitDate || '';
+
         byId.set(oid, {
           id: oid,
-          serverId: rv.id != null ? Number(rv.id) : undefined,
-          familyUnitId: matchedFam?.id || (rv.familyUnitId != null ? String(rv.familyUnitId) : undefined),
-          familyMemberId: matchedMem?.id || (rv.familyMemberId != null ? String(rv.familyMemberId) : undefined),
-          broadcastId: rv.broadcastId != null ? Number(rv.broadcastId) : undefined,
-          buildingName: rv.buildingName || undefined,
-          wing: rv.wing || undefined,
-          floor: rv.floor || undefined,
-          flatUnitNumber: rv.flatUnitNumber || undefined,
-          startTime: rv.startTime || new Date().toISOString(),
-          endTime: rv.endTime || rv.startTime || new Date().toISOString(),
-          durationMins: Number(rv.durationMins) || 0,
-          visitStatus: rv.visitStatus || 'Completed',
-          outcome: rv.outcome || undefined,
-          notes: rv.notes || undefined,
-          visitDate: rv.visitDate || String(rv.startTime || '').slice(0, 10),
-          createdAt: rv.startTime || new Date().toISOString(),
+          serverId: rv.id != null ? Number(rv.id) : existing?.serverId,
+          familyUnitId:
+            matchedFam?.id ||
+            existing?.familyUnitId ||
+            (rv.familyUnitId != null ? String(rv.familyUnitId) : undefined),
+          familyMemberId:
+            matchedMem?.id ||
+            existing?.familyMemberId ||
+            (rv.familyMemberId != null ? String(rv.familyMemberId) : undefined),
+          broadcastId: rv.broadcastId != null ? Number(rv.broadcastId) : existing?.broadcastId,
+          buildingName: rv.buildingName || existing?.buildingName || undefined,
+          wing: rv.wing || existing?.wing || undefined,
+          floor: rv.floor || existing?.floor || undefined,
+          flatUnitNumber: rv.flatUnitNumber || existing?.flatUnitNumber || undefined,
+          startTime,
+          endTime,
+          durationMins: rv.durationMins != null ? Number(rv.durationMins) : existing?.durationMins || 0,
+          visitStatus: (rv.visitStatus || existing?.visitStatus || 'Completed') as VisitStatus,
+          outcome: rv.outcome ?? existing?.outcome ?? undefined,
+          notes: rv.notes ?? existing?.notes ?? undefined,
+          visitDate,
+          createdAt: rv.startTime || existing?.createdAt || new Date().toISOString(),
         });
       }
-      await AsyncStorage.setItem(
-        STORAGE_KEYS.VISIT_LOGS,
-        JSON.stringify(Array.from(byId.values()).sort((a, b) => String(b.endTime).localeCompare(String(a.endTime))))
+      mergedVisitLogs = Array.from(byId.values()).sort((a, b) =>
+        String(b.endTime).localeCompare(String(a.endTime))
       );
+      await AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(mergedVisitLogs));
+    }
+
+    // Reconcile household status when a Completed visit log exists for today
+    const completedTodayEndByFam = new Map<string, string>();
+    for (const v of mergedVisitLogs) {
+      if (v.visitStatus === 'Completed' && v.visitDate === todayIso && v.familyUnitId) {
+        const key = String(v.familyUnitId);
+        const prev = completedTodayEndByFam.get(key);
+        const end = v.endTime || v.createdAt;
+        if (!prev || String(end) > String(prev)) {
+          completedTodayEndByFam.set(key, end);
+        }
+      }
+    }
+    if (completedTodayEndByFam.size > 0) {
+      let famStatusChanged = false;
+      for (let i = 0; i < activeFamilies.length; i++) {
+        const fam = activeFamilies[i];
+        const hasUnresolvedLocalChanges =
+          unresolvedFamilyIds.has(String(fam.id)) ||
+          (fam.serverId != null && unresolvedFamilyServerIds.has(String(fam.serverId)));
+        if (hasUnresolvedLocalChanges) continue;
+        const completedEnd = completedTodayEndByFam.get(String(fam.id));
+        if (completedEnd) {
+          if (fam.status !== 'visited' || !fam.lastVisitedAt) {
+            activeFamilies[i] = {
+              ...fam,
+              status: 'visited',
+              lastVisitedAt: fam.lastVisitedAt || completedEnd,
+            };
+            famStatusChanged = true;
+          }
+        }
+      }
+      if (famStatusChanged) {
+        await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(activeFamilies));
+      }
     }
 
     return { mergedFamilies: mergedFamCount, mergedMembers: mergedMemCount };

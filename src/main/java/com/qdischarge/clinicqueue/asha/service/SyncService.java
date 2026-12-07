@@ -255,6 +255,25 @@ public class SyncService {
         return null;
     }
 
+    private Integer resolveFamilyIdByServerId(Integer serverId, String clientUuidToBind, String ashaPhone, String rawPhone) {
+        if (serverId == null) return null;
+        List<Integer> found = ids(
+                "SELECT id FROM clinicqueue.family_units WHERE id = :id AND " + PHONE_MATCH + " AND " + NOT_DELETED,
+                scoped(ashaPhone, rawPhone).addValue("id", serverId));
+        if (!found.isEmpty()) {
+            if (clientUuidToBind != null && !isServerId(clientUuidToBind)) {
+                bindClientUuid("family_units", found.get(0), clientUuidToBind);
+            }
+            return found.get(0);
+        }
+        return null;
+    }
+
+    private Integer resolveFamilyIdWithServer(String ref, Integer serverId, Integer seqHint, String ashaPhone, String rawPhone) {
+        Integer found = resolveFamilyId(ref, seqHint, ashaPhone, rawPhone);
+        return found != null ? found : resolveFamilyIdByServerId(serverId, ref, ashaPhone, rawPhone);
+    }
+
     /**
      * Resolves a member reference (numeric server id or client_uuid) within the ASHA's families.
      * A legacy member (no client_uuid) is adopted by exact name within the resolved family.
@@ -493,7 +512,7 @@ public class SyncService {
         String outboxId = str(rec.get("outboxId"));
         String uuid = str(rec.get("clientUuid"));
         String famRef = firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId")));
-        Integer famId = resolveFamilyId(famRef, strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone);
+        Integer famId = resolveFamilyIdWithServer(famRef, strictInt(rec.get("familyServerId")), strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone);
         if (famId == null) return SyncRecordResult.rejected(outboxId, uuid, "MEMBER", "FAMILY_NOT_FOUND", true);
 
         String name = truncate(str(rec.get("name")), 100);
@@ -552,8 +571,8 @@ public class SyncService {
         String offlineId = truncate(firstNonNull(str(rec.get("offlineId")), str(rec.get("clientUuid"))), 50);
         if (offlineId == null) return SyncRecordResult.rejected(outboxId, null, "SURVEY", "MISSING_ID", false);
 
-        Integer famId = resolveFamilyId(firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId"))),
-                strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone);
+        Integer famId = resolveFamilyIdWithServer(firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId"))),
+                strictInt(rec.get("familyServerId")), strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone);
         if (famId == null) return SyncRecordResult.rejected(outboxId, offlineId, "SURVEY", "FAMILY_NOT_FOUND", true);
 
         Integer memId = resolveMemberId(firstNonNull(str(rec.get("memberClientUuid")), str(rec.get("familyMemberId"))),
@@ -604,8 +623,8 @@ public class SyncService {
         if (!updated.isEmpty()) return SyncRecordResult.accepted(outboxId, offlineId, "FOLLOW_UP", updated.get(0), null);
 
         // 2. New task — must bind to a real family member of this ASHA.
-        Integer famId = resolveFamilyId(firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId"))),
-                strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone);
+        Integer famId = resolveFamilyIdWithServer(firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId"))),
+                strictInt(rec.get("familyServerId")), strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone);
         if (famId == null) return SyncRecordResult.rejected(outboxId, offlineId, "FOLLOW_UP", "FAMILY_NOT_FOUND", true);
         Integer memId = resolveMemberId(firstNonNull(str(rec.get("memberClientUuid")), str(rec.get("familyMemberId"))),
                 famId, str(rec.get("memberName")), ashaPhone, rawPhone);
@@ -678,10 +697,11 @@ public class SyncService {
         }
 
         String famRef = firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId")));
+        Integer famServerId = strictInt(rec.get("familyServerId"));
         Integer seqHint = strictInt(rec.get("sequentialNumber"));
         Integer famId = null;
-        if (famRef != null || seqHint != null) {
-            famId = resolveFamilyId(famRef, seqHint, ashaPhone, rawPhone);
+        if (famRef != null || seqHint != null || famServerId != null) {
+            famId = resolveFamilyIdWithServer(famRef, famServerId, seqHint, ashaPhone, rawPhone);
             if (famId == null) {
                 return SyncRecordResult.rejected(outboxId, offlineId, "VISIT_LOG", "FAMILY_NOT_FOUND", true);
             }
@@ -764,8 +784,13 @@ public class SyncService {
 
         if (famId != null && "Completed".equals(canonicalStatus)) {
             jdbcTemplate.update(
-                    "UPDATE clinicqueue.family_units SET last_visited_at = COALESCE(:endTs, NOW()), updated_at = NOW() WHERE id = :fid",
-                    new MapSqlParameterSource("fid", famId).addValue("endTs", endTs));
+                    "UPDATE clinicqueue.family_units SET last_visited_at = COALESCE(:endTs, NOW()), " +
+                            "next_visit_date = CASE WHEN visit_interval_days IS NOT NULL AND visit_interval_days > 0 " +
+                            "THEN CAST(:vDate AS date) + visit_interval_days ELSE next_visit_date END, " +
+                            "updated_at = NOW() WHERE id = :fid",
+                    new MapSqlParameterSource("fid", famId)
+                            .addValue("endTs", endTs)
+                            .addValue("vDate", visitDate));
         }
 
         return SyncRecordResult.accepted(outboxId, offlineId, "VISIT_LOG", savedId, null);
@@ -815,11 +840,25 @@ public class SyncService {
         }
     }
 
+    private Timestamp queryDbWatermark() {
+        try {
+            List<Timestamp> rows = jdbcTemplate.query(
+                    "SELECT (NOW() - INTERVAL '5 seconds') AS wm",
+                    new MapSqlParameterSource(),
+                    (rs, rn) -> rs.getTimestamp(1));
+            return rows.isEmpty() ? null : rows.get(0);
+        } catch (Exception e) {
+            log.warn("Could not query DB sync watermark; falling back to JVM clock: {}", e.getMessage());
+            return null;
+        }
+    }
+
     public SyncDownloadResponse download(String ashaPhone, String since) {
         ensureSyncSchema();
         SyncDownloadResponse response = new SyncDownloadResponse();
         Timestamp sinceTime = parseSinceTimestamp(since);
-        Instant syncWatermark = Instant.now().minusSeconds(5);
+        Timestamp watermarkTs = queryDbWatermark();
+        Instant syncWatermark = watermarkTs != null ? watermarkTs.toInstant() : Instant.now().minusSeconds(5);
         boolean isDelta = sinceTime.getTime() > 0;
 
         String rawPhone = rawPhoneOf(ashaPhone);

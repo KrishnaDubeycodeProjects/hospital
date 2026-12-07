@@ -239,4 +239,38 @@ class SyncServiceContractTest {
         assertEquals(321, p.getValue("serverId"));
         assertEquals("9876543210", p.getValue("w10"));
     }
+
+    @Test
+    void upsertVisitLogUsesFamilyServerIdFallbackAdvancesNextVisitDateAndDownloadQueriesDbWatermark() {
+        when(jdbc.query(contains("WHERE id = :id AND"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(44));
+        when(jdbc.query(contains("INSERT INTO clinicqueue.visit_logs"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(901));
+
+        SyncUploadRequest req = new SyncUploadRequest();
+        req.setVisitLogs(List.of(Map.of(
+                "outboxId", "ob-vl-srv",
+                "clientUuid", "vl-uuid-srv",
+                "familyClientUuid", "legacy-unmapped-uuid",
+                "familyServerId", 44,
+                "visitStatus", "Completed",
+                "visitDate", "2026-12-07")));
+
+        SyncRecordResult r = results(service.upload("9876543210", req)).get(0);
+        assertEquals(SyncRecordResult.ACCEPTED, r.status());
+        assertEquals(901, r.serverId());
+
+        ArgumentCaptor<String> updates = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, atLeastOnce()).update(updates.capture(), any(SqlParameterSource.class));
+        assertTrue(updates.getAllValues().stream().anyMatch(s ->
+                s.contains("UPDATE clinicqueue.family_units SET last_visited_at")
+                        && s.contains("next_visit_date = CASE WHEN visit_interval_days IS NOT NULL")),
+                "Completed visit should advance next_visit_date when visit_interval_days is set");
+
+        Timestamp dbWm = Timestamp.from(java.time.Instant.parse("2026-12-07T11:30:00Z"));
+        when(jdbc.query(contains("SELECT (NOW() - INTERVAL '5 seconds') AS wm"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(dbWm));
+        SyncDownloadResponse dl = service.download("9876543210", null);
+        assertEquals("2026-12-07T11:30:00Z", dl.getServerTimestamp());
+    }
 }
