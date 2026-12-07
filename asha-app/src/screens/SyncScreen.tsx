@@ -71,7 +71,7 @@ export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
         label={tr('Send now', 'आता पाठवा')}
         icon={RefreshCw}
         loading={isSyncing || busy}
-        disabled={!isOnline}
+        disabled={isSyncing || busy}
         onPress={() => run(triggerSync)}
       />
       {!isOnline ? (

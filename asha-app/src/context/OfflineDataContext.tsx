@@ -156,11 +156,12 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const languageRef = useRef(language);
   languageRef.current = language;
 
-  // Synchronize storage partition & clear auth-pause whenever active worker or token changes
+  // Synchronize storage partition & reset online edge detector whenever active worker or token changes
   useEffect(() => {
     if (user?.phone) {
       setStorageWorkerPhone(user.phone);
     }
+    prevOnlineRef.current = false;
     authBlockedRef.current = false;
     SyncApi.resetBackoff();
   }, [user?.phone, token]);
@@ -297,12 +298,16 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         const online = await SyncApi.pingServer();
         setIsOnline(online);
 
-        if (online && !authBlockedRef.current && !SyncApi.isSyncInFlight() && !SyncApi.isBackoffActive()) {
-          // When transition from offline -> online OR when online with pending outbox records
-          const pendingItems = await OfflineStorageService.getPendingOutbox();
+        const activeDigits = user?.phone ? user.phone.replace(/[^0-9]/g, '').slice(-10) : '';
+        if (online && activeDigits.length === 10 && !authBlockedRef.current && !SyncApi.isSyncInFlight() && !SyncApi.isBackoffActive()) {
+          // When transition from offline/login -> online OR when online with pending outbox records OR empty local cache
+          const [pendingItems, localFamilies] = await Promise.all([
+            OfflineStorageService.getPendingOutbox(),
+            OfflineStorageService.getFamilies(),
+          ]);
           const hasPending = pendingItems.length > 0;
-          if (!prevOnlineRef.current || hasPending) {
-            console.log(`🌐 Online connection active (${pendingItems.length} pending records). Auto-synchronizing with cloud...`);
+          if (!prevOnlineRef.current || hasPending || localFamilies.length === 0) {
+            console.log(`🌐 Online connection active (${pendingItems.length} pending, ${localFamilies.length} families). Auto-synchronizing with cloud...`);
             await autoSync(true);
           }
           prevOnlineRef.current = true;

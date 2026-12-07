@@ -160,9 +160,9 @@ let resyncQueued = false;
 let consecutiveFailures = 0;
 let nextAttemptAt = 0;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
-const UPLOAD_DOWNLOAD_TIMEOUT_MS = 30000;
-const ANM_CHO_TIMEOUT_MS = 10000;
-const PING_TIMEOUT_MS = 10000;
+const UPLOAD_DOWNLOAD_TIMEOUT_MS = 45000;
+const ANM_CHO_TIMEOUT_MS = 18000;
+const PING_TIMEOUT_MS = 15000;
 
 async function fetchWithTimeout(
   url: string,
@@ -682,8 +682,11 @@ export class SyncApi {
       let newReferralsCount = 0;
       let downloadAuthRejected = false;
       try {
-        const lastSync = await OfflineStorageService.getLastSyncTimestamp();
-        const sinceParam = lastSync || '1970-01-01T00:00:00Z';
+        const [lastSync, localFamilies] = await Promise.all([
+          OfflineStorageService.getLastSyncTimestamp(),
+          OfflineStorageService.getFamilies(),
+        ]);
+        const sinceParam = localFamilies.length > 0 && lastSync ? lastSync : '1970-01-01T00:00:00Z';
         const downloadRes = await fetchWithTimeout(
           `${BACKEND_BASE_URL}/api/sync/download?since=${encodeURIComponent(sinceParam)}`,
           {
