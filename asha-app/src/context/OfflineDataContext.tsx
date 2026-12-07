@@ -181,7 +181,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
    * are never uploaded/downloaded under a placeholder phone.
    */
   const runSync = useCallback(
-    async (force: boolean): Promise<SyncResult> => {
+    async (force: boolean, skipPing: boolean = false): Promise<SyncResult> => {
       const cleanPhone = user?.phone ? user.phone.replace(/[^0-9]/g, '').slice(-10) : '';
       if (cleanPhone.length !== 10) {
         return {
@@ -191,12 +191,21 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
           syncedCount: 0,
         };
       }
+      if (!force && SyncApi.isBackoffActive()) {
+        return SyncApi.syncOutbox(cleanPhone, 'CHILD_VAX', {
+          lang: languageRef.current,
+          force: false,
+          role: user?.role,
+          skipPing,
+        });
+      }
       setIsSyncing(true);
       try {
         const result = await SyncApi.syncOutbox(cleanPhone, 'CHILD_VAX', {
           lang: languageRef.current,
           force,
           role: user?.role,
+          skipPing,
         });
         setLastSyncResult(result);
         await refreshData();
@@ -209,9 +218,9 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   // Manual sync (header button, Send Data screen) — always attempts immediately.
-  const triggerSync = useCallback(() => runSync(true), [runSync]);
+  const triggerSync = useCallback(() => runSync(true, false), [runSync]);
   // Automatic sync (heartbeat, reconnect, after local writes) — respects backoff.
-  const autoSync = useCallback(() => runSync(false), [runSync]);
+  const autoSync = useCallback((skipPing: boolean = false) => runSync(false, skipPing), [runSync]);
 
   // Helper to immediately push changes to the cloud if internet connectivity is available
   const syncIfOnline = useCallback(async () => {
@@ -221,7 +230,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       const online = await SyncApi.pingServer();
       setIsOnline(online);
       if (online) {
-        await autoSync();
+        await autoSync(true);
       }
     } catch (e) {
       console.warn('Sync check failed:', e);
@@ -242,15 +251,18 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         const online = await SyncApi.pingServer();
         setIsOnline(online);
 
-        // When transition from offline -> online OR when online with pending outbox records
-        const pendingItems = await OfflineStorageService.getPendingOutbox();
-        const hasPending = pendingItems.length > 0;
-
-        if (online && (!prevOnlineRef.current || hasPending) && !SyncApi.isSyncInFlight()) {
-          console.log(`🌐 Online connection active (${pendingItems.length} pending records). Auto-synchronizing with cloud...`);
-          await autoSync();
+        if (online && !SyncApi.isSyncInFlight() && !SyncApi.isBackoffActive()) {
+          // When transition from offline -> online OR when online with pending outbox records
+          const pendingItems = await OfflineStorageService.getPendingOutbox();
+          const hasPending = pendingItems.length > 0;
+          if (!prevOnlineRef.current || hasPending) {
+            console.log(`🌐 Online connection active (${pendingItems.length} pending records). Auto-synchronizing with cloud...`);
+            await autoSync(true);
+          }
+          prevOnlineRef.current = true;
+        } else if (!online) {
+          prevOnlineRef.current = false;
         }
-        prevOnlineRef.current = online;
       } catch (err) {
         setIsOnline(false);
       } finally {

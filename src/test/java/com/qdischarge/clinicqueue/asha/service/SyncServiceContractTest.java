@@ -1,17 +1,20 @@
 package com.qdischarge.clinicqueue.asha.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.qdischarge.clinicqueue.asha.dto.SyncDownloadResponse;
 import com.qdischarge.clinicqueue.asha.dto.SyncRecordResult;
 import com.qdischarge.clinicqueue.asha.dto.SyncUploadRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
+import java.sql.Timestamp;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -112,5 +115,97 @@ class SyncServiceContractTest {
         assertEquals(SyncRecordResult.ACCEPTED, r.status());
         assertEquals("NOT_ON_SERVER", r.reason());
         verify(jdbc, never()).update(contains("is_deleted = TRUE"), any(SqlParameterSource.class));
+    }
+
+    @Test
+    void downloadFallsBackToEpochOnMalformedSinceAndPreservesPhoneMatch() {
+        SyncDownloadResponse res = service.download("9876543210", "not-a-valid-timestamp");
+        assertNotNull(res.getServerTimestamp());
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc, atLeastOnce()).query(sql.capture(), params.capture(), any(RowMapper.class));
+
+        String familiesSql = sql.getAllValues().stream()
+                .filter(s -> s.contains("FROM clinicqueue.family_units"))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(familiesSql.contains("asha_worker_phone = :ashaPhone"), familiesSql);
+        assertFalse(familiesSql.contains("COALESCE(updated_at, created_at) >= :since"),
+                "Epoch fallback should perform full download without delta filter");
+
+        int idx = sql.getAllValues().indexOf(familiesSql);
+        MapSqlParameterSource p = (MapSqlParameterSource) params.getAllValues().get(idx);
+        assertEquals(new Timestamp(0), p.getValue("since"));
+    }
+
+    @Test
+    void downloadAppliesDeltaFiltersWhenValidSinceProvided() {
+        SyncDownloadResponse res = service.download("9876543210", "2026-12-01T00:00:00Z");
+        assertNotNull(res.getServerTimestamp());
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, atLeastOnce()).query(sql.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+
+        List<String> queries = sql.getAllValues();
+        assertTrue(queries.stream().anyMatch(s -> s.contains("FROM clinicqueue.family_units")
+                && s.contains("asha_worker_phone = :ashaPhone")
+                && s.contains("COALESCE(updated_at, created_at) >= :since")));
+        assertTrue(queries.stream().anyMatch(s -> s.contains("FROM clinicqueue.family_members")
+                && s.contains("COALESCE(m.updated_at, m.created_at) >= :since")));
+        assertTrue(queries.stream().anyMatch(s -> s.contains("FROM clinicqueue.follow_up_tasks")
+                && s.contains("COALESCE(t.cho_approved_at, t.completed_at, t.created_at) >= :since")));
+        assertTrue(queries.stream().anyMatch(s -> s.contains("FROM clinicqueue.visit_logs")
+                && s.contains("created_at >= :since")));
+    }
+
+    @Test
+    void upsertFamilyRecoversOwnedClientUuidConflictOnInsert() {
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_units"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenThrow(new DuplicateKeyException("idx_fu_client_uuid"));
+        when(jdbc.queryForList(contains("WHERE client_uuid = :uuid"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("id", 42, "asha_worker_phone", "9876543210")));
+
+        SyncUploadRequest req = new SyncUploadRequest();
+        req.setFamilies(List.of(Map.of(
+                "outboxId", "ob-race-1",
+                "clientUuid", "fam-race-uuid",
+                "headName", "Ramesh",
+                "houseNumber", "12")));
+
+        SyncRecordResult r = results(service.upload("9876543210", req)).get(0);
+        assertEquals(SyncRecordResult.ACCEPTED, r.status());
+        assertEquals(42, r.serverId());
+        verify(jdbc).update(contains("UPDATE clinicqueue.family_units SET head_name"), any(SqlParameterSource.class));
+    }
+
+    @Test
+    void upsertFamilyRejectsClientUuidOwnedByAnotherWorkerAndPhoneCollision() {
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_units"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenThrow(new DuplicateKeyException("duplicate"));
+        when(jdbc.queryForList(contains("WHERE client_uuid = :uuid"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("id", 99, "asha_worker_phone", "9999999999")))
+                .thenReturn(Collections.emptyList());
+
+        SyncUploadRequest otherWorkerReq = new SyncUploadRequest();
+        otherWorkerReq.setFamilies(List.of(Map.of(
+                "outboxId", "ob-race-2",
+                "clientUuid", "fam-other-uuid",
+                "headName", "Sita")));
+        SyncRecordResult rOther = results(service.upload("9876543210", otherWorkerReq)).get(0);
+        assertEquals(SyncRecordResult.REJECTED, rOther.status());
+        assertEquals("OWNED_BY_OTHER_WORKER", rOther.reason());
+        assertFalse(rOther.retryable());
+
+        SyncUploadRequest phoneConflictReq = new SyncUploadRequest();
+        phoneConflictReq.setFamilies(List.of(Map.of(
+                "outboxId", "ob-phone-1",
+                "clientUuid", "fam-phone-uuid",
+                "headName", "Gita",
+                "primaryPhone", "9123456789")));
+        SyncRecordResult rPhone = results(service.upload("9876543210", phoneConflictReq)).get(0);
+        assertEquals(SyncRecordResult.REJECTED, rPhone.status());
+        assertEquals("PHONE_IN_USE", rPhone.reason());
+        assertFalse(rPhone.retryable());
     }
 }

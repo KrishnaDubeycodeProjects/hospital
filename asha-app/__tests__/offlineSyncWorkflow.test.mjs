@@ -340,3 +340,259 @@ test('Phase 8: Native Android audioRecorder supports permission check, record, F
   assert.equal(lastWrittenPath, 'file:///data/user/0/cache/nhm_broadcast_77.m4a');
   assert.equal(playedUri, 'file:///data/user/0/cache/nhm_broadcast_77.m4a');
 });
+
+test('Sync coalescing, dependency-ordered chunking, and outcome propagation', () => {
+  const disk = new Map();
+  const rt = loadAppRuntime(disk);
+  const { buildUploadPayload, buildUploadChunks, planOutcomes } = rt.loadTsModule('src/api/syncContract.ts');
+
+  const pending = [
+    { id: 'ob-f1-create', action: 'CREATE_FAMILY', status: 'PENDING', createdAt: '2026-12-07T08:00:00Z', retryCount: 0, payload: { id: 'fam-1', headName: 'Old Name', houseNumber: '1' } },
+    { id: 'ob-s1', action: 'SUBMIT_SURVEY', status: 'PENDING', createdAt: '2026-12-07T08:01:00Z', retryCount: 0, payload: { id: 'srv-1', familyUnitId: 'fam-1', familyMemberId: 'mem-1', categoryCode: 'GENERAL', answers: { q: 1 } } },
+    { id: 'ob-f1-update', action: 'UPDATE_FAMILY', status: 'PENDING', createdAt: '2026-12-07T08:02:00Z', retryCount: 0, payload: { id: 'fam-1', headName: 'Latest Name', houseNumber: '1' } },
+    { id: 'ob-s2', action: 'SUBMIT_SURVEY', status: 'PENDING', createdAt: '2026-12-07T08:03:00Z', retryCount: 0, payload: { id: 'srv-2', familyUnitId: 'fam-1', familyMemberId: 'mem-1', categoryCode: 'GENERAL', answers: { q: 2 } } },
+    { id: 'ob-m1-add', action: 'ADD_MEMBER', status: 'PENDING', createdAt: '2026-12-07T08:04:00Z', retryCount: 0, payload: { id: 'mem-del', familyUnitId: 'fam-1', name: 'Temp', relationship: 'Son' } },
+    { id: 'ob-m1-del', action: 'DELETE_MEMBER', status: 'PENDING', createdAt: '2026-12-07T08:05:00Z', retryCount: 0, payload: { id: 'mem-del', serverId: 77 } },
+    { id: 'ob-vax-1', action: 'UPDATE_CHILD_VACCINE', status: 'PENDING', createdAt: '2026-12-07T08:06:00Z', retryCount: 0, payload: { childMemberId: 'c1', vaccineName: 'BCG', status: 'Due' } },
+    { id: 'ob-vax-2', action: 'UPDATE_CHILD_VACCINE', status: 'PENDING', createdAt: '2026-12-07T08:07:00Z', retryCount: 0, payload: { childMemberId: 'c1', vaccineName: 'BCG', status: 'Given' } },
+    { id: 'ob-mtg-1', action: 'SAVE_MEETING', status: 'PENDING', createdAt: '2026-12-07T08:08:00Z', retryCount: 0, payload: { id: 'mtg-1', meetingDate: '2026-12-07', venue: 'Old' } },
+    { id: 'ob-mtg-2', action: 'SAVE_MEETING', status: 'PENDING', createdAt: '2026-12-07T08:09:00Z', retryCount: 0, payload: { id: 'mtg-1', meetingDate: '2026-12-07', venue: 'New' } },
+    { id: 'ob-flw-1', action: 'COMPLETE_FOLLOWUP', status: 'PENDING', createdAt: '2026-12-07T08:10:00Z', retryCount: 0, payload: { taskId: 't1', isCompleted: true } },
+    { id: 'ob-flw-2', action: 'COMPLETE_FOLLOWUP', status: 'PENDING', createdAt: '2026-12-07T08:11:00Z', retryCount: 0, payload: { taskId: 't1', isCompleted: false } },
+    { id: 'ob-v1', action: 'LOG_VISIT', status: 'PENDING', createdAt: '2026-12-07T08:12:00Z', retryCount: 0, payload: { id: 'vl-1', visitStatus: 'House Locked' } },
+    { id: 'ob-v2', action: 'LOG_VISIT', status: 'PENDING', createdAt: '2026-12-07T08:13:00Z', retryCount: 0, payload: { id: 'vl-2', visitStatus: 'Completed' } },
+  ];
+
+  const ledger = { families: [], members: [], followUps: [], vaccinations: [] };
+  const built = buildUploadPayload(pending, ledger);
+
+  assert.equal(built.body.families.length, 1);
+  assert.equal(built.body.families[0].headName, 'Latest Name');
+  assert.equal(built.body.members.length, 0, 'DELETE_MEMBER supersedes earlier ADD_MEMBER');
+  assert.equal(built.body.deletedMembers.length, 1);
+  assert.equal(built.body.surveys.length, 3, '2 distinct surveys + 1 coalesced vaccine update');
+  assert.equal(built.body.meetings.length, 1);
+  assert.equal(built.body.meetings[0].payload.venue, 'New');
+  assert.equal(built.body.followUps.length, 1);
+  assert.equal(built.body.followUps[0].status, 'PENDING');
+  assert.equal(built.body.visitLogs.length, 2, 'Distinct LOG_VISIT items are never coalesced');
+  assert.deepEqual(built.coalescedIds['ob-f1-update'], ['ob-f1-create']);
+  assert.deepEqual(built.coalescedIds['ob-m1-del'], ['ob-m1-add']);
+
+  // Verify outcomes propagate from representative to superseded items
+  const outcomes = planOutcomes(
+    pending,
+    built.uploadedIds,
+    {
+      results: built.uploadedIds.map((id) => ({
+        outboxId: id,
+        clientUuid: id,
+        entity: 'ANY',
+        serverId: 100,
+        status: id === 'ob-flw-2' ? 'REJECTED' : 'ACCEPTED',
+        reason: id === 'ob-flw-2' ? 'SERVER_BUSY' : null,
+        retryable: id === 'ob-flw-2',
+      })),
+    },
+    built.coalescedIds
+  );
+  const byId = new Map(outcomes.map((o) => [o.id, o]));
+  assert.equal(byId.get('ob-f1-create').outcome, 'SYNCED');
+  assert.equal(byId.get('ob-f1-update').outcome, 'SYNCED');
+  assert.equal(byId.get('ob-m1-add').outcome, 'SYNCED');
+  assert.equal(byId.get('ob-m1-del').outcome, 'SYNCED');
+  assert.equal(byId.get('ob-flw-1').outcome, 'RETRY');
+  assert.equal(byId.get('ob-flw-2').outcome, 'RETRY');
+
+  // Verify dependency-ordered chunking
+  const chunked = buildUploadChunks(pending, ledger, 3);
+  assert.ok(chunked.chunks.length >= 3);
+  assert.equal(chunked.chunks[0].body.families.length, 1, 'Families placed in first chunk');
+  assert.equal(chunked.chunks[chunked.chunks.length - 1].body.deletedMembers.length, 1, 'Deletes placed in last chunk');
+});
+
+test('Delta timestamp persistence, zombie-delete protection, member merge & outbox compaction', async () => {
+  const disk = new Map();
+  const rt = loadAppRuntime(disk);
+  const { OfflineStorageService, setStorageWorkerPhone } = rt.loadTsModule('src/storage/OfflineStorageService.ts');
+
+  setStorageWorkerPhone('9876543210');
+  assert.equal(await OfflineStorageService.getLastSyncTimestamp(), null);
+  await OfflineStorageService.setLastSyncTimestamp('2026-12-07T09:00:00Z');
+  assert.equal(await OfflineStorageService.getLastSyncTimestamp(), '2026-12-07T09:00:00Z');
+
+  // Create family & 2 members, then delete one member locally (PENDING DELETE_MEMBER in outbox)
+  const fam = await OfflineStorageService.saveFamily({
+    serverId: 800,
+    houseNumber: '10',
+    headName: 'Old Head',
+    primaryPhone: '9000000001',
+    villageName: 'V1',
+    sequentialNumber: 10,
+    visitIntervalDays: 30,
+    nextVisitDate: '2026-12-30',
+    ashaWorkerPhone: '9876543210',
+    status: '30days',
+    totalMembers: 0,
+    hasPregnancy: false,
+    hasDisease: false,
+    hasChild: false,
+  });
+  const mKeep = await OfflineStorageService.saveMember({
+    serverId: 801,
+    familyUnitId: fam.id,
+    name: 'Asha',
+    initials: 'AS',
+    relationship: 'Wife',
+    age: 25,
+    gender: 'Female',
+    isAbhaLinked: false,
+    isPregnant: false,
+    hasChronicCondition: false,
+  });
+  const mLocalDirty = await OfflineStorageService.saveMember({
+    serverId: 802,
+    familyUnitId: fam.id,
+    name: 'LocalDirtyMember',
+    initials: 'LD',
+    relationship: 'Son',
+    age: 4,
+    gender: 'Male',
+    isAbhaLinked: false,
+    isPregnant: false,
+    hasChronicCondition: false,
+  });
+  const mDeleted = await OfflineStorageService.saveMember({
+    serverId: 803,
+    familyUnitId: fam.id,
+    name: 'DeletedLocally',
+    initials: 'DL',
+    relationship: 'Daughter',
+    age: 8,
+    gender: 'Female',
+    isAbhaLinked: false,
+    isPregnant: false,
+    hasChronicCondition: false,
+  });
+  await OfflineStorageService.deleteMember(mDeleted.id);
+
+  // Mark fam & mKeep's outbox items as SYNCED so only mLocalDirty & mDeleted remain unresolved
+  const preOutbox = await OfflineStorageService.getOutbox();
+  await OfflineStorageService.applyOutboxOutcomes(
+    preOutbox
+      .filter((o) => o.payload?.id === fam.id || o.payload?.id === mKeep.id)
+      .map((o) => ({ id: o.id, outcome: 'SYNCED' }))
+  );
+
+  // Server sends updates for fam (clean), mKeep (clean), mLocalDirty (dirty locally), mDeleted (zombie), plus a visitLog
+  await OfflineStorageService.mergeRemoteLedger(
+    [{ id: 800, clientUuid: fam.id, headName: 'Server Updated Head', primaryPhone: '9000000099', villageName: 'V2', houseNumber: '10', visitIntervalDays: 7, nextVisitDate: '2026-12-14' }],
+    [
+      { id: 801, clientUuid: mKeep.id, familyUnitId: 800, familyClientUuid: fam.id, name: 'Asha', relationship: 'Wife', age: 26, isPregnant: true, expectedDeliveryDate: '2027-06-01', hasChronicCondition: true, chronicConditionType: 'BP', abhaNumber: '12-3456-7890-1234', isAbhaLinked: true, followUpReason: 'ANC' },
+      { id: 802, clientUuid: mLocalDirty.id, familyUnitId: 800, familyClientUuid: fam.id, name: 'ServerOverwriteAttempt', relationship: 'Son', age: 9 },
+      { id: 803, clientUuid: mDeleted.id, familyUnitId: 800, familyClientUuid: fam.id, name: 'DeletedLocally', relationship: 'Daughter', age: 8 },
+    ],
+    [],
+    [],
+    [{ id: 950, offlineId: 'vl-remote-950', familyUnitId: 800, familyMemberId: 801, visitStatus: 'Completed', durationMins: 12 }]
+  );
+
+  const mergedFam = (await OfflineStorageService.getFamilies()).find((f) => f.id === fam.id);
+  assert.equal(mergedFam.headName, 'Server Updated Head');
+  assert.equal(mergedFam.primaryPhone, '9000000099');
+  assert.equal(mergedFam.nextVisitDate, '2026-12-14');
+
+  const mergedMembers = await OfflineStorageService.getMembers();
+  const keptClean = mergedMembers.find((m) => m.id === mKeep.id);
+  assert.equal(keptClean.isPregnant, true);
+  assert.equal(keptClean.expectedDeliveryDate, '2027-06-01');
+  assert.equal(keptClean.hasChronicCondition, true);
+  assert.equal(keptClean.chronicConditionType, 'BP');
+  assert.equal(keptClean.abhaNumber, '12-3456-7890-1234');
+  assert.equal(keptClean.isAbhaLinked, true);
+
+  const keptDirty = mergedMembers.find((m) => m.id === mLocalDirty.id);
+  assert.equal(keptDirty.name, 'LocalDirtyMember', 'Unresolved ADD_MEMBER must not be overwritten');
+  assert.equal(mergedMembers.some((m) => m.id === mDeleted.id), false, 'Pending DELETE_MEMBER must prevent zombie resurrection');
+
+  const mergedLogs = await OfflineStorageService.getVisitLogs();
+  const remoteVl = mergedLogs.find((v) => v.id === 'vl-remote-950');
+  assert.equal(remoteVl.familyUnitId, fam.id);
+  assert.equal(remoteVl.familyMemberId, mKeep.id, 'Remote visitLog familyMemberId resolves to local member UUID');
+
+  // Outbox compaction: >30 SYNCED items capped at 30 while PENDING/FAILED are preserved
+  for (let i = 0; i < 35; i++) {
+    const item = await OfflineStorageService.addToOutbox('LOG_VISIT', { id: `vl-bulk-${i}`, visitStatus: 'Completed' });
+    await OfflineStorageService.markOutboxSynced([item.id]);
+  }
+  const compacted = await OfflineStorageService.getOutbox();
+  assert.equal(compacted.filter((o) => o.status === 'SYNCED').length, 30);
+  assert.ok(compacted.some((o) => o.status === 'PENDING'));
+
+  await OfflineStorageService.clearAllData();
+  assert.equal(await OfflineStorageService.getLastSyncTimestamp(), null);
+});
+
+test('SyncApi sends stored ?since=, skips ping when skipPing=true, and chunks uploads', async () => {
+  const disk = new Map();
+  const rt = loadAppRuntime(disk);
+  const { OfflineStorageService, setStorageWorkerPhone } = rt.loadTsModule('src/storage/OfflineStorageService.ts');
+  const { SyncApi } = rt.loadTsModule('src/api/syncApi.ts');
+
+  setStorageWorkerPhone('9876543210');
+  await OfflineStorageService.setLastSyncTimestamp('2026-12-07T08:00:00Z');
+  await OfflineStorageService.saveFamily({
+    houseNumber: '55',
+    headName: 'Chunk Family',
+    primaryPhone: '9111122222',
+    villageName: 'V5',
+    sequentialNumber: 55,
+    visitIntervalDays: 30,
+    nextVisitDate: '2026-12-30',
+    ashaWorkerPhone: '9876543210',
+    status: '30days',
+    totalMembers: 0,
+    hasPregnancy: false,
+    hasDisease: false,
+    hasChild: false,
+  });
+
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method || 'GET', body: init?.body ? JSON.parse(init.body) : null });
+    if (String(url).includes('/api/sync/upload')) {
+      const f = calls[calls.length - 1].body.families[0];
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            results: [{ outboxId: f.outboxId, clientUuid: f.clientUuid, entity: 'FAMILY', serverId: 601, status: 'ACCEPTED', reason: null, retryable: false }],
+          };
+        },
+      };
+    }
+    if (String(url).includes('/api/sync/download')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { families: [], members: [], visitLogs: [], followUps: [], serverTimestamp: '2026-12-07T09:30:00Z' };
+        },
+      };
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  };
+
+  try {
+    const res = await SyncApi.syncOutbox('9876543210', 'CHILD_VAX', { skipPing: true, force: true });
+    assert.equal(res.success, true);
+    assert.equal(calls.some((c) => c.url.includes('/actuator/health')), false, 'skipPing must avoid duplicate health ping');
+    const dlCall = calls.find((c) => c.url.includes('/api/sync/download'));
+    assert.ok(dlCall.url.includes('since=2026-12-07T08%3A00%3A00Z'));
+    assert.equal(await OfflineStorageService.getLastSyncTimestamp(), '2026-12-07T09:30:00Z');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

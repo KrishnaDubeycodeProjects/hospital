@@ -19,6 +19,7 @@ import {
 import { parseAffirmative, toIsoDate } from '../services/maternalMath';
 
 export const MAX_RETRYABLE_ATTEMPTS = 5;
+export const MAX_UPLOAD_CHUNK_SIZE = 50;
 
 export interface UploadBody {
   contractVersion: 2;
@@ -36,11 +37,20 @@ export interface BuiltUpload {
   body: UploadBody;
   /** Outbox ids included in `body` (expect one server result each). */
   uploadedIds: string[];
+  /** Superseded outbox ids keyed by their representative outbox id in `uploadedIds`. */
+  coalescedIds: Record<string, string[]>;
   /** SEND_TO_ANM items, dispatched through their own endpoint. */
   anmSends: OutboxItem[];
   /** CHO sector approvals, sent to POST /api/asha/referrals/{id}/approve. */
   choApprovals: OutboxItem[];
   /** Obsolete/unknown actions that can never be uploaded. */
+  unsupportedIds: string[];
+}
+
+export interface BuiltUploadChunks {
+  chunks: BuiltUpload[];
+  anmSends: OutboxItem[];
+  choApprovals: OutboxItem[];
   unsupportedIds: string[];
 }
 
@@ -78,7 +88,99 @@ function normalizeAnswers(answers: Record<string, any> | undefined): Record<stri
   return out;
 }
 
+function getCoalesceKey(item: OutboxItem): string | null {
+  const p = item.payload || {};
+  switch (item.action) {
+    case 'CREATE_FAMILY':
+    case 'UPDATE_FAMILY':
+    case 'DELETE_FAMILY':
+      return p.id != null ? `family:${p.id}` : null;
+    case 'ADD_MEMBER':
+    case 'DELETE_MEMBER':
+      return p.id != null ? `member:${p.id}` : null;
+    case 'SAVE_MEETING':
+      return p.id != null ? `meeting:${p.id}` : null;
+    case 'COMPLETE_FOLLOWUP': {
+      const taskKey = p.offlineId || p.taskId;
+      return taskKey != null ? `followup:${taskKey}` : null;
+    }
+    case 'UPDATE_CHILD_VACCINE':
+      return p.childMemberId != null && p.vaccineName != null
+        ? `vaccine:${p.childMemberId}:${p.vaccineName}`
+        : null;
+    default:
+      // Never coalesce distinct SUBMIT_SURVEY or LOG_VISIT items.
+      return null;
+  }
+}
+
+/**
+ * Coalesces redundant pending upserts (keeping the latest upsert or trailing delete)
+ * while mapping each representative outbox id to the superseded ids it covers.
+ */
+export function coalesceOutboxItems(pending: OutboxItem[]): {
+  activeItems: OutboxItem[];
+  coalescedIds: Record<string, string[]>;
+} {
+  const lastIndexForKey = new Map<string, number>();
+  const keys = pending.map((item, idx) => {
+    const key = getCoalesceKey(item);
+    if (key) lastIndexForKey.set(key, idx);
+    return key;
+  });
+
+  const supersededByKey = new Map<string, string[]>();
+  const activeItems: OutboxItem[] = [];
+  const coalescedIds: Record<string, string[]> = {};
+
+  pending.forEach((item, idx) => {
+    const key = keys[idx];
+    if (!key) {
+      activeItems.push(item);
+      return;
+    }
+    if (idx < lastIndexForKey.get(key)!) {
+      const list = supersededByKey.get(key) || [];
+      list.push(item.id);
+      supersededByKey.set(key, list);
+    } else {
+      activeItems.push(item);
+      const list = supersededByKey.get(key);
+      if (list && list.length > 0) {
+        coalescedIds[item.id] = list;
+      }
+    }
+  });
+
+  return { activeItems, coalescedIds };
+}
+
+function dependencyRank(action: OutboxItem['action']): number {
+  switch (action) {
+    case 'CREATE_FAMILY':
+    case 'UPDATE_FAMILY':
+      return 0;
+    case 'ADD_MEMBER':
+      return 1;
+    case 'SUBMIT_SURVEY':
+    case 'UPDATE_CHILD_VACCINE':
+    case 'COMPLETE_FOLLOWUP':
+    case 'CREATE_REFERRAL':
+    case 'APPROVE_REFERRAL':
+    case 'SAVE_MEETING':
+    case 'LOG_VISIT':
+      return 2;
+    case 'DELETE_MEMBER':
+      return 3;
+    case 'DELETE_FAMILY':
+      return 4;
+    default:
+      return 5;
+  }
+}
+
 export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): BuiltUpload {
+  const { activeItems, coalescedIds } = coalesceOutboxItems(pending);
   const famById = new Map(ledger.families.map((f) => [f.id, f]));
   const memById = new Map(ledger.members.map((m) => [m.id, m]));
   const taskById = new Map(ledger.followUps.map((t) => [t.id, t]));
@@ -102,7 +204,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
   const choApprovals: OutboxItem[] = [];
   const unsupportedIds: string[] = [];
 
-  for (const item of pending) {
+  for (const item of activeItems) {
     const p = item.payload || {};
     const base = { outboxId: item.id };
 
@@ -305,7 +407,78 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
     }
   }
 
-  return { body, uploadedIds, anmSends, choApprovals, unsupportedIds };
+  return { body, uploadedIds, coalescedIds, anmSends, choApprovals, unsupportedIds };
+}
+
+/**
+ * Coalesces pending outbox items, orders uploadable records by dependency
+ * (families -> members -> surveys/vaccines/followUps/meetings/visitLogs -> deletes),
+ * and partitions them into bounded upload batches so large backlogs sync safely.
+ */
+export function buildUploadChunks(
+  pending: OutboxItem[],
+  ledger: LocalLedger,
+  chunkSize: number = MAX_UPLOAD_CHUNK_SIZE
+): BuiltUploadChunks {
+  const { activeItems, coalescedIds } = coalesceOutboxItems(pending);
+  const anmSends: OutboxItem[] = [];
+  const choApprovals: OutboxItem[] = [];
+  const unsupportedIds: string[] = [];
+  const uploadable: { item: OutboxItem; index: number }[] = [];
+
+  activeItems.forEach((item, index) => {
+    const p = item.payload || {};
+    if (item.action === 'SEND_TO_ANM') {
+      anmSends.push(item);
+    } else if (item.action === 'CHO_APPROVE_REFERRAL') {
+      if (Number.isInteger(p.serverTaskId) && p.serverTaskId > 0) choApprovals.push(item);
+      else unsupportedIds.push(item.id);
+    } else if (dependencyRank(item.action) <= 4) {
+      uploadable.push({ item, index });
+    } else {
+      unsupportedIds.push(item.id);
+    }
+  });
+
+  uploadable.sort((a, b) => {
+    const diff = dependencyRank(a.item.action) - dependencyRank(b.item.action);
+    return diff !== 0 ? diff : a.index - b.index;
+  });
+
+  const safeSize = Math.max(1, chunkSize);
+  const chunks: BuiltUpload[] = [];
+  for (let i = 0; i < uploadable.length; i += safeSize) {
+    const slice = uploadable.slice(i, i + safeSize).map((entry) => entry.item);
+    const built = buildUploadPayload(slice, ledger);
+    const chunkCoalesced: Record<string, string[]> = {};
+    for (const id of built.uploadedIds) {
+      if (coalescedIds[id]?.length) {
+        chunkCoalesced[id] = coalescedIds[id];
+      }
+    }
+    chunks.push({ ...built, coalescedIds: chunkCoalesced });
+  }
+
+  return { chunks, anmSends, choApprovals, unsupportedIds };
+}
+
+function pushOutcomeWithCoalesced(
+  outcomes: OutboxOutcome[],
+  repOutcome: OutboxOutcome,
+  coalescedIds?: Record<string, string[]>
+): void {
+  outcomes.push(repOutcome);
+  const superseded = coalescedIds?.[repOutcome.id];
+  if (!superseded || superseded.length === 0) return;
+  for (const supId of superseded) {
+    if (repOutcome.outcome === 'SYNCED') {
+      outcomes.push({ id: supId, outcome: 'SYNCED' });
+    } else if (repOutcome.outcome === 'FAILED') {
+      outcomes.push({ id: supId, outcome: 'FAILED', error: repOutcome.error });
+    } else {
+      outcomes.push({ id: supId, outcome: 'RETRY', error: repOutcome.error });
+    }
+  }
 }
 
 /**
@@ -317,14 +490,17 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
 export function planOutcomes(
   pending: OutboxItem[],
   uploadedIds: string[],
-  response: { results?: SyncRecordResult[]; rejected?: number } | null
+  response: { results?: SyncRecordResult[]; rejected?: number } | null,
+  coalescedIds?: Record<string, string[]>
 ): OutboxOutcome[] {
   const byId = new Map(pending.map((i) => [i.id, i]));
   const outcomes: OutboxOutcome[] = [];
 
   if (!response || !Array.isArray(response.results)) {
     const allOk = response != null && !(Number(response.rejected) > 0);
-    for (const id of uploadedIds) outcomes.push(allOk ? { id, outcome: 'SYNCED' } : { id, outcome: 'RETRY' });
+    for (const id of uploadedIds) {
+      pushOutcomeWithCoalesced(outcomes, allOk ? { id, outcome: 'SYNCED' } : { id, outcome: 'RETRY' }, coalescedIds);
+    }
     return outcomes;
   }
 
@@ -335,20 +511,21 @@ export function planOutcomes(
 
   for (const id of uploadedIds) {
     const r = resultsByOutbox.get(id);
+    let repOutcome: OutboxOutcome;
     if (!r) {
-      outcomes.push({ id, outcome: 'RETRY', error: 'NO_ACK' });
+      repOutcome = { id, outcome: 'RETRY', error: 'NO_ACK' };
     } else if (r.status === 'ACCEPTED') {
-      outcomes.push({ id, outcome: 'SYNCED' });
+      repOutcome = { id, outcome: 'SYNCED' };
     } else if (r.retryable) {
       const attempts = (byId.get(id)?.retryCount || 0) + 1;
-      outcomes.push(
+      repOutcome =
         attempts >= MAX_RETRYABLE_ATTEMPTS
           ? { id, outcome: 'FAILED', error: r.reason || 'REJECTED' }
-          : { id, outcome: 'RETRY', error: r.reason || undefined }
-      );
+          : { id, outcome: 'RETRY', error: r.reason || undefined };
     } else {
-      outcomes.push({ id, outcome: 'FAILED', error: r.reason || 'REJECTED' });
+      repOutcome = { id, outcome: 'FAILED', error: r.reason || 'REJECTED' };
     }
+    pushOutcomeWithCoalesced(outcomes, repOutcome, coalescedIds);
   }
   return outcomes;
 }

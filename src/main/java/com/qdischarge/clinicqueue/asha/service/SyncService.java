@@ -361,6 +361,52 @@ public class SyncService {
         }
     }
 
+    private String updateExistingFamily(
+            int existingId,
+            String headName,
+            String village,
+            String house,
+            boolean hasBuildingName,
+            String buildingName,
+            boolean hasWing,
+            String wing,
+            boolean hasFloor,
+            String floor,
+            boolean hasFlatUnitNumber,
+            String flatUnitNumber,
+            Integer seq,
+            Integer interval,
+            String nextVisit,
+            String phone
+    ) {
+        MapSqlParameterSource p = new MapSqlParameterSource("id", existingId)
+                .addValue("headName", headName).addValue("village", village).addValue("house", house)
+                .addValue("hasBuildingName", hasBuildingName).addValue("buildingName", buildingName)
+                .addValue("hasWing", hasWing).addValue("wing", wing)
+                .addValue("hasFloor", hasFloor).addValue("floor", floor)
+                .addValue("hasFlatUnitNumber", hasFlatUnitNumber).addValue("flatUnitNumber", flatUnitNumber)
+                .addValue("seq", seq).addValue("interval", interval).addValue("nextVisit", nextVisit);
+        jdbcTemplate.update("UPDATE clinicqueue.family_units SET " +
+                "head_name = COALESCE(:headName, head_name), village_name = COALESCE(:village, village_name), " +
+                "house_number = COALESCE(:house, house_number), sequential_number = COALESCE(:seq, sequential_number), " +
+                "building_name = CASE WHEN :hasBuildingName THEN CAST(:buildingName AS varchar(100)) ELSE building_name END, " +
+                "wing = CASE WHEN :hasWing THEN CAST(:wing AS varchar(50)) ELSE wing END, " +
+                "floor = CASE WHEN :hasFloor THEN CAST(:floor AS varchar(20)) ELSE floor END, " +
+                "flat_unit_number = CASE WHEN :hasFlatUnitNumber THEN CAST(:flatUnitNumber AS varchar(50)) ELSE flat_unit_number END, " +
+                "visit_interval_days = COALESCE(:interval, visit_interval_days), " +
+                "next_visit_date = COALESCE(CAST(:nextVisit AS date), next_visit_date), " +
+                "last_visited_at = NOW(), updated_at = NOW() WHERE id = :id", p);
+        if (phone != null) {
+            try {
+                jdbcTemplate.update("UPDATE clinicqueue.family_units SET primary_phone = :phone WHERE id = :id",
+                        new MapSqlParameterSource("phone", truncate(phone, 50)).addValue("id", existingId));
+            } catch (DuplicateKeyException e) {
+                return "PHONE_IN_USE"; // record saved; phone kept as before
+            }
+        }
+        return null;
+    }
+
     private SyncRecordResult upsertFamily(Map<String, Object> rec, String ashaPhone, String rawPhone) {
         String outboxId = str(rec.get("outboxId"));
         String uuid = str(rec.get("clientUuid"));
@@ -384,32 +430,9 @@ public class SyncService {
         Integer existing = (uuid != null || seq != null) ? resolveFamilyId(uuid, seq, ashaPhone, rawPhone) : null;
 
         if (existing != null) {
-            MapSqlParameterSource p = new MapSqlParameterSource("id", existing)
-                    .addValue("headName", headName).addValue("village", village).addValue("house", house)
-                    .addValue("hasBuildingName", hasBuildingName).addValue("buildingName", buildingName)
-                    .addValue("hasWing", hasWing).addValue("wing", wing)
-                    .addValue("hasFloor", hasFloor).addValue("floor", floor)
-                    .addValue("hasFlatUnitNumber", hasFlatUnitNumber).addValue("flatUnitNumber", flatUnitNumber)
-                    .addValue("seq", seq).addValue("interval", interval).addValue("nextVisit", nextVisit);
-            jdbcTemplate.update("UPDATE clinicqueue.family_units SET " +
-                    "head_name = COALESCE(:headName, head_name), village_name = COALESCE(:village, village_name), " +
-                    "house_number = COALESCE(:house, house_number), sequential_number = COALESCE(:seq, sequential_number), " +
-                    "building_name = CASE WHEN :hasBuildingName THEN CAST(:buildingName AS varchar(100)) ELSE building_name END, " +
-                    "wing = CASE WHEN :hasWing THEN CAST(:wing AS varchar(50)) ELSE wing END, " +
-                    "floor = CASE WHEN :hasFloor THEN CAST(:floor AS varchar(20)) ELSE floor END, " +
-                    "flat_unit_number = CASE WHEN :hasFlatUnitNumber THEN CAST(:flatUnitNumber AS varchar(50)) ELSE flat_unit_number END, " +
-                    "visit_interval_days = COALESCE(:interval, visit_interval_days), " +
-                    "next_visit_date = COALESCE(CAST(:nextVisit AS date), next_visit_date), " +
-                    "last_visited_at = NOW(), updated_at = NOW() WHERE id = :id", p);
-            String reason = null;
-            if (phone != null) {
-                try {
-                    jdbcTemplate.update("UPDATE clinicqueue.family_units SET primary_phone = :phone WHERE id = :id",
-                            new MapSqlParameterSource("phone", truncate(phone, 50)).addValue("id", existing));
-                } catch (DuplicateKeyException e) {
-                    reason = "PHONE_IN_USE"; // record saved; phone kept as before
-                }
-            }
+            String reason = updateExistingFamily(existing, headName, village, house,
+                    hasBuildingName, buildingName, hasWing, wing, hasFloor, floor,
+                    hasFlatUnitNumber, flatUnitNumber, seq, interval, nextVisit, phone);
             return SyncRecordResult.accepted(outboxId, uuid, "FAMILY", existing, reason);
         }
 
@@ -431,7 +454,30 @@ public class SyncService {
                     Integer.class);
             return SyncRecordResult.accepted(outboxId, uuid, "FAMILY", id, null);
         } catch (DuplicateKeyException e) {
-            // primary_phone is globally UNIQUE (shared with hospital family accounts).
+            // Disambiguate concurrent client_uuid race vs hospital primary_phone uniqueness violation.
+            if (uuid != null) {
+                List<Map<String, Object>> byUuid = jdbcTemplate.queryForList(
+                        "SELECT id, asha_worker_phone FROM clinicqueue.family_units WHERE client_uuid = :uuid",
+                        new MapSqlParameterSource("uuid", uuid));
+                if (!byUuid.isEmpty()) {
+                    Object rawOwner = byUuid.get(0).get("asha_worker_phone");
+                    String owner = rawOwner != null ? rawOwner.toString().trim() : null;
+                    String caller10 = ChoReferralService.lastTenDigits(ashaPhone);
+                    String owner10 = owner != null ? ChoReferralService.lastTenDigits(owner) : "";
+                    boolean ownedByCaller = owner != null && (
+                            owner.equals(ashaPhone) ||
+                            owner.equals(rawPhone) ||
+                            (!caller10.isEmpty() && caller10.equals(owner10)));
+                    if (!ownedByCaller) {
+                        return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", "OWNED_BY_OTHER_WORKER", false);
+                    }
+                    int existingId = ((Number) byUuid.get(0).get("id")).intValue();
+                    String reason = updateExistingFamily(existingId, headName, village, house,
+                            hasBuildingName, buildingName, hasWing, wing, hasFloor, floor,
+                            hasFlatUnitNumber, flatUnitNumber, seq, interval, nextVisit, phone);
+                    return SyncRecordResult.accepted(outboxId, uuid, "FAMILY", existingId, reason);
+                }
+            }
             return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", "PHONE_IN_USE", false);
         }
     }
@@ -751,10 +797,22 @@ public class SyncService {
     // Download
     // ------------------------------------------------------------------------------------------
 
+    private static Timestamp parseSinceTimestamp(String since) {
+        if (since == null || since.isBlank()) return new Timestamp(0);
+        try {
+            return Timestamp.from(Instant.parse(since.trim()));
+        } catch (Exception e) {
+            log.warn("Invalid since timestamp '{}'; falling back to epoch", since);
+            return new Timestamp(0);
+        }
+    }
+
     public SyncDownloadResponse download(String ashaPhone, String since) {
         ensureSyncSchema();
         SyncDownloadResponse response = new SyncDownloadResponse();
-        Timestamp sinceTime = since != null ? Timestamp.from(Instant.parse(since)) : new Timestamp(0);
+        Timestamp sinceTime = parseSinceTimestamp(since);
+        Instant syncWatermark = Instant.now().minusSeconds(5);
+        boolean isDelta = sinceTime.getTime() > 0;
 
         String rawPhone = rawPhoneOf(ashaPhone);
         MapSqlParameterSource params = new MapSqlParameterSource("ashaPhone", ashaPhone)
@@ -763,7 +821,8 @@ public class SyncService {
 
         // Active families only
         String familiesSql = "SELECT * FROM clinicqueue.family_units " +
-                "WHERE " + PHONE_MATCH + " AND " + NOT_DELETED;
+                "WHERE " + PHONE_MATCH + " AND " + NOT_DELETED +
+                (isDelta ? " AND COALESCE(updated_at, created_at) >= :since" : "");
         List<FamilyDetailDto> families = jdbcTemplate.query(familiesSql, params, (rs, rowNum) -> {
             FamilyDetailDto dto = new FamilyDetailDto();
             dto.setId(rs.getInt("id"));
@@ -791,7 +850,8 @@ public class SyncService {
         String membersSql = "SELECT m.*, f.client_uuid AS family_client_uuid FROM clinicqueue.family_members m " +
                 "JOIN clinicqueue.family_units f ON m.family_unit_id = f.id " +
                 "WHERE " + F_PHONE_MATCH + " " +
-                "AND (m.is_deleted = FALSE OR m.is_deleted IS NULL) AND (f.is_deleted = FALSE OR f.is_deleted IS NULL)";
+                "AND (m.is_deleted = FALSE OR m.is_deleted IS NULL) AND (f.is_deleted = FALSE OR f.is_deleted IS NULL)" +
+                (isDelta ? " AND COALESCE(m.updated_at, m.created_at) >= :since" : "");
         List<MemberDto> members = jdbcTemplate.query(membersSql, params, (rs, rowNum) -> {
             MemberDto dto = new MemberDto();
             dto.setId(rs.getInt("id"));
@@ -816,7 +876,8 @@ public class SyncService {
         response.setMembers(members);
 
         // Tombstones for client-side purging (numeric ids for legacy clients, UUIDs for v2)
-        String delFamSql = "SELECT id, client_uuid FROM clinicqueue.family_units WHERE " + PHONE_MATCH + " AND is_deleted = TRUE";
+        String delFamSql = "SELECT id, client_uuid FROM clinicqueue.family_units WHERE " + PHONE_MATCH + " AND is_deleted = TRUE" +
+                (isDelta ? " AND COALESCE(updated_at, created_at) >= :since" : "");
         List<Integer> deletedFamilyIds = new ArrayList<>();
         List<String> deletedFamilyUuids = new ArrayList<>();
         jdbcTemplate.query(delFamSql, params, rs -> {
@@ -828,7 +889,8 @@ public class SyncService {
         response.setDeletedFamilyClientUuids(deletedFamilyUuids);
 
         String delMemSql = "SELECT m.id, m.client_uuid FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON m.family_unit_id = f.id " +
-                "WHERE " + F_PHONE_MATCH + " AND m.is_deleted = TRUE";
+                "WHERE " + F_PHONE_MATCH + " AND m.is_deleted = TRUE" +
+                (isDelta ? " AND COALESCE(m.updated_at, m.created_at) >= :since" : "");
         List<Integer> deletedMemberIds = new ArrayList<>();
         List<String> deletedMemberUuids = new ArrayList<>();
         jdbcTemplate.query(delMemSql, params, rs -> {
@@ -859,7 +921,8 @@ public class SyncService {
                 "FROM clinicqueue.follow_up_tasks t " +
                 "LEFT JOIN clinicqueue.family_units f ON t.family_unit_id = f.id " +
                 "LEFT JOIN clinicqueue.family_members fm ON t.family_member_id = fm.id " +
-                "WHERE (t.asha_worker_phone = :ashaPhone OR t.asha_worker_phone = :rawPhone)";
+                "WHERE (t.asha_worker_phone = :ashaPhone OR t.asha_worker_phone = :rawPhone)" +
+                (isDelta ? " AND COALESCE(t.cho_approved_at, t.completed_at, t.created_at) >= :since" : "");
         List<FollowUpTaskDto> followUps = jdbcTemplate.query(followUpsSql, params, (rs, rowNum) -> {
             FollowUpTaskDto dto = new FollowUpTaskDto();
             dto.setId(rs.getInt("id"));
@@ -886,10 +949,11 @@ public class SyncService {
         String visitSql = "SELECT * FROM clinicqueue.visit_logs " +
                 "WHERE (asha_worker_phone = :ashaPhone OR asha_worker_phone = :rawPhone " +
                 "   OR RIGHT(regexp_replace(COALESCE(asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :w10) " +
-                "  AND visit_date >= CURRENT_DATE - 30 " +
-                "ORDER BY COALESCE(end_time, created_at) DESC LIMIT 500";
+                "  AND visit_date >= CURRENT_DATE - 30" +
+                (isDelta ? " AND created_at >= :since" : "") +
+                " ORDER BY COALESCE(end_time, created_at) DESC LIMIT 500";
         List<VisitLogDto> visitLogs = jdbcTemplate.query(visitSql,
-                scoped(ashaPhone, rawPhone).addValue("w10", w10), (rs, rn) -> {
+                scoped(ashaPhone, rawPhone).addValue("w10", w10).addValue("since", sinceTime), (rs, rn) -> {
                     VisitLogDto dto = new VisitLogDto();
                     dto.setId(rs.getInt("id"));
                     dto.setOfflineId(rs.getString("offline_id"));
@@ -915,7 +979,7 @@ public class SyncService {
                 });
         response.setVisitLogs(visitLogs);
 
-        response.setServerTimestamp(Instant.now().toString());
+        response.setServerTimestamp(syncWatermark.toString());
         return response;
     }
 

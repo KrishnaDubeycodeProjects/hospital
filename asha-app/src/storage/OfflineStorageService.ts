@@ -65,8 +65,26 @@ const STORAGE_KEYS = {
   get VISIT_LOGS() { return `@asha_${currentWorkerPhone}_visit_logs_v6`; },
   get ANM_SESSIONS() { return `@asha_${currentWorkerPhone}_anm_sessions_v6`; },
   get OUTBOX() { return `@asha_${currentWorkerPhone}_outbox_v6`; },
+  get LAST_SYNC() { return `@asha_${currentWorkerPhone}_last_sync_v6`; },
   get INITIALIZED() { return `@asha_${currentWorkerPhone}_initialized_v6`; },
 };
+
+const SYNCED_OUTBOX_RETENTION_MS = 24 * 60 * 60 * 1000;
+const MAX_RETAINED_SYNCED_OUTBOX = 30;
+
+function compactOutbox(items: OutboxItem[]): OutboxItem[] {
+  const nowMs = Date.now();
+  const recentSynced = items
+    .filter((item) => {
+      if (item.status !== 'SYNCED') return false;
+      const ts = Date.parse(item.syncedAt || item.createdAt || '');
+      return Number.isFinite(ts) && nowMs - ts <= SYNCED_OUTBOX_RETENTION_MS;
+    })
+    .sort((a, b) => String(b.syncedAt || b.createdAt).localeCompare(String(a.syncedAt || a.createdAt)))
+    .slice(0, MAX_RETAINED_SYNCED_OUTBOX);
+  const keepSyncedIds = new Set(recentSynced.map((i) => i.id));
+  return items.filter((item) => item.status !== 'SYNCED' || keepSyncedIds.has(item.id));
+}
 
 class OfflineStorageServiceImpl {
   private isInitialized = false;
@@ -716,17 +734,18 @@ class OfflineStorageServiceImpl {
     await withOutboxLock(async () => {
       const outbox = await this.getOutbox();
       const idSet = new Set(itemIds);
+      const now = new Date().toISOString();
       const updated = outbox.map((item) => {
         if (idSet.has(item.id)) {
           return {
             ...item,
             status: 'SYNCED' as const,
-            syncedAt: new Date().toISOString(),
+            syncedAt: now,
           };
         }
         return item;
       });
-      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(updated));
+      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(compactOutbox(updated)));
     });
   }
 
@@ -752,7 +771,7 @@ class OfflineStorageServiceImpl {
           return { ...item, status: 'FAILED' as const, retryCount: (item.retryCount || 0) + 1, lastError: o.error };
         return { ...item, retryCount: (item.retryCount || 0) + 1, lastError: o.error };
       });
-      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(updated));
+      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(compactOutbox(updated)));
     });
   }
 
@@ -1026,6 +1045,22 @@ class OfflineStorageServiceImpl {
     return entry;
   }
 
+  async getLastSyncTimestamp(): Promise<string | null> {
+    await this.initialize();
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.LAST_SYNC);
+      return raw && raw.trim() ? raw.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setLastSyncTimestamp(timestamp: string): Promise<void> {
+    if (!timestamp || !timestamp.trim()) return;
+    await this.initialize();
+    await AsyncStorage.setItem(STORAGE_KEYS.LAST_SYNC, timestamp.trim());
+  }
+
   async clearAllData(): Promise<void> {
     await Promise.all([
       AsyncStorage.removeItem(STORAGE_KEYS.FAMILIES),
@@ -1037,6 +1072,7 @@ class OfflineStorageServiceImpl {
       AsyncStorage.removeItem(STORAGE_KEYS.VISIT_LOGS),
       AsyncStorage.removeItem(STORAGE_KEYS.ANM_SESSIONS),
       AsyncStorage.removeItem(STORAGE_KEYS.OUTBOX),
+      AsyncStorage.removeItem(STORAGE_KEYS.LAST_SYNC),
       AsyncStorage.removeItem(STORAGE_KEYS.INITIALIZED),
     ]);
     this.isInitialized = false;
@@ -1201,12 +1237,31 @@ class OfflineStorageServiceImpl {
     ]);
     const unresolvedFamilyIds = new Set<string>();
     const unresolvedFamilyServerIds = new Set<string>();
+    const pendingDeleteFamilyIds = new Set<string>();
+    const unresolvedMemberIds = new Set<string>();
+    const unresolvedMemberServerIds = new Set<string>();
+    const pendingDeleteMemberIds = new Set<string>();
     for (const item of outbox) {
       const isUnresolved = item.status === 'PENDING' || item.status === 'FAILED';
-      if (isUnresolved && (item.action === 'CREATE_FAMILY' || item.action === 'UPDATE_FAMILY')) {
+      if (!isUnresolved) continue;
+      if (item.action === 'CREATE_FAMILY' || item.action === 'UPDATE_FAMILY' || item.action === 'DELETE_FAMILY') {
         if (item.payload?.id != null) unresolvedFamilyIds.add(String(item.payload.id));
         if (item.payload?.clientUuid != null) unresolvedFamilyIds.add(String(item.payload.clientUuid));
         if (item.payload?.serverId != null) unresolvedFamilyServerIds.add(String(item.payload.serverId));
+        if (item.action === 'DELETE_FAMILY') {
+          if (item.payload?.id != null) pendingDeleteFamilyIds.add(String(item.payload.id));
+          if (item.payload?.clientUuid != null) pendingDeleteFamilyIds.add(String(item.payload.clientUuid));
+          if (item.payload?.serverId != null) pendingDeleteFamilyIds.add(String(item.payload.serverId));
+        }
+      } else if (item.action === 'ADD_MEMBER' || item.action === 'DELETE_MEMBER') {
+        if (item.payload?.id != null) unresolvedMemberIds.add(String(item.payload.id));
+        if (item.payload?.clientUuid != null) unresolvedMemberIds.add(String(item.payload.clientUuid));
+        if (item.payload?.serverId != null) unresolvedMemberServerIds.add(String(item.payload.serverId));
+        if (item.action === 'DELETE_MEMBER') {
+          if (item.payload?.id != null) pendingDeleteMemberIds.add(String(item.payload.id));
+          if (item.payload?.clientUuid != null) pendingDeleteMemberIds.add(String(item.payload.clientUuid));
+          if (item.payload?.serverId != null) pendingDeleteMemberIds.add(String(item.payload.serverId));
+        }
       }
     }
     const resolveAddressField = (
@@ -1224,10 +1279,11 @@ class OfflineStorageServiceImpl {
       const trimmed = String(raw).trim();
       return trimmed || undefined;
     };
-    const delFamSet = new Set(deletedFamilyIds.map(String));
+    const delFamSet = new Set([...deletedFamilyIds.map(String), ...pendingDeleteFamilyIds]);
     
-    // Filter out deleted families. Tombstones are server ids (legacy) or client UUIDs (v2);
-    // they are compared to local id / serverId only — never to house sequence numbers.
+    // Filter out deleted families (and locally queued DELETE_FAMILY before ACK).
+    // Tombstones are server ids (legacy) or client UUIDs (v2); they are compared to
+    // local id / serverId only — never to house sequence numbers.
     let activeFamilies = localFamilies.filter(
       f => !delFamSet.has(String(f.id)) && !(f.serverId != null && delFamSet.has(String(f.serverId)))
     );
@@ -1280,16 +1336,38 @@ class OfflineStorageServiceImpl {
         const hasUnresolvedLocalChanges =
           unresolvedFamilyIds.has(String(local.id)) ||
           (local.serverId != null && unresolvedFamilyServerIds.has(String(local.serverId)));
-        activeFamilies[existingIdx] = {
-          ...mappedFamily,
-          ...local,
-          headName: local.headName || mappedFamily.headName,
-          serverId: mappedFamily.serverId ?? local.serverId,
-          buildingName: resolveAddressField(remFam, 'buildingName', local.buildingName, hasUnresolvedLocalChanges),
-          wing: resolveAddressField(remFam, 'wing', local.wing, hasUnresolvedLocalChanges),
-          floor: resolveAddressField(remFam, 'floor', local.floor, hasUnresolvedLocalChanges),
-          flatUnitNumber: resolveAddressField(remFam, 'flatUnitNumber', local.flatUnitNumber, hasUnresolvedLocalChanges),
-        };
+        if (hasUnresolvedLocalChanges) {
+          activeFamilies[existingIdx] = {
+            ...mappedFamily,
+            ...local,
+            headName: local.headName || mappedFamily.headName,
+            serverId: mappedFamily.serverId ?? local.serverId,
+            buildingName: resolveAddressField(remFam, 'buildingName', local.buildingName, true),
+            wing: resolveAddressField(remFam, 'wing', local.wing, true),
+            floor: resolveAddressField(remFam, 'floor', local.floor, true),
+            flatUnitNumber: resolveAddressField(remFam, 'flatUnitNumber', local.flatUnitNumber, true),
+          };
+        } else {
+          activeFamilies[existingIdx] = {
+            ...local,
+            ...mappedFamily,
+            id: local.id,
+            serverId: mappedFamily.serverId ?? local.serverId,
+            sequentialNumber: mappedFamily.sequentialNumber || local.sequentialNumber,
+            headName: mappedFamily.headName || local.headName,
+            primaryPhone: mappedFamily.primaryPhone || local.primaryPhone,
+            villageName: mappedFamily.villageName || local.villageName,
+            houseNumber: mappedFamily.houseNumber || local.houseNumber,
+            visitIntervalDays: mappedFamily.visitIntervalDays ?? local.visitIntervalDays,
+            nextVisitDate: mappedFamily.nextVisitDate || local.nextVisitDate,
+            lastVisitedAt: mappedFamily.lastVisitedAt ?? local.lastVisitedAt,
+            status: mappedFamily.visitIntervalDays ? mappedFamily.status : local.status,
+            buildingName: resolveAddressField(remFam, 'buildingName', local.buildingName, false),
+            wing: resolveAddressField(remFam, 'wing', local.wing, false),
+            floor: resolveAddressField(remFam, 'floor', local.floor, false),
+            flatUnitNumber: resolveAddressField(remFam, 'flatUnitNumber', local.flatUnitNumber, false),
+          };
+        }
       } else {
         activeFamilies.push(mappedFamily);
         mergedFamCount++;
@@ -1299,7 +1377,7 @@ class OfflineStorageServiceImpl {
 
     // 2. Merge Members
     const localMembers = await this.getMembers();
-    const delMemSet = new Set(deletedMemberIds.map(String));
+    const delMemSet = new Set([...deletedMemberIds.map(String), ...pendingDeleteMemberIds]);
     let activeMembers = localMembers.filter(
       m => !delMemSet.has(String(m.id)) && !(m.serverId != null && delMemSet.has(String(m.serverId)))
     );
@@ -1343,11 +1421,41 @@ class OfflineStorageServiceImpl {
       };
 
       if (existingIdx >= 0) {
-        activeMembers[existingIdx] = {
-          ...mappedMember,
-          ...activeMembers[existingIdx],
-          serverId: mappedMember.serverId ?? activeMembers[existingIdx].serverId,
-        };
+        const local = activeMembers[existingIdx];
+        const hasUnresolvedLocalChanges =
+          unresolvedMemberIds.has(String(local.id)) ||
+          (local.serverId != null && unresolvedMemberServerIds.has(String(local.serverId)));
+        if (hasUnresolvedLocalChanges) {
+          activeMembers[existingIdx] = {
+            ...mappedMember,
+            ...local,
+            serverId: mappedMember.serverId ?? local.serverId,
+          };
+        } else {
+          activeMembers[existingIdx] = {
+            ...local,
+            ...mappedMember,
+            id: local.id,
+            serverId: mappedMember.serverId ?? local.serverId,
+            familyUnitId: localFamily ? localFamily.id : local.familyUnitId,
+            name: mappedMember.name || local.name,
+            initials: mappedMember.name ? mappedMember.initials : local.initials,
+            relationship: mappedMember.relationship || local.relationship,
+            dob: mappedMember.dob ?? local.dob,
+            age: mappedMember.age ?? local.age,
+            gender: mappedMember.gender ?? local.gender,
+            phone: mappedMember.phone || local.phone,
+            abhaNumber: mappedMember.abhaNumber || local.abhaNumber,
+            isAbhaLinked: remMem.isAbhaLinked != null ? Boolean(remMem.isAbhaLinked) : local.isAbhaLinked,
+            isPregnant: remMem.isPregnant != null ? Boolean(remMem.isPregnant) : local.isPregnant,
+            expectedDeliveryDate: mappedMember.expectedDeliveryDate ?? local.expectedDeliveryDate,
+            isHrp: remMem.isHrp != null ? Boolean(remMem.isHrp) : local.isHrp,
+            hasChronicCondition: remMem.hasChronicCondition != null ? Boolean(remMem.hasChronicCondition) : local.hasChronicCondition,
+            chronicConditionType: mappedMember.chronicConditionType || local.chronicConditionType,
+            followUpReason: mappedMember.followUpReason || local.followUpReason,
+            isChild: mappedMember.age != null ? mappedMember.age <= 5 : local.isChild,
+          };
+        }
       } else {
         activeMembers.push(mappedMember);
         mergedMemCount++;
@@ -1376,11 +1484,15 @@ class OfflineStorageServiceImpl {
           rv.familyUnitId != null
             ? activeFamilies.find((f) => f.serverId != null && String(f.serverId) === String(rv.familyUnitId))
             : undefined;
+        const matchedMem =
+          rv.familyMemberId != null
+            ? activeMembers.find((m) => m.serverId != null && String(m.serverId) === String(rv.familyMemberId))
+            : undefined;
         byId.set(oid, {
           id: oid,
           serverId: rv.id != null ? Number(rv.id) : undefined,
           familyUnitId: matchedFam?.id || (rv.familyUnitId != null ? String(rv.familyUnitId) : undefined),
-          familyMemberId: rv.familyMemberId != null ? String(rv.familyMemberId) : undefined,
+          familyMemberId: matchedMem?.id || (rv.familyMemberId != null ? String(rv.familyMemberId) : undefined),
           broadcastId: rv.broadcastId != null ? Number(rv.broadcastId) : undefined,
           buildingName: rv.buildingName || undefined,
           wing: rv.wing || undefined,
