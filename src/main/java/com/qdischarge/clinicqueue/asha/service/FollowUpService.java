@@ -58,6 +58,14 @@ public class FollowUpService {
         return jdbcTemplate.query(sql, new MapSqlParameterSource("phone", ashaPhone), (rs, rowNum) -> mapTask(rs));
     }
 
+    public java.util.Optional<String> getTaskOwnerPhone(Integer id) {
+        if (id == null) return java.util.Optional.empty();
+        List<String> rows = jdbcTemplate.query(
+                "SELECT asha_worker_phone FROM clinicqueue.follow_up_tasks WHERE id = :id LIMIT 1",
+                new MapSqlParameterSource("id", id), (rs, rn) -> rs.getString(1));
+        return rows.isEmpty() ? java.util.Optional.empty() : java.util.Optional.ofNullable(rows.get(0));
+    }
+
     @Transactional
     public FollowUpTaskDto completeFollowUp(Integer id, String notes) {
         String sql = "UPDATE clinicqueue.follow_up_tasks SET status = 'COMPLETED', completed_at = NOW(), description = CONCAT(description, '\nNotes: ', :notes) WHERE id = :id";

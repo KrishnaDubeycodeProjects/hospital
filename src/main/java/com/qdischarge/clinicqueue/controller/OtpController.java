@@ -43,6 +43,12 @@ public class OtpController {
     public ResponseEntity<Map<String, Object>> send(@Valid @RequestBody OtpSendRequest request) {
         OtpService.OtpResult result = otpService.sendOtp(request.phone());
         Map<String, Object> body = body(result.success(), result.message());
+        // Designated test numbers only: tell the client the fixed test code so it can display it.
+        // Real numbers never get their code in the response.
+        if (result.success() && otpService.isTestPhone(request.phone())) {
+            body.put("testAccount", true);
+            body.put("testOtp", OtpService.TEST_OTP);
+        }
         return ResponseEntity.status(result.success() ? 200 : 502).body(body);
     }
 

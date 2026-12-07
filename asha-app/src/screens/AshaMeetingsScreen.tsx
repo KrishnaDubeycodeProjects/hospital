@@ -11,6 +11,7 @@ import { AshaMeetingRecord } from '../types/storage';
 import { SpeechEngine } from '../voice/speechEngine';
 import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
 import { formatClinicalDate } from '../services/maternalMath';
+import { validateMeetingInput } from '../services/syncValidation';
 import {
   AppBar,
   Screen,
@@ -39,12 +40,12 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
 
   const typeLabel = (t: MeetingType) =>
     t === 'VHSNC'
-      ? tr('ग्राम स्वास्थ्य समिति', 'ग्राम आरोग्य समिती', 'Village Health Committee')
+      ? tr('Village Health Committee', 'ग्राम आरोग्य समिती')
       : t === 'ASHA Cluster'
-      ? tr('आशा क्लस्टर', 'आशा क्लस्टर', 'ASHA cluster')
+      ? tr('Sector Team Meet', 'विभाग आशा बैठक')
       : t === 'Sector Monthly'
-      ? tr('सेक्टर मासिक', 'सेक्टर मासिक', 'Sector monthly')
-      : tr('स्वास्थ्य दिवस योजना', 'आरोग्य दिन नियोजन', 'Health day plan');
+      ? tr('Sector monthly', 'सेक्टर मासिक')
+      : tr('Health day plan', 'आरोग्य दिन नियोजन');
 
   const [open, setOpen] = useState(false);
   const [meetingType, setMeetingType] = useState<MeetingType>('VHSNC');
@@ -67,22 +68,30 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
   };
 
   const handleSave = async () => {
-    if (!venue.trim() || !decisionsTaken.trim()) {
-      setError(tr('स्थान और निर्णय भरें', 'स्थळ व निर्णय भरा', 'Fill location and decisions'));
+    const err = validateMeetingInput(
+      { meetingDate, attendeesCount, venue, decisionsTaken },
+      tr
+    );
+    if (err) {
+      setError(err);
       return;
     }
-    await saveMeeting({
-      meetingType,
-      meetingDate,
-      venue: venue.trim(),
-      attendeesCount: Number(attendeesCount) || 0,
-      materialsAvailable: materialsAvailable.trim(),
-      discussionPoints: '',
-      decisionsTaken: decisionsTaken.trim(),
-      ashaWorkerPhone: getStorageWorkerPhone(),
-    });
-    resetForm();
-    setOpen(false);
+    try {
+      await saveMeeting({
+        meetingType,
+        meetingDate: meetingDate.trim(),
+        venue: venue.trim(),
+        attendeesCount: Number(attendeesCount) || 0,
+        materialsAvailable: materialsAvailable.trim(),
+        discussionPoints: '',
+        decisionsTaken: decisionsTaken.trim(),
+        ashaWorkerPhone: getStorageWorkerPhone(),
+      });
+      resetForm();
+      setOpen(false);
+    } catch (e: any) {
+      setError(e?.message || tr('Could not save meeting. Please check entries.', 'बैठक जतन करता आली नाही. कृपया माहिती तपासा.'));
+    }
   };
 
   const speakMeeting = (m: AshaMeetingRecord) => {
@@ -92,18 +101,21 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
       return;
     }
     if (!ttsEnabled) return;
-    const spoken = tr(`बैठक: ${typeLabel(m.meetingType)}. दिनांक ${m.meetingDate}, स्थान ${m.venue}. ${m.attendeesCount} सदस्य उपस्थित. निर्णय: ${m.decisionsTaken}.`, `बैठक: ${typeLabel(m.meetingType)}. तारीख ${m.meetingDate}, स्थळ ${m.venue}. ${m.attendeesCount} सदस्य उपस्थित. निर्णय: ${m.decisionsTaken}.`, `Meeting: ${typeLabel(m.meetingType)}. Date ${m.meetingDate}, venue ${m.venue}. ${m.attendeesCount} members present. Decisions: ${m.decisionsTaken}.`);
+    const spoken = tr(
+      `Meeting: ${typeLabel(m.meetingType)}. Date ${m.meetingDate}, venue ${m.venue}. ${m.attendeesCount} members present. Decisions: ${m.decisionsTaken}.`,
+      `बैठक: ${typeLabel(m.meetingType)}. तारीख ${m.meetingDate}, स्थळ ${m.venue}. ${m.attendeesCount} सदस्य उपस्थित. निर्णय: ${m.decisionsTaken}.`
+    );
     SpeechEngine.speak(spoken, localeCode, 0.9, () => setSpeakingId(m.id), () => setSpeakingId(null));
   };
 
   return (
     <View style={styles.flex}>
-      {onBack ? <AppBar title={tr('ग्राम बैठकें', 'ग्राम बैठका', 'Village meetings')} onBack={onBack} backLabel={tr('वापस', 'मागे', 'Back')} /> : null}
+      {onBack ? <AppBar title={tr('Village meetings', 'ग्राम बैठका')} onBack={onBack} backLabel={tr('Back', 'मागे')} /> : null}
       <Screen>
-        <Button label={tr('नई बैठक', 'नवीन बैठक', 'New meeting')} icon={Plus} onPress={() => setOpen(true)} />
+        <Button label={tr('New meeting', 'नवीन बैठक')} icon={Plus} onPress={() => setOpen(true)} />
 
         {meetings.length === 0 ? (
-          <EmptyState icon={Users} tone="accent" title={tr('अभी कोई बैठक नहीं', 'अजून बैठक नाही', 'No meetings yet')} />
+          <EmptyState icon={Users} tone="accent" title={tr('No meetings yet', 'अजून बैठक नाही')} />
         ) : (
           meetings.map((m) => {
             const speaking = speakingId === m.id;
@@ -127,12 +139,12 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
                     icon={Volume2}
                     tone={speaking ? 'green' : 'accent'}
                     filled={speaking}
-                    label={tr('सुनें', 'ऐका', 'Listen')}
+                    label={tr('Listen', 'ऐका')}
                     onPress={() => speakMeeting(m)}
                   />
                 </View>
                 <View style={styles.pills}>
-                  <StatusPill tone="green" icon={Users} label={`${m.attendeesCount} ${tr('उपस्थित', 'उपस्थित', 'Present')}`} />
+                  <StatusPill tone="green" icon={Users} label={`${m.attendeesCount} ${tr('Present', 'उपस्थित')}`} />
                 </View>
                 {m.materialsAvailable ? (
                   <View style={styles.meta}>
@@ -152,9 +164,9 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
         )}
       </Screen>
 
-      <Sheet visible={open} onClose={() => setOpen(false)} title={tr('नई बैठक', 'नवीन बैठक', 'New meeting')} closeLabel={tr('बंद करें', 'बंद करा', 'Close')}>
+      <Sheet visible={open} onClose={() => setOpen(false)} title={tr('New meeting', 'नवीन बैठक')} closeLabel={tr('Close', 'बंद करा')}>
         <View style={styles.form}>
-          <Text style={text.label}>{tr('बैठक का प्रकार', 'बैठकीचा प्रकार', 'Meeting type')}</Text>
+          <Text style={text.label}>{tr('Meeting type', 'बैठकीचा प्रकार')}</Text>
           <Chips
             value={meetingType}
             onChange={setMeetingType}
@@ -165,16 +177,21 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
           />
           <View style={styles.row2}>
             <View style={styles.flex}>
-              <Field label={tr('तारीख', 'तारीख', 'Date')} value={meetingDate} onChangeText={setMeetingDate} keyboardType="numbers-and-punctuation" />
+              <Field label={tr('Date', 'तारीख')} value={meetingDate} onChangeText={(v) => { setMeetingDate(v); setError(null); }} keyboardType="numbers-and-punctuation" />
             </View>
             <View style={styles.flex}>
-              <Field label={tr('उपस्थित', 'उपस्थित', 'Present')} voice="number" value={attendeesCount} onChangeText={setAttendeesCount} keyboardType="numeric" />
+              <Field label={tr('Present', 'उपस्थित')} voice="number" value={attendeesCount} onChangeText={(v) => { setAttendeesCount(v.replace(/[^0-9]/g, '')); setError(null); }} keyboardType="numeric" />
             </View>
           </View>
-          <Field label={tr('स्थान', 'स्थळ', 'Venue')} voice="text" value={venue} onChangeText={setVenue} />
-          <Field label={tr('किट सामग्री', 'किट साहित्य', 'Kit supplies')} voice="text" value={materialsAvailable} onChangeText={setMaterialsAvailable} />
-          <Field label={tr('निर्णय', 'निर्णय', 'Decisions')} value={decisionsTaken} onChangeText={setDecisionsTaken} multiline error={error} voice="long" />
-          <Button label={tr('सहेजें', 'जतन करा', 'Save')} icon={CircleCheck} onPress={handleSave} />
+          <Field label={tr('Venue', 'स्थळ')} voice="text" value={venue} onChangeText={(v) => { setVenue(v); setError(null); }} />
+          <Field label={tr('Kit supplies', 'किट साहित्य')} voice="text" value={materialsAvailable} onChangeText={setMaterialsAvailable} />
+          <Field label={tr('Decisions', 'निर्णय')} value={decisionsTaken} onChangeText={(v) => { setDecisionsTaken(v); setError(null); }} multiline voice="long" />
+          {error ? (
+            <Card tone="red">
+              <Text style={[text.label, { color: color.redText }]}>{error}</Text>
+            </Card>
+          ) : null}
+          <Button label={tr('Save', 'जतन करा')} icon={CircleCheck} onPress={handleSave} />
         </View>
       </Sheet>
     </View>

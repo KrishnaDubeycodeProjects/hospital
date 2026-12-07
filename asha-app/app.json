@@ -36,6 +36,12 @@
     },
     "plugins": [
       "expo-speech-recognition",
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Allow $(PRODUCT_NAME) to record audio instructions."
+        }
+      ],
       "./plugins/withAndroidSecurity"
     ],
     "owner": "krishnadubeycomp",

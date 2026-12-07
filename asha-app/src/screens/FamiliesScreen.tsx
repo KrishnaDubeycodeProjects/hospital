@@ -3,7 +3,16 @@
  * From the ＋ sheet: `autoOpenCreate` opens the new-family form; `intent` shows members inline
  * so one tap reaches the member (to start a survey or a referral).
  */
-import { normalizePhone, validateHouseNumber, validateName, validatePhone } from '../services/formValidation';
+import {
+  normalizePhone,
+  validateBuildingName,
+  validateFlatUnitNumber,
+  validateFloor,
+  validateHouseNumber,
+  validateName,
+  validatePhone,
+  validateWing,
+} from '../services/formValidation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { Search, Mic, X, Plus, Users, ClipboardPlus, Route, HousePlus, ChevronRight, UserRound } from 'lucide-react-native';
@@ -15,6 +24,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { FamilyMember, FamilyUnit } from '../types/storage';
 import { fuzzySearchFamilies, SearchMatchResult } from '../services/fuzzySearch';
+import { formatLocationBreadcrumb, formatTileLabel } from '../services/locationHeatmap';
 import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
 import {
   Button,
@@ -26,8 +36,10 @@ import {
   SkeletonRows,
   StatusPill,
   color,
+  monoCode,
   radius,
   space,
+  tabularNum,
   text,
   tonePalette,
   touch,
@@ -51,7 +63,7 @@ const houseNoOf = (f: FamilyUnit) => Number(f.houseNumber) || f.sequentialNumber
 export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, onSelectMember, intent = null, autoOpenCreate = false }) => {
   const tr = useTr();
   const { families, members, addFamily, isLoading } = useOfflineData();
-  const { localeCode } = useLanguage();
+  const { language, localeCode } = useLanguage();
   const { user } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,6 +75,14 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
   const [newHeadName, setNewHeadName] = useState('');
   const [newHouseNo, setNewHouseNo] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  const [newBuildingName, setNewBuildingName] = useState('');
+  const [newWing, setNewWing] = useState('');
+  const [newFloor, setNewFloor] = useState('');
+  const [newFlatUnitNumber, setNewFlatUnitNumber] = useState('');
+  const [newToiletType, setNewToiletType] = useState<FamilyUnit['toiletType'] | undefined>(undefined);
+  const [newWaterSource, setNewWaterSource] = useState<FamilyUnit['waterSource'] | undefined>(undefined);
+  const [newRationCardType, setNewRationCardType] = useState<FamilyUnit['rationCardType'] | undefined>(undefined);
+  const [newRationCardNumber, setNewRationCardNumber] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -71,11 +91,16 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
   }, [autoOpenCreate]);
 
   const startVoiceSearch = () => {
+    if (isListening) {
+      VoiceRecognition.stop();
+      setIsListening(false);
+      return;
+    }
     setIsListening(true);
     VoiceRecognition.start(
       localeCode,
       (spoken) => {
-        setSearchQuery(extractSearchQuery(spoken));
+        setSearchQuery(extractSearchQuery(spoken, language));
         setIsListening(false);
       },
       () => setIsListening(false)
@@ -94,7 +119,11 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
     const error =
       validateName(head, tr) ||
       validateHouseNumber(house, tr) ||
-      validatePhone(newPhone, tr);
+      validatePhone(newPhone, tr) ||
+      validateBuildingName(newBuildingName, tr) ||
+      validateWing(newWing, tr) ||
+      validateFloor(newFloor, tr) ||
+      validateFlatUnitNumber(newFlatUnitNumber, tr);
     if (error) {
       setFormError(error);
       return;
@@ -108,12 +137,21 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
         headName: head,
         primaryPhone: phoneDigits, // optional — members share the head's phone
         villageName: user?.village || '',
+        buildingName: newBuildingName.trim().replace(/\s+/g, ' ') || undefined,
+        wing: newWing.trim().replace(/\s+/g, ' ') || undefined,
+        floor: newFloor.trim().replace(/\s+/g, ' ') || undefined,
+        flatUnitNumber: newFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
+        toiletType: newToiletType,
+        waterSource: newWaterSource,
+        rationCardType: newRationCardType,
+        rationCardNumber: newRationCardNumber.trim() || undefined,
+        bplCard: newRationCardType ? newRationCardType === 'BPL' || newRationCardType === 'AAY' : undefined,
         visitIntervalDays: 15,
         nextVisitDate: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
         lastVisitedAt: null,
         ashaWorkerPhone: getStorageWorkerPhone(),
         status: '15days',
-        totalMembers: 1,
+        totalMembers: 0,
         hasPregnancy: false,
         hasDisease: false,
         hasChild: false,
@@ -122,7 +160,17 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
       setNewHeadName('');
       setNewHouseNo('');
       setNewPhone('');
+      setNewBuildingName('');
+      setNewWing('');
+      setNewFloor('');
+      setNewFlatUnitNumber('');
+      setNewToiletType(undefined);
+      setNewWaterSource(undefined);
+      setNewRationCardType(undefined);
+      setNewRationCardNumber('');
       closeForm();
+    } catch (e: any) {
+      setFormError(e?.message || tr('Could not save family. Please check entries.', 'कुटुंब जतन करता आले नाही. कृपया माहिती तपासा.'));
     } finally {
       setSaving(false);
     }
@@ -165,20 +213,53 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
         <Pressable
           onPress={() => onSelectFamily(house, family.headName)}
           accessibilityRole="button"
-          accessibilityLabel={`${tr('घर', 'घर', 'House')} ${house}, ${family.headName}`}
+          accessibilityLabel={`${tr('House', 'घर')} ${house}, ${family.headName}`}
           style={({ pressed }) => [styles.familyCard, pressed && styles.pressed]}
         >
           <View style={[styles.houseNo, { backgroundColor: statusTone.bg }]}>
-            <Text style={[text.display, { color: statusTone.text }]}>{house < 10 ? `0${house}` : house}</Text>
+            {(() => {
+              const tileLabel = formatTileLabel({ flatUnitNumber: family.flatUnitNumber, houseNo: house });
+              return (
+                <Text
+                  style={[
+                    tileLabel.length > 3 ? styles.houseNoCompact : styles.houseNoDisplay,
+                    { color: statusTone.text },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {tileLabel}
+                </Text>
+              );
+            })()}
           </View>
           <View style={styles.familyText}>
             <Text style={text.heading} numberOfLines={1}>
               {family.headName}
             </Text>
+            {family.buildingName || family.flatUnitNumber ? (
+              <Text style={text.caption} numberOfLines={1}>
+                {formatLocationBreadcrumb(
+                  {
+                    buildingName: family.buildingName,
+                    wing: family.wing,
+                    floor: family.floor,
+                    flatUnitNumber: family.flatUnitNumber,
+                    houseNo: house,
+                    villageName: family.villageName,
+                  },
+                  {
+                    wingPrefix: tr('Wing', 'विंग'),
+                    floorPrefix: tr('Floor', 'मजला'),
+                    flatPrefix: tr('Flat', 'फ्लॅट'),
+                    housePrefix: tr('House', 'घर'),
+                  }
+                )}
+              </Text>
+            ) : null}
             <View style={styles.metaRow}>
               <Users size={14} color={color.muted} strokeWidth={2} />
-              <Text style={text.caption}>
-                {fm.length || family.totalMembers} {tr('सदस्य', 'सदस्य', 'Members')}
+              <Text style={[text.caption, tabularNum]}>
+                {fm.length || family.totalMembers} {tr('Members', 'सदस्य')}
               </Text>
             </View>
             <StatusBadge type={family.status} />
@@ -234,7 +315,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
               <ClipboardPlus size={20} color={intentPalette.fg} strokeWidth={2} />
             )}
             <Text style={[text.label, { color: intentPalette.text }]}>
-              {intent === 'referral' ? tr('सदस्य चुनें — रेफरल', 'सदस्य निवडा — संदर्भ', 'Choose member — referral') : tr('सदस्य चुनें — जांच', 'सदस्य निवडा — तपासणी', 'Choose member — check')}
+              {intent === 'referral' ? tr('Choose member — referral', 'सदस्य निवडा — संदर्भ') : tr('Choose member — check', 'सदस्य निवडा — तपासणी')}
             </Text>
           </View>
         ) : null}
@@ -245,12 +326,16 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             style={styles.searchInput}
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder={isListening ? tr('सुन रहे हैं…', 'ऐकत आहे…', 'Listening…') : tr('नाम या घर नंबर', 'नाव किंवा घर क्रमांक', 'Name or house number')}
+            placeholder={
+              isListening
+                ? tr('Listening…', 'ऐकत आहे…')
+                : tr('Name, building, flat, or house no.', 'नाव, इमारत, फ्लॅट किंवा घर क्रमांक')
+            }
             placeholderTextColor={color.faint}
-            accessibilityLabel={tr('खोजें', 'शोधा', 'Search')}
+            accessibilityLabel={tr('Search', 'शोधा')}
           />
-          {searchQuery ? <IconButton icon={X} label={tr('साफ़ करें', 'साफ करा', 'Clear')} onPress={() => setSearchQuery('')} /> : null}
-          <IconButton icon={Mic} tone="accent" filled={isListening} label={tr('बोलकर खोजें', 'बोलून शोधा', 'Search by voice')} onPress={startVoiceSearch} />
+          {searchQuery ? <IconButton icon={X} label={tr('Clear', 'साफ करा')} onPress={() => setSearchQuery('')} /> : null}
+          <IconButton icon={Mic} tone="accent" filled={isListening} label={tr('Search by voice', 'बोलून शोधा')} onPress={startVoiceSearch} />
         </View>
 
         <View style={styles.filterRow}>
@@ -259,17 +344,17 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
               value={filter}
               onChange={setFilter}
               options={[
-                { key: 'all', label: tr('सभी', 'सर्व', 'All'), count: families.length },
-                { key: 'due', label: tr('देय', 'देय', 'Due'), count: counts.due, tone: 'amber' },
-                { key: 'visited', label: tr('पूर्ण', 'पूर्ण', 'Done'), count: counts.visited, tone: 'green' },
-                { key: 'new', label: tr('नए', 'नवीन', 'New'), count: counts.fresh, tone: 'neutral' },
+                { key: 'all', label: tr('All', 'सर्व'), count: families.length },
+                { key: 'due', label: tr('Due', 'देय'), count: counts.due, tone: 'amber' },
+                { key: 'visited', label: tr('Done', 'पूर्ण'), count: counts.visited, tone: 'green' },
+                { key: 'new', label: tr('New', 'नवीन'), count: counts.fresh, tone: 'neutral' },
               ]}
             />
           </View>
           <Pressable
             onPress={() => setShowAddModal(true)}
             accessibilityRole="button"
-            accessibilityLabel={tr('नया परिवार', 'नवीन कुटुंब', 'New family')}
+            accessibilityLabel={tr('New family', 'नवीन कुटुंब')}
             style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
           >
             <Plus size={24} color={color.white} strokeWidth={2.4} />
@@ -292,10 +377,10 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             <EmptyState
               icon={searchQuery ? Search : HousePlus}
               tone={searchQuery ? 'neutral' : 'accent'}
-              title={searchQuery ? tr('कोई परिवार नहीं मिला', 'कुटुंब सापडले नाही', 'No family found') : tr('अभी कोई परिवार नहीं', 'अद्याप कुटुंब नाही', 'No families yet')}
+              title={searchQuery ? tr('No family found', 'कुटुंब सापडले नाही') : tr('No families yet', 'अद्याप कुटुंब नाही')}
               action={
                 searchQuery ? undefined : (
-                  <Button label={tr('नया परिवार', 'नवीन कुटुंब', 'New family')} icon={Plus} full={false} onPress={() => setShowAddModal(true)} />
+                  <Button label={tr('New family', 'नवीन कुटुंब')} icon={Plus} full={false} onPress={() => setShowAddModal(true)} />
                 )
               }
             />
@@ -305,31 +390,107 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
 
       {/* New family form */}
       <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={closeForm}>
-        <Pressable style={styles.scrim} onPress={closeForm} accessibilityLabel={tr('बंद करें', 'बंद करा', 'Close')} />
+        <Pressable style={styles.scrim} onPress={closeForm} accessibilityLabel={tr('Close', 'बंद करा')} />
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.sheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <Text style={text.title}>{tr('नया परिवार', 'नवीन कुटुंब', 'New family')}</Text>
-              <IconButton icon={X} label={tr('बंद करें', 'बंद करा', 'Close')} onPress={closeForm} />
+              <Text style={text.title}>{tr('New family', 'नवीन कुटुंब')}</Text>
+              <IconButton icon={X} label={tr('Close', 'बंद करा')} onPress={closeForm} />
             </View>
             <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-              <Field label={tr('मुखिया का नाम', 'कुटुंबप्रमुखाचे नाव', 'Head of family name')} voice="name" value={newHeadName} onChangeText={(v) => { setNewHeadName(v); setFormError(null); }} autoFocus />
-              <Field label={tr('घर नंबर', 'घर क्रमांक', 'House number')} voice="house" value={newHouseNo} onChangeText={(v) => { setNewHouseNo(v.replace(/[^0-9A-Za-z/-]/g, '')); setFormError(null); }} keyboardType="number-pad" maxLength={6} />
+              <Field label={tr('Head of family name', 'कुटुंबप्रमुखाचे नाव')} voice="name" value={newHeadName} onChangeText={(v) => { setNewHeadName(v); setFormError(null); }} autoFocus />
+              <Field label={tr('House number', 'घर क्रमांक')} voice="house" value={newHouseNo} onChangeText={(v) => { setNewHouseNo(v.replace(/[^0-9A-Za-z/-]/g, '')); setFormError(null); }} keyboardType="number-pad" maxLength={6} />
               <Field
-                label={tr('मोबाइल (वैकल्पिक)', 'मोबाईल (ऐच्छिक)', 'Mobile (optional)')} voice="phone"
+                label={tr('Mobile (optional)', 'मोबाईल (ऐच्छिक)')} voice="phone"
                 value={newPhone}
                 onChangeText={(v) => { setNewPhone(v.replace(/[^0-9]/g, '')); setFormError(null); }}
                 keyboardType="phone-pad"
                 maxLength={10}
-                helper={tr('सभी सदस्य यही नंबर उपयोग करेंगे', 'सर्व सदस्य हाच क्रमांक वापरतील', 'All members will use this number')}
+                helper={tr('All members will use this number', 'सर्व सदस्य हाच क्रमांक वापरतील')}
               />
+              <Field
+                label={tr('Building name (optional)', 'इमारतीचे नाव (ऐच्छिक)')}
+                voice="text"
+                value={newBuildingName}
+                onChangeText={(v) => { setNewBuildingName(v); setFormError(null); }}
+                maxLength={100}
+              />
+              <View style={styles.twoCol}>
+                <View style={styles.flex}>
+                  <Field
+                    label={tr('Wing (optional)', 'विंग (ऐच्छिक)')}
+                    voice="text"
+                    value={newWing}
+                    onChangeText={(v) => { setNewWing(v); setFormError(null); }}
+                    maxLength={20}
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <Field
+                    label={tr('Floor (optional)', 'मजला (ऐच्छिक)')}
+                    voice="text"
+                    value={newFloor}
+                    onChangeText={(v) => { setNewFloor(v); setFormError(null); }}
+                    maxLength={15}
+                  />
+                </View>
+              </View>
+              <Field
+                label={tr('Flat / unit number (optional)', 'फ्लॅट / युनिट क्रमांक (ऐच्छिक)')}
+                voice="text"
+                value={newFlatUnitNumber}
+                onChangeText={(v) => { setNewFlatUnitNumber(v); setFormError(null); }}
+                maxLength={20}
+              />
+              <Text style={text.label}>{tr('Toilet / sanitation', 'शौचालय सुविधा')}</Text>
+              <Chips
+                value={newToiletType || ''}
+                onChange={(v) => setNewToiletType((v === newToiletType ? undefined : v) as FamilyUnit['toiletType'])}
+                options={[
+                  { key: 'Septic Tank', label: tr('Septic Tank', 'सेप्टिक टँक') },
+                  { key: 'Soak Pit', label: tr('Soak Pit', 'शोष खड्डा') },
+                  { key: 'Open Defecation', label: tr('Open', 'उघड्यावर') },
+                  { key: 'Other', label: tr('Other', 'इतर') },
+                ]}
+              />
+              <Text style={text.label}>{tr('Drinking water', 'पिण्याचे पाणी')}</Text>
+              <Chips
+                value={newWaterSource || ''}
+                onChange={(v) => setNewWaterSource((v === newWaterSource ? undefined : v) as FamilyUnit['waterSource'])}
+                options={[
+                  { key: 'Tap Water', label: tr('Tap Water', 'नळ पाणी') },
+                  { key: 'Handpump', label: tr('Handpump', 'हातपंप') },
+                  { key: 'India Mark-II', label: 'India Mark-II' },
+                  { key: 'Well', label: tr('Well', 'विहीर') },
+                  { key: 'Other', label: tr('Other', 'इतर') },
+                ]}
+              />
+              <Text style={text.label}>{tr('Ration card', 'रेशन कार्ड')}</Text>
+              <Chips
+                value={newRationCardType || ''}
+                onChange={(v) => setNewRationCardType((v === newRationCardType ? undefined : v) as FamilyUnit['rationCardType'])}
+                options={[
+                  { key: 'BPL', label: 'BPL' },
+                  { key: 'AAY', label: 'AAY' },
+                  { key: 'APL', label: 'APL' },
+                  { key: 'None', label: tr('None', 'नाही') },
+                ]}
+              />
+              {newRationCardType && newRationCardType !== 'None' ? (
+                <Field
+                  label={tr('Ration card number (optional)', 'रेशन कार्ड क्रमांक (ऐच्छिक)')}
+                  value={newRationCardNumber}
+                  onChangeText={(v) => setNewRationCardNumber(v.replace(/[^0-9A-Za-z/-]/g, ''))}
+                  maxLength={30}
+                />
+              ) : null}
               {formError ? (
                 <Card tone="red">
                   <Text style={[text.label, { color: color.redText }]}>{formError}</Text>
                 </Card>
               ) : null}
-              <Button label={tr('सहेजें', 'जतन करा', 'Save')} icon={HousePlus} loading={saving} onPress={handleCreateFamily} />
+              <Button label={tr('Save', 'जतन करा')} icon={HousePlus} loading={saving} onPress={handleCreateFamily} />
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -386,7 +547,9 @@ const styles = StyleSheet.create({
     ...elevation.card,
   },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
-  houseNo: { width: 64, height: 64, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseNo: { width: 64, height: 64, paddingHorizontal: 4, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseNoDisplay: { ...monoCode, fontSize: 24, fontWeight: '800', textAlign: 'center' },
+  houseNoCompact: { ...monoCode, fontSize: 15, fontWeight: '800', textAlign: 'center' },
   familyText: { flex: 1, gap: 4 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   memberChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingLeft: space.sm },
@@ -424,4 +587,5 @@ const styles = StyleSheet.create({
   sheetHandle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: color.line, marginTop: space.sm },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: space.sm },
   form: { gap: space.lg, paddingBottom: space.lg },
+  twoCol: { flexDirection: 'row', gap: space.md },
 });

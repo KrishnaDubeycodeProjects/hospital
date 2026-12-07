@@ -1,6 +1,6 @@
 /**
- * NHM broadcasts (CHO / NHM → ASHA & ANM).
- * The inbox is cached per worker so messages can be read (and listened to) with no signal;
+ * NHM broadcasts & CHO initiatives (CHO / NHM → ASHA & ANM).
+ * The inbox is cached per worker so messages and allotted initiatives work offline;
  * "read" / "done" marks made offline are queued and replayed on the next successful refresh.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -10,6 +10,14 @@ import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
 
 export type BroadcastPriority = 'NORMAL' | 'URGENT';
 export type BroadcastAudience = 'ALL' | 'ASHA' | 'ANM';
+export type InitiativeType = 'BROADCAST' | 'INITIATIVE' | 'CAMPAIGN' | 'DRIVE';
+
+export interface SectorBuilding {
+  buildingName: string;
+  totalFlats: number;
+  wingCount: number;
+  workerCount: number;
+}
 
 export interface Broadcast {
   id: number;
@@ -18,6 +26,13 @@ export interface Broadcast {
   priority: BroadcastPriority;
   audience: BroadcastAudience;
   dueDate?: string | null;
+  initiativeType?: InitiativeType;
+  startDate?: string | null;
+  endDate?: string | null;
+  targetBuildings?: string[];
+  assignedAshas?: string[];
+  hasVoiceNote?: boolean;
+  audioDurationSec?: number | null;
   createdAt: string;
   senderRole: 'CHO' | 'ADMIN';
   senderName?: string | null;
@@ -32,6 +47,13 @@ export interface SentBroadcast {
   priority: BroadcastPriority;
   audience: BroadcastAudience;
   dueDate?: string | null;
+  initiativeType?: InitiativeType;
+  startDate?: string | null;
+  endDate?: string | null;
+  targetBuildings?: string[];
+  assignedAshas?: string[];
+  hasVoiceNote?: boolean;
+  audioDurationSec?: number | null;
   createdAt: string;
   readCount: number;
   doneCount: number;
@@ -72,7 +94,6 @@ async function postAck(id: number, done: boolean): Promise<boolean> {
       headers: { 'Content-Type': 'application/json', ...HEADERS, ...authHeader() },
       body: JSON.stringify({ done }),
     });
-    // 404: withdrawn / not for me any more — drop the queued mark.
     return res.ok || res.status === 404;
   } catch {
     return false;
@@ -124,22 +145,63 @@ export const BroadcastApi = {
     }
   },
 
-  // ---- CHO side (needs signal: broadcasts are delivered through the server) ----
+  // ---- CHO side ----
+  async getBuildings(): Promise<SectorBuilding[]> {
+    try {
+      const res = await fetch(`${BACKEND_BASE_URL}/api/asha/cho/buildings`, { headers: { ...HEADERS, ...authHeader() } });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data)
+        ? data.map((b: any) => ({
+            buildingName: String(b.buildingName || ''),
+            totalFlats: Number(b.totalFlats) || 0,
+            wingCount: Number(b.wingCount) || 0,
+            workerCount: Number(b.workerCount) || 0,
+          }))
+        : [];
+    } catch {
+      return [];
+    }
+  },
+
   async send(input: {
     title: string;
     message: string;
     priority: BroadcastPriority;
     audience: BroadcastAudience;
-    dueDate?: string | null; // YYYY-MM-DD
-  }): Promise<{ ok: boolean; error?: string }> {
+    dueDate?: string | null;
+    initiativeType?: InitiativeType;
+    startDate?: string | null;
+    endDate?: string | null;
+    targetBuildings?: string[];
+    assignedAshas?: string[];
+  }): Promise<{ ok: boolean; id?: number; error?: string }> {
     try {
       const res = await fetch(`${BACKEND_BASE_URL}/api/asha/cho/broadcasts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...HEADERS, ...authHeader() },
         body: JSON.stringify(input),
       });
-      if (res.ok) return { ok: true };
       const body = await res.json().catch(() => null);
+      if (res.ok) return { ok: true, id: body?.id };
+      return { ok: false, error: body?.error || `HTTP_${res.status}` };
+    } catch {
+      return { ok: false, error: 'OFFLINE' };
+    }
+  },
+
+  async uploadAudio(
+    broadcastId: number,
+    clip: { base64Audio: string; contentType: string; durationSec?: number }
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${BACKEND_BASE_URL}/api/asha/cho/broadcasts/${broadcastId}/audio`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...HEADERS, ...authHeader() },
+        body: JSON.stringify(clip),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok) return { ok: true };
       return { ok: false, error: body?.error || `HTTP_${res.status}` };
     } catch {
       return { ok: false, error: 'OFFLINE' };

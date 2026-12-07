@@ -76,10 +76,10 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
 
   const cadre =
     user.role === 'CHO'
-      ? tr('सामुदायिक स्वास्थ्य अधिकारी', 'समुदाय आरोग्य अधिकारी', 'Community Health Officer')
+      ? tr('Community Health Officer', 'समुदाय आरोग्य अधिकारी')
       : user.role === 'ANM'
-      ? tr('एएनएम', 'एएनएम', 'ANM')
-      : tr('आशा कार्यकर्ता', 'आशा कार्यकर्ती', 'ASHA worker');
+      ? tr('ANM', 'एएनएम')
+      : tr('ASHA Worker', 'आशा कार्यकर्ती');
 
   const area = [user.blockName, user.districtName].filter(Boolean).join(' • ');
 
@@ -110,27 +110,26 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
         {householdCount != null ? (
           <ListRow
             icon={House}
-            title={`${householdCount} ${tr('परिवार', 'कुटुंबे', 'Families')}`}
-            subtitle={tr('आवंटित घर', 'नेमून दिलेली घरे', 'Assigned houses')}
+            title={`${householdCount} ${tr(householdCount === 1 ? 'Family' : 'Families', householdCount === 1 ? 'कुटुंब' : 'कुटुंबे')}`}
+            subtitle={tr('Assigned households', 'नेमून दिलेली घरे')}
           />
         ) : null}
         {user.assignedAnm ? (
-          <ListRow icon={UserRound} tone="neutral" title={user.assignedAnm} subtitle={tr('पर्यवेक्षक', 'पर्यवेक्षक', 'Supervisor')} />
+          <ListRow icon={UserRound} tone="neutral" title={user.assignedAnm} subtitle={tr('Supervisor', 'पर्यवेक्षक')} />
         ) : null}
       </View>
 
-      <SectionTitle label={tr('सेटिंग्स', 'सेटिंग्ज', 'Settings')} />
+      <SectionTitle label={tr('Settings', 'सेटिंग्ज')} />
       <View style={styles.list}>
         <ListRow
           icon={Languages}
-          title={tr('भाषा', 'भाषा', 'Language')}
-          subtitle={language === 'mr' ? 'मराठी' : language === 'en' ? 'English' : 'हिंदी'}
+          title={tr('Language', 'भाषा')}
+          subtitle={language === 'mr' ? 'मराठी' : 'English'}
         />
         <Segmented
           options={[
-            { key: 'hi', label: 'हिंदी' },
-            { key: 'mr', label: 'मराठी' },
             { key: 'en', label: 'English' },
+            { key: 'mr', label: 'मराठी' },
           ]}
           value={language}
           onChange={setLanguage}
@@ -138,8 +137,8 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
         <ListRow
           icon={ttsEnabled ? Volume2 : VolumeX}
           tone={ttsEnabled ? 'accent' : 'neutral'}
-          title={tr('आवाज़', 'आवाज', 'Voice Audio')}
-          subtitle={ttsEnabled ? tr('चालू', 'चालू', 'Enabled') : tr('बंद', 'बंद', 'Disabled')}
+          title={tr('Voice Audio', 'आवाज मार्गदर्शन')}
+          subtitle={ttsEnabled ? tr('Enabled', 'चालू') : tr('Disabled', 'बंद')}
           onPress={() => setTtsEnabled(!ttsEnabled)}
           right={
             <Switch
@@ -147,17 +146,17 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
               onValueChange={setTtsEnabled}
               trackColor={{ true: color.accentLine, false: color.line }}
               thumbColor={ttsEnabled ? color.accent : color.faint}
-              accessibilityLabel={tr('आवाज़', 'आवाज', 'Voice')}
+              accessibilityLabel={tr('Voice Audio', 'आवाज मार्गदर्शन')}
             />
           }
         />
         {user.role === 'ASHA' && onOpenMeetings ? (
-          <ListRow icon={Users} title={tr('बैठकें', 'बैठका', 'Meetings')} subtitle={tr('ग्राम सभा, VHSNC', 'ग्रामसभा, VHSNC', 'Gram Sabha, VHSNC')} onPress={onOpenMeetings} />
+          <ListRow icon={Users} title={tr('Meetings', 'बैठका')} subtitle={tr('Gram Sabha, VHSNC', 'ग्रामसभा, VHSNC')} onPress={onOpenMeetings} />
         ) : null}
         <ListRow
           icon={GraduationCap}
-          title={tr('प्रशिक्षण', 'प्रशिक्षण', 'Training')}
-          subtitle={tr('NHM पाठ्यक्रम', 'NHM अभ्यासक्रम', 'NHM curriculum')}
+          title={tr('Training', 'प्रशिक्षण')}
+          subtitle={tr('NHM curriculum', 'NHM अभ्यासक्रम')}
           onPress={() => setCoursesOpen((o) => !o)}
           right={coursesOpen ? <ChevronUp size={20} color={color.faint} strokeWidth={2} /> : <ChevronDown size={20} color={color.faint} strokeWidth={2} />}
         />
@@ -166,19 +165,19 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
 
       {confirmLogout ? (
         <Card tone="red">
-          <Text style={[text.heading, styles.center]}>{tr('लॉगआउट करें?', 'लॉगआउट करायचे?', 'Log out?')}</Text>
-          <Text style={[text.caption, styles.center]}>{tr('बिना सिंक डेटा फोन में रहेगा', 'सिंक न झालेला डेटा फोनमध्ये राहील', 'Unsynced data will stay on the phone')}</Text>
+          <Text style={[text.heading, styles.center]}>{tr('Log out?', 'लॉगआउट करायचे?')}</Text>
+          <Text style={[text.caption, styles.center]}>{tr('Unsynced data will stay on this device', 'सिंक न झालेला डेटा या फोनमध्ये सुरक्षित राहील')}</Text>
           <View style={styles.confirmRow}>
             <View style={styles.flex}>
-              <Button label={tr('रद्द करें', 'रद्द करा', 'Cancel')} variant="secondary" onPress={() => setConfirmLogout(false)} />
+              <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" onPress={() => setConfirmLogout(false)} />
             </View>
             <View style={styles.flex}>
-              <Button label={tr('लॉगआउट', 'लॉगआउट', 'Log out')} icon={LogOut} variant="danger" onPress={() => logout()} />
+              <Button label={tr('Log out', 'लॉगआउट')} icon={LogOut} variant="danger" onPress={() => logout()} />
             </View>
           </View>
         </Card>
       ) : (
-        <Button label={tr('लॉगआउट', 'लॉगआउट', 'Log out')} icon={LogOut} variant="secondary" onPress={() => setConfirmLogout(true)} />
+        <Button label={tr('Log out', 'लॉगआउट')} icon={LogOut} variant="secondary" onPress={() => setConfirmLogout(true)} />
       )}
     </Screen>
   );

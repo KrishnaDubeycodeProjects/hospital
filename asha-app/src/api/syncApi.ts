@@ -4,7 +4,8 @@ import { OutboxItem } from '../types/storage';
 import { parseQrIdentifier } from '../utils/qrScannerHelper';
 import { authHeader } from './authSession';
 import {
-  buildUploadPayload,
+  MAX_RETRYABLE_ATTEMPTS,
+  buildUploadChunks,
   planOutcomes,
   collectServerIds,
   OutboxOutcome,
@@ -73,6 +74,46 @@ export interface ChoSectorWorker {
   tasksOverdue: number;
   familiesVisited30d: number;
   lastActive: string | null;
+  attendanceStatus?: 'PRESENT' | 'OD' | 'ABSENT' | 'NOT_MARKED' | string;
+  attendanceSource?: 'AUTO' | 'MANUAL' | null;
+  attendanceNote?: string | null;
+  completedFlatsToday?: number;
+  visitsLoggedToday?: number;
+  firstCheckIn?: string | null;
+  latestTimestamp?: string | null;
+  totalFieldMinsToday?: number;
+  completedDrivesToday?: number;
+  completedSurveysToday?: number;
+}
+
+export interface ChoDailyVisitRow {
+  id: number;
+  offlineId?: string;
+  buildingName?: string | null;
+  wing?: string | null;
+  floor?: string | null;
+  flatUnitNumber?: string | null;
+  headName?: string | null;
+  memberName?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  durationMins?: number | null;
+  visitStatus: string;
+  outcome?: string | null;
+  notes?: string | null;
+  visitDate: string;
+}
+
+export interface ChoDailyVisitsResponse {
+  date: string;
+  attendance: {
+    status: string;
+    source?: string | null;
+    markedBy?: string | null;
+    markedAt?: string | null;
+    note?: string | null;
+  };
+  visits: ChoDailyVisitRow[];
 }
 
 /** GET /api/asha/cho/workers/{phone}/activity */
@@ -101,10 +142,11 @@ export interface SyncResult {
   syncedCount: number;
   qrPayload?: string;
   downloadedTasksCount?: number;
+  requiresLogin?: boolean;
 }
 
-type SyncLang = 'hi' | 'mr' | string;
-const msg = (lang: SyncLang, hi: string, mr: string, en?: string) => (lang === 'mr' ? mr : lang === 'en' ? en || hi : hi);
+type SyncLang = 'en' | 'mr' | string;
+const msg = (lang: SyncLang, en: string, mr: string) => (lang === 'mr' ? mr : en);
 
 /**
  * Auto-sync coordination (shared by heartbeat, NetInfo, browser events and manual taps):
@@ -114,9 +156,27 @@ const msg = (lang: SyncLang, hi: string, mr: string, en?: string) => (lang === '
  *   failing server is not hammered every 5 s by the heartbeat.
  */
 let inFlightSync: Promise<SyncResult> | null = null;
+let resyncQueued = false;
 let consecutiveFailures = 0;
 let nextAttemptAt = 0;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
+const UPLOAD_DOWNLOAD_TIMEOUT_MS = 45000;
+const ANM_CHO_TIMEOUT_MS = 18000;
+const PING_TIMEOUT_MS = 15000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = ANM_CHO_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
 
 function registerFailure(): void {
   consecutiveFailures += 1;
@@ -140,7 +200,7 @@ export class SyncApi {
     anmPhone: string = '9876543211'
   ): Promise<boolean> {
     try {
-      const res = await fetch(`${BACKEND_BASE_URL}/api/anm/session`, {
+      const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/anm/session`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -148,7 +208,7 @@ export class SyncApi {
           ...NGROK_HEADERS, ...authHeader(),
         },
         body: JSON.stringify({ title, category, qrCode }),
-      });
+      }, ANM_CHO_TIMEOUT_MS);
       return res.ok;
     } catch (e) {
       console.warn('Could not register ANM session with backend:', e);
@@ -158,9 +218,9 @@ export class SyncApi {
 
   static async getAnmIncomingData(anmPhone: string = '9876543211'): Promise<any[]> {
     try {
-      const res = await fetch(`${BACKEND_BASE_URL}/api/anm/data?section=ALL`, {
+      const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/anm/data?section=ALL`, {
         headers: { 'X-ANM-Phone': anmPhone, ...NGROK_HEADERS, ...authHeader() },
-      });
+      }, ANM_CHO_TIMEOUT_MS);
       if (res.ok) return await res.json();
       return [];
     } catch {
@@ -170,7 +230,11 @@ export class SyncApi {
 
   /** ASHAs assigned to the signed-in ANM. Throws on network/HTTP failure so callers can show a retry state. */
   static async getAnmAshas(): Promise<AnmAshaWorker[]> {
-    const res = await fetch(`${BACKEND_BASE_URL}/api/anm/ashas`, { headers: { ...NGROK_HEADERS, ...authHeader() } });
+    const res = await fetchWithTimeout(
+      `${BACKEND_BASE_URL}/api/anm/ashas`,
+      { headers: { ...NGROK_HEADERS, ...authHeader() } },
+      ANM_CHO_TIMEOUT_MS
+    );
     if (!res.ok) throw new Error(`ashas ${res.status}`);
     const data = await res.json();
     return Array.isArray(data) ? data : [];
@@ -178,9 +242,9 @@ export class SyncApi {
 
   /** All forms an ASHA has sent to ANM (newest first). Throws on failure. */
   static async getAnmAshaForms(ashaPhone: string): Promise<AnmSurveyForm[]> {
-    const res = await fetch(`${BACKEND_BASE_URL}/api/anm/data/${encodeURIComponent(ashaPhone)}/forms`, {
+    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/anm/data/${encodeURIComponent(ashaPhone)}/forms`, {
       headers: { ...NGROK_HEADERS, ...authHeader() },
-    });
+    }, ANM_CHO_TIMEOUT_MS);
     if (!res.ok) throw new Error(`forms ${res.status}`);
     const data = await res.json();
     return Array.isArray(data) ? data : [];
@@ -192,7 +256,11 @@ export class SyncApi {
    * Throws on network/other HTTP failure so callers can show a retry state.
    */
   static async getChoSectorWorkers(): Promise<ChoSectorWorker[]> {
-    const res = await fetch(`${BACKEND_BASE_URL}/api/asha/cho/workers`, { headers: { ...NGROK_HEADERS, ...authHeader() } });
+    const res = await fetchWithTimeout(
+      `${BACKEND_BASE_URL}/api/asha/cho/workers`,
+      { headers: { ...NGROK_HEADERS, ...authHeader() } },
+      ANM_CHO_TIMEOUT_MS
+    );
     if (res.status === 403) {
       const body = await res.json().catch(() => null);
       if (body && body.error === 'NO_SECTOR') return [];
@@ -217,15 +285,54 @@ export class SyncApi {
           tasksOverdue: Number(w.tasksOverdue) || 0,
           familiesVisited30d: Number(w.familiesVisited30d) || 0,
           lastActive: w.lastActive || null,
+          attendanceStatus: w.attendanceStatus || 'NOT_MARKED',
+          attendanceSource: w.attendanceSource || null,
+          attendanceNote: w.attendanceNote || null,
+          completedFlatsToday: Number(w.completedFlatsToday) || 0,
+          visitsLoggedToday: Number(w.visitsLoggedToday) || 0,
+          firstCheckIn: w.firstCheckIn || null,
+          latestTimestamp: w.latestTimestamp || null,
+          totalFieldMinsToday: Number(w.totalFieldMinsToday) || 0,
+          completedDrivesToday: Number(w.completedDrivesToday) || 0,
+          completedSurveysToday: Number(w.completedSurveysToday) || 0,
         }))
       : [];
   }
 
+  /** Daily flat-by-flat visit breakdown + attendance record for one worker in the CHO sector. */
+  static async getChoWorkerDailyVisits(phone: string, date?: string): Promise<ChoDailyVisitsResponse> {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : '';
+    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/daily-visits${qs}`, {
+      headers: { ...NGROK_HEADERS, ...authHeader() },
+    }, ANM_CHO_TIMEOUT_MS);
+    if (!res.ok) throw new Error(`daily visits ${res.status}`);
+    return await res.json();
+  }
+
+  /** Manual CHO attendance / OD override (PRESENT | OD | ABSENT). */
+  static async markChoWorkerAttendance(
+    phone: string,
+    status: 'PRESENT' | 'OD' | 'ABSENT',
+    note?: string,
+    date?: string
+  ): Promise<boolean> {
+    try {
+      const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...NGROK_HEADERS, ...authHeader() },
+        body: JSON.stringify({ status, note: note || null, date: date || null }),
+      }, ANM_CHO_TIMEOUT_MS);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   /** Daily trend (14 days) + recent activity of one sector worker. Throws on failure. */
   static async getChoWorkerActivity(phone: string): Promise<ChoWorkerActivity> {
-    const res = await fetch(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/activity`, {
+    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/activity`, {
       headers: { ...NGROK_HEADERS, ...authHeader() },
-    });
+    }, ANM_CHO_TIMEOUT_MS);
     if (!res.ok) throw new Error(`worker activity ${res.status}`);
     const data = await res.json();
     return {
@@ -241,14 +348,14 @@ export class SyncApi {
    */
   static async pingServer(): Promise<boolean> {
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch(`${BACKEND_BASE_URL}/actuator/health`, {
-        method: 'GET',
-        headers: { 'X-ASHA-Phone': getStorageWorkerPhone(), ...NGROK_HEADERS, ...authHeader() },
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
+      const res = await fetchWithTimeout(
+        `${BACKEND_BASE_URL}/actuator/health`,
+        {
+          method: 'GET',
+          headers: { 'X-ASHA-Phone': getStorageWorkerPhone(), ...NGROK_HEADERS, ...authHeader() },
+        },
+        PING_TIMEOUT_MS
+      );
       return res.status >= 200 && res.status < 500;
     } catch {
       return false;
@@ -262,9 +369,9 @@ export class SyncApi {
   static async syncOutbox(
     ashaPhone: string = getStorageWorkerPhone(),
     sectionFilter: string = 'CHILD_VAX',
-    options: { lang?: SyncLang; force?: boolean; role?: string } = {}
+    options: { lang?: SyncLang; force?: boolean; role?: string; skipPing?: boolean } = {}
   ): Promise<SyncResult> {
-    const lang = options.lang || 'hi';
+    const lang = options.lang || 'en';
     const role = options.role || 'ASHA';
     if (inFlightSync) return inFlightSync;
 
@@ -273,14 +380,26 @@ export class SyncApi {
       return {
         success: false,
         mode: 'OFFLINE_QUEUED',
-        message: msg(lang, `${pending.length} रिकॉर्ड सुरक्षित, पुनः प्रयास शीघ्र`, `${pending.length} नोंदी सुरक्षित, लवकरच पुन्हा प्रयत्न`, `${pending.length} records safe, retrying soon`),
+        message: msg(lang, `${pending.length} records safe, retrying soon`, `${pending.length} नोंदी सुरक्षित, लवकरच पुन्हा प्रयत्न`),
         syncedCount: 0,
       };
     }
 
-    inFlightSync = this.runSyncOutbox(ashaPhone, sectionFilter, lang, role).finally(() => {
-      inFlightSync = null;
-    });
+    let shouldFollowUp = false;
+    inFlightSync = this.runSyncOutbox(ashaPhone, sectionFilter, lang, role, Boolean(options.skipPing))
+      .then((res) => {
+        if (resyncQueued && !res.requiresLogin) {
+          shouldFollowUp = true;
+        }
+        resyncQueued = false;
+        return res;
+      })
+      .finally(() => {
+        inFlightSync = null;
+        if (shouldFollowUp) {
+          SyncApi.syncOutbox(ashaPhone, sectionFilter, { lang, role, force: false, skipPing: true }).catch(() => {});
+        }
+      });
     return inFlightSync;
   }
 
@@ -290,6 +409,9 @@ export class SyncApi {
    */
   static resetBackoff(): void {
     registerSuccess();
+    if (inFlightSync !== null) {
+      resyncQueued = true;
+    }
   }
 
   /** True while an outbox sync is running (lets callers skip redundant triggers). */
@@ -297,13 +419,19 @@ export class SyncApi {
     return inFlightSync !== null;
   }
 
+  /** True while failure backoff is active (lets heartbeat skip thrash). */
+  static isBackoffActive(): boolean {
+    return Date.now() < nextAttemptAt;
+  }
+
   private static async runSyncOutbox(
     ashaPhone: string,
     sectionFilter: string,
     lang: SyncLang,
-    role: string
+    role: string,
+    skipPing: boolean = false
   ): Promise<SyncResult> {
-    const isOnline = await this.pingServer();
+    const isOnline = skipPing ? true : await this.pingServer();
 
     if (!isOnline) {
       const pendingItems = await OfflineStorageService.getPendingOutbox();
@@ -313,9 +441,8 @@ export class SyncApi {
         mode: 'OFFLINE_QUEUED',
         message: msg(
           lang,
-          `ऑफलाइन: ${pendingItems.length} रिकॉर्ड सुरक्षित। नेटवर्क मिलते ही अपने आप सिंक होंगे।`,
-          `ऑफलाइन: ${pendingItems.length} नोंदी सुरक्षित. नेटवर्क मिळताच आपोआप सिंक होतील.`,
-          `Offline: ${pendingItems.length} records saved. They will sync automatically when network is available.`
+          `Offline: ${pendingItems.length} records saved. They will sync automatically when network is available.`,
+          `ऑफलाइन: ${pendingItems.length} नोंदी सुरक्षित. नेटवर्क मिळताच आपोआप सिंक होतील.`
         ),
         syncedCount: pendingItems.length,
         qrPayload,
@@ -325,7 +452,7 @@ export class SyncApi {
     try {
       const pendingItems = await OfflineStorageService.getPendingOutbox();
 
-      // 1. UPLOAD ALL PENDING LOCAL CHANGES TO CLOUD (sync contract v2, per-record acks)
+      // 1. UPLOAD ALL PENDING LOCAL CHANGES TO CLOUD (sync contract v2, coalesced & chunked)
       let uploadedOk = 0;
       let failedCount = 0;
       let retryCount = 0;
@@ -337,29 +464,48 @@ export class SyncApi {
           OfflineStorageService.getFollowUps(),
           OfflineStorageService.getChildVaccinations(),
         ]);
-        const built = buildUploadPayload(pendingItems, {
+        const builtChunks = buildUploadChunks(pendingItems, {
           families: famList,
           members: memList,
           followUps: taskList,
           vaccinations: vaxList,
         });
 
-        const outcomes: OutboxOutcome[] = built.unsupportedIds.map((id) => ({
-          id,
-          outcome: 'FAILED' as const,
-          error: 'UNSUPPORTED_ACTION',
-        }));
+        if (builtChunks.unsupportedIds.length > 0) {
+          const unsupportedOutcomes: OutboxOutcome[] = builtChunks.unsupportedIds.map((id) => ({
+            id,
+            outcome: 'FAILED' as const,
+            error: 'UNSUPPORTED_ACTION',
+          }));
+          await OfflineStorageService.applyOutboxOutcomes(unsupportedOutcomes);
+          failedCount += unsupportedOutcomes.length;
+        }
 
-        if (built.uploadedIds.length > 0) {
-          const uploadRes = await fetch(`${BACKEND_BASE_URL}/api/sync/upload`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-ASHA-Phone': ashaPhone,
-              ...NGROK_HEADERS, ...authHeader(),
-            },
-            body: JSON.stringify(built.body),
-          });
+        let uploadAborted = false;
+        for (const chunk of builtChunks.chunks) {
+          if (chunk.uploadedIds.length === 0) continue;
+          let uploadRes: Response;
+          try {
+            uploadRes = await fetchWithTimeout(
+              `${BACKEND_BASE_URL}/api/sync/upload`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-ASHA-Phone': ashaPhone,
+                  ...NGROK_HEADERS, ...authHeader(),
+                },
+                body: JSON.stringify(chunk.body),
+              },
+              UPLOAD_DOWNLOAD_TIMEOUT_MS
+            );
+          } catch {
+            const retryOutcomes = planOutcomes(pendingItems, chunk.uploadedIds, null, chunk.coalescedIds);
+            await OfflineStorageService.applyOutboxOutcomes(retryOutcomes);
+            retryCount += retryOutcomes.filter((o) => o.outcome === 'RETRY').length;
+            uploadAborted = true;
+            break;
+          }
 
           let ack: { results?: SyncRecordResult[]; rejected?: number } | null = null;
           if (uploadRes.ok) {
@@ -370,73 +516,150 @@ export class SyncApi {
             }
           }
           if (uploadRes.status === 401 || uploadRes.status === 403) authRejected = true;
-          // Non-2xx → ack stays null → every uploaded item is retried (server upserts are idempotent).
-          outcomes.push(...planOutcomes(pendingItems, built.uploadedIds, ack));
           if (ack?.results) {
             await OfflineStorageService.applyServerIds(collectServerIds(ack.results));
           }
-        }
+          // Non-2xx → ack stays null → every uploaded item in this chunk is retried.
+          const chunkOutcomes = planOutcomes(pendingItems, chunk.uploadedIds, ack, chunk.coalescedIds);
+          await OfflineStorageService.applyOutboxOutcomes(chunkOutcomes);
+          uploadedOk += chunkOutcomes.filter((o) => o.outcome === 'SYNCED').length;
+          failedCount += chunkOutcomes.filter((o) => o.outcome === 'FAILED').length;
+          retryCount += chunkOutcomes.filter((o) => o.outcome === 'RETRY').length;
 
-        // ANM dispatch has its own endpoint; only retire the item when the server confirms it.
-        for (const anmItem of built.anmSends) {
-          let ok = false;
-          try {
-            const res = await fetch(`${BACKEND_BASE_URL}/api/sync/send-to-anm`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-ASHA-Phone': ashaPhone,
-                ...NGROK_HEADERS, ...authHeader(),
-              },
-              body: JSON.stringify({
-                section: anmItem.payload?.sectionFilter || 'ALL',
-                anmIdentifier: parseQrIdentifier(anmItem.payload?.anmPhoneOrCode || 'ANM-CHANDPUR-01') || 'ANM-CHANDPUR-01',
-              }),
-            });
-            ok = res.ok;
-          } catch (anmErr) {
-            console.warn('ANM remote sync note:', anmErr);
+          if (authRejected || !uploadRes.ok) {
+            uploadAborted = !authRejected;
+            break;
           }
-          outcomes.push(ok ? { id: anmItem.id, outcome: 'SYNCED' } : { id: anmItem.id, outcome: 'RETRY', error: 'ANM_SEND_FAILED' });
         }
-
-        // CHO sector validations (physical referral triage / transport sign-off).
-        for (const approval of built.choApprovals) {
-          let outcome: OutboxOutcome;
-          try {
-            const res = await fetch(`${BACKEND_BASE_URL}/api/asha/referrals/${approval.payload.serverTaskId}/approve`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'X-ASHA-Phone': ashaPhone, ...NGROK_HEADERS, ...authHeader() },
-              body: JSON.stringify({ note: approval.payload.note || null }),
-            });
-            outcome = res.ok
-              ? { id: approval.id, outcome: 'SYNCED' }
-              : res.status === 404 || res.status === 403
-              ? { id: approval.id, outcome: 'FAILED', error: res.status === 404 ? 'NOT_IN_SECTOR' : 'NO_SECTOR' }
-              : { id: approval.id, outcome: 'RETRY', error: 'HTTP_' + res.status };
-          } catch {
-            outcome = { id: approval.id, outcome: 'RETRY', error: 'NETWORK' };
-          }
-          outcomes.push(outcome);
-        }
-
-        await OfflineStorageService.applyOutboxOutcomes(outcomes);
-        uploadedOk = outcomes.filter((o) => o.outcome === 'SYNCED').length;
-        failedCount = outcomes.filter((o) => o.outcome === 'FAILED').length;
-        retryCount = outcomes.filter((o) => o.outcome === 'RETRY').length;
 
         if (authRejected) {
           registerFailure();
           return {
             success: false,
             mode: 'OFFLINE_QUEUED',
+            requiresLogin: true,
             message: msg(
               lang,
-              `सत्र समाप्त — पुनः लॉगिन करें। ${retryCount} रिकॉर्ड फोन में सुरक्षित हैं।`,
-              `सत्र संपले — पुन्हा लॉगिन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`,
-              `Session expired — please log in again. ${retryCount} records are safe on the phone.`
+              `Session expired — please log in again. ${retryCount} records are safe on the phone.`,
+              `सत्र संपले — पुन्हा लॉगिन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
             ),
-            syncedCount: 0,
+            syncedCount: uploadedOk,
+          };
+        }
+
+        if (uploadAborted) {
+          registerFailure();
+          return {
+            success: false,
+            mode: 'OFFLINE_QUEUED',
+            message: msg(
+              lang,
+              `Server did not accept the upload. ${retryCount} records are safe and will be retried.`,
+              `सर्व्हरने अपलोड स्वीकारला नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`
+            ),
+            syncedCount: uploadedOk,
+          };
+        }
+
+        const tailOutcomes: OutboxOutcome[] = [];
+        // ANM dispatch has its own endpoint; only retire the item when the server confirms it.
+        for (const anmItem of builtChunks.anmSends) {
+          let outcome: OutboxOutcome;
+          try {
+            const res = await fetchWithTimeout(
+              `${BACKEND_BASE_URL}/api/sync/send-to-anm`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-ASHA-Phone': ashaPhone,
+                  ...NGROK_HEADERS, ...authHeader(),
+                },
+                body: JSON.stringify({
+                  section: anmItem.payload?.sectionFilter || 'ALL',
+                  anmIdentifier: parseQrIdentifier(anmItem.payload?.anmPhoneOrCode || '') || anmItem.payload?.anmPhoneOrCode || '',
+                }),
+              },
+              ANM_CHO_TIMEOUT_MS
+            );
+            if (res.ok) {
+              outcome = { id: anmItem.id, outcome: 'SYNCED' };
+            } else if (res.status === 401 || res.status === 403) {
+              authRejected = true;
+              outcome = { id: anmItem.id, outcome: 'RETRY', error: 'SESSION_EXPIRED' };
+            } else if (res.status === 400 || res.status === 422) {
+              outcome = { id: anmItem.id, outcome: 'FAILED', error: 'ANM_NOT_FOUND' };
+            } else {
+              const attempts = (anmItem.retryCount || 0) + 1;
+              outcome =
+                attempts >= MAX_RETRYABLE_ATTEMPTS
+                  ? { id: anmItem.id, outcome: 'FAILED', error: 'ANM_SEND_FAILED' }
+                  : { id: anmItem.id, outcome: 'RETRY', error: 'ANM_SEND_FAILED' };
+            }
+          } catch (anmErr) {
+            console.warn('ANM remote sync note:', anmErr);
+            const attempts = (anmItem.retryCount || 0) + 1;
+            outcome =
+              attempts >= MAX_RETRYABLE_ATTEMPTS
+                ? { id: anmItem.id, outcome: 'FAILED', error: 'ANM_SEND_FAILED' }
+                : { id: anmItem.id, outcome: 'RETRY', error: 'ANM_SEND_FAILED' };
+          }
+          tailOutcomes.push(outcome);
+        }
+
+        // CHO sector validations (physical referral triage / transport sign-off).
+        for (const approval of builtChunks.choApprovals) {
+          let outcome: OutboxOutcome;
+          try {
+            const res = await fetchWithTimeout(
+              `${BACKEND_BASE_URL}/api/asha/referrals/${approval.payload.serverTaskId}/approve`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-ASHA-Phone': ashaPhone, ...NGROK_HEADERS, ...authHeader() },
+                body: JSON.stringify({ note: approval.payload.note || null }),
+              },
+              ANM_CHO_TIMEOUT_MS
+            );
+            if (res.status === 401 || res.status === 403) {
+              authRejected = true;
+            }
+            const attempts = (approval.retryCount || 0) + 1;
+            outcome = res.ok
+              ? { id: approval.id, outcome: 'SYNCED' }
+              : res.status === 404 || res.status === 403
+              ? { id: approval.id, outcome: 'FAILED', error: res.status === 404 ? 'NOT_IN_SECTOR' : 'NO_SECTOR' }
+              : attempts >= MAX_RETRYABLE_ATTEMPTS
+              ? { id: approval.id, outcome: 'FAILED', error: 'HTTP_' + res.status }
+              : { id: approval.id, outcome: 'RETRY', error: 'HTTP_' + res.status };
+          } catch {
+            const attempts = (approval.retryCount || 0) + 1;
+            outcome =
+              attempts >= MAX_RETRYABLE_ATTEMPTS
+                ? { id: approval.id, outcome: 'FAILED', error: 'NETWORK' }
+                : { id: approval.id, outcome: 'RETRY', error: 'NETWORK' };
+          }
+          tailOutcomes.push(outcome);
+        }
+
+        if (tailOutcomes.length > 0) {
+          await OfflineStorageService.applyOutboxOutcomes(tailOutcomes);
+          uploadedOk += tailOutcomes.filter((o) => o.outcome === 'SYNCED').length;
+          failedCount += tailOutcomes.filter((o) => o.outcome === 'FAILED').length;
+          retryCount += tailOutcomes.filter((o) => o.outcome === 'RETRY').length;
+        }
+
+        if (authRejected) {
+          registerFailure();
+          return {
+            success: false,
+            mode: 'OFFLINE_QUEUED',
+            requiresLogin: true,
+            message: msg(
+              lang,
+              `Session expired — please log in again. ${retryCount} records are safe on the phone.`,
+              `सत्र संपले — पुन्हा लॉगिन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
+            ),
+            syncedCount: uploadedOk,
           };
         }
 
@@ -447,35 +670,48 @@ export class SyncApi {
             mode: 'OFFLINE_QUEUED',
             message: msg(
               lang,
-              `सर्वर ने अपलोड स्वीकार नहीं किया। ${retryCount} रिकॉर्ड सुरक्षित हैं, पुनः प्रयास होगा।`,
-              `सर्व्हरने अपलोड स्वीकारला नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`,
-              `Server did not accept the upload. ${retryCount} records are safe and will be retried.`
+              `Server did not accept the upload. ${retryCount} records are safe and will be retried.`,
+              `सर्व्हरने अपलोड स्वीकारला नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`
             ),
             syncedCount: 0,
           };
         }
       }
 
-      // 2. DOWNLOAD REMOTE REFERRAL & PATIENT UPDATES
+      // 2. DOWNLOAD REMOTE REFERRAL & PATIENT UPDATES (delta via stored serverTimestamp)
       let newReferralsCount = 0;
+      let downloadAuthRejected = false;
       try {
-        const downloadRes = await fetch(
-          `${BACKEND_BASE_URL}/api/sync/download?since=1970-01-01T00:00:00Z`,
+        const [lastSync, localFamilies] = await Promise.all([
+          OfflineStorageService.getLastSyncTimestamp(),
+          OfflineStorageService.getFamilies(),
+        ]);
+        const sinceParam = localFamilies.length > 0 && lastSync ? lastSync : '1970-01-01T00:00:00Z';
+        const downloadRes = await fetchWithTimeout(
+          `${BACKEND_BASE_URL}/api/sync/download?since=${encodeURIComponent(sinceParam)}`,
           {
             headers: { 'X-ASHA-Phone': ashaPhone, ...NGROK_HEADERS, ...authHeader() },
-          }
+          },
+          UPLOAD_DOWNLOAD_TIMEOUT_MS
         );
 
-        if (downloadRes.ok) {
+        if (downloadRes.status === 401 || downloadRes.status === 403) {
+          downloadAuthRejected = true;
+        } else if (downloadRes.ok) {
           const remoteData = await downloadRes.json();
 
-          // 🌟 Rehydrate & merge remote families, members, and tombstones into local storage
-          if ((remoteData.families && Array.isArray(remoteData.families)) || (remoteData.members && Array.isArray(remoteData.members))) {
+          // 🌟 Rehydrate & merge remote families, members, visit logs, and tombstones into local storage
+          if (
+            (remoteData.families && Array.isArray(remoteData.families)) ||
+            (remoteData.members && Array.isArray(remoteData.members)) ||
+            (remoteData.visitLogs && Array.isArray(remoteData.visitLogs))
+          ) {
             await OfflineStorageService.mergeRemoteLedger(
               remoteData.families || [],
               remoteData.members || [],
               [...(remoteData.deletedFamilyIds || []), ...(remoteData.deletedFamilyClientUuids || [])],
-              [...(remoteData.deletedMemberIds || []), ...(remoteData.deletedMemberClientUuids || [])]
+              [...(remoteData.deletedMemberIds || []), ...(remoteData.deletedMemberClientUuids || [])],
+              remoteData.visitLogs || []
             );
           }
 
@@ -495,27 +731,50 @@ export class SyncApi {
                 if (existingTasks.some((t) => String(t.sourceReferralId) === sourceReferralId)) continue;
 
                 await OfflineStorageService.ingestMissedReferral({
-                  memberName: remTask.memberName || msg(lang, 'लाभार्थी', 'लाभार्थी', 'Beneficiary'),
+                  memberName: remTask.memberName || msg(lang, 'Beneficiary', 'लाभार्थी'),
                   houseNumber: remTask.houseNumber,
                   daysOverdue: days,
-                  referralReason: remTask.title || msg(lang, 'अस्पताल रेफरल फॉलो-अप', 'रुग्णालय संदर्भ पाठपुरावा', 'Hospital referral follow-up'),
+                  referralReason: remTask.title || msg(lang, 'Hospital referral follow-up', 'रुग्णालय संदर्भ पाठपुरावा'),
                   sourceReferralId,
                 });
                 newReferralsCount++;
               }
             }
           }
+
+          if (typeof remoteData?.serverTimestamp === 'string' && remoteData.serverTimestamp.trim()) {
+            await OfflineStorageService.setLastSyncTimestamp(remoteData.serverTimestamp);
+          }
         }
       } catch (dlErr) {
         console.warn('Could not complete download sync:', dlErr);
       }
 
+      if (downloadAuthRejected) {
+        registerFailure();
+        return {
+          success: false,
+          mode: 'OFFLINE_QUEUED',
+          requiresLogin: true,
+          message: msg(
+            lang,
+            'Session expired — please log in again. Data is safe on the phone.',
+            'सत्र संपले — पुन्हा लॉगिन करा. डेटा फोनमध्ये सुरक्षित आहे.'
+          ),
+          syncedCount: uploadedOk,
+        };
+      }
+
       // CHO: refresh sector referrals from every ASHA in the sector.
       if (role === 'CHO') {
         try {
-          const res = await fetch(`${BACKEND_BASE_URL}/api/asha/cho/referrals?scope=all`, {
-            headers: { 'X-ASHA-Phone': ashaPhone, ...NGROK_HEADERS, ...authHeader() },
-          });
+          const res = await fetchWithTimeout(
+            `${BACKEND_BASE_URL}/api/asha/cho/referrals?scope=all`,
+            {
+              headers: { 'X-ASHA-Phone': ashaPhone, ...NGROK_HEADERS, ...authHeader() },
+            },
+            ANM_CHO_TIMEOUT_MS
+          );
           if (res.ok) {
             const rows = await res.json();
             if (Array.isArray(rows)) await OfflineStorageService.mergeChoSectorReferrals(rows);
@@ -527,28 +786,24 @@ export class SyncApi {
 
       if (retryCount > 0) registerFailure();
       else registerSuccess();
-      const partsHi = [`सिंक सफल: ${uploadedOk} बदलाव भेजे।`];
       const partsMr = [`सिंक यशस्वी: ${uploadedOk} बदल पाठवले.`];
       const partsEn = [`Sync successful: ${uploadedOk} changes sent.`];
       if (retryCount > 0) {
-        partsHi.push(`${retryCount} पुनः प्रयास में।`);
         partsMr.push(`${retryCount} पुन्हा प्रयत्नात.`);
         partsEn.push(`${retryCount} pending retry.`);
       }
       if (failedCount > 0) {
-        partsHi.push(`${failedCount} अस्वीकृत — जाँच आवश्यक।`);
         partsMr.push(`${failedCount} नाकारल्या — तपासणी आवश्यक.`);
         partsEn.push(`${failedCount} rejected — needs review.`);
       }
       if (newReferralsCount > 0) {
-        partsHi.push(`${newReferralsCount} नए रेफरल मिले।`);
         partsMr.push(`${newReferralsCount} नवीन संदर्भ मिळाले.`);
         partsEn.push(`${newReferralsCount} new referrals received.`);
       }
       return {
         success: failedCount === 0 && retryCount === 0,
         mode: 'ONLINE_SYNCED',
-        message: msg(lang, partsHi.join(' '), partsMr.join(' '), partsEn.join(' ')),
+        message: msg(lang, partsEn.join(' '), partsMr.join(' ')),
         syncedCount: uploadedOk,
         downloadedTasksCount: newReferralsCount,
       };
@@ -558,7 +813,7 @@ export class SyncApi {
       return {
         success: false,
         mode: 'OFFLINE_QUEUED',
-        message: msg(lang, 'सिंक बाधित। डेटा फोन में सुरक्षित है।', 'सिंक खंडित. डेटा फोनमध्ये सुरक्षित आहे.', 'Sync interrupted. Data is safe on the phone.'),
+        message: msg(lang, 'Sync interrupted. Data is safe on the phone.', 'सिंक खंडित. डेटा फोनमध्ये सुरक्षित आहे.'),
         syncedCount: 0,
       };
     }
@@ -579,14 +834,15 @@ export class SyncApi {
 
     if (isOnline) {
       try {
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           `${BACKEND_BASE_URL}/api/followups/simulate-missed-referral?daysOverdue=${params.daysOverdue}&houseNumber=${params.houseNumber}&referralReason=${encodeURIComponent(
             params.referralReason
           )}`,
           {
             method: 'POST',
             headers: { 'X-ASHA-Phone': getStorageWorkerPhone(), ...NGROK_HEADERS, ...authHeader() },
-          }
+          },
+          ANM_CHO_TIMEOUT_MS
         );
         if (res.ok) {
           syncedOnline = true;
@@ -651,7 +907,7 @@ export class SyncApi {
       }
 
       try {
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           `${BACKEND_BASE_URL}/api/sync/send-to-anm`,
           {
             method: 'POST',
@@ -664,7 +920,8 @@ export class SyncApi {
               section: sectionFilter,
               anmIdentifier: parseQrIdentifier(anmPhoneOrCode) || anmPhoneOrCode,
             }),
-          }
+          },
+          ANM_CHO_TIMEOUT_MS
         );
         if (res.status === 422) {
           // Server could not match the code to an ANM and this ASHA has no assigned ANM: nothing is sent.

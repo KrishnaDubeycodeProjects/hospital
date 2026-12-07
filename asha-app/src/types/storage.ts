@@ -9,6 +9,10 @@ export interface FamilyUnit {
   headDob?: string; // Date of birth for head of household
   primaryPhone: string; // Primary contact phone number
   villageName: string;
+  buildingName?: string;
+  wing?: string;
+  floor?: string;
+  flatUnitNumber?: string;
   visitIntervalDays: 7 | 15 | 30 | null;
   nextVisitDate: string;
   lastVisitedAt: string | null;
@@ -22,10 +26,23 @@ export interface FamilyUnit {
   toiletType?: 'Septic Tank' | 'Soak Pit' | 'Open Defecation' | 'Other';
   waterSource?: 'Handpump' | 'India Mark-II' | 'Well' | 'Tap Water' | 'Other';
   bplCard?: boolean;
+  rationCardType?: 'BPL' | 'AAY' | 'APL' | 'None';
+  rationCardNumber?: string;
   religion?: 'Hindu' | 'Muslim' | 'Sikh' | 'Christian' | 'Other';
   casteCategory?: 'SC' | 'ST' | 'OBC' | 'General' | 'Other';
   markedForHomeVisit?: boolean;
   updatedAt: string;
+}
+
+export type CareTagStatus = 'Given' | 'Due' | 'Not Given';
+
+export interface PregnancyCareRecord {
+  tags: Record<string, CareTagStatus>;
+  hb?: number;
+  bp?: string;
+  weight?: number;
+  highRiskFactors?: string[];
+  updatedAt?: string;
 }
 
 export interface FamilyMember {
@@ -46,7 +63,9 @@ export interface FamilyMember {
   isAbhaLinked: boolean;
   isPregnant: boolean;
   expectedDeliveryDate?: string;
+  lmpDate?: string;
   isHrp?: boolean; // High Risk Pregnancy (HRP)
+  pregnancyCare?: PregnancyCareRecord;
   hasChronicCondition: boolean;
   chronicConditionType?: string;
   isNcdPatient?: boolean;
@@ -146,6 +165,28 @@ export interface FollowUpTask {
   choAdvice?: string;
 }
 
+export type VisitStatus = 'Completed' | 'House Locked' | 'Follow-up Needed' | 'Not Available';
+
+export interface VisitLog {
+  id: string; // UUID (offlineId / clientUuid)
+  serverId?: number;
+  familyUnitId?: string;
+  familyMemberId?: string;
+  broadcastId?: number;
+  buildingName?: string;
+  wing?: string;
+  floor?: string;
+  flatUnitNumber?: string;
+  startTime: string; // ISO-8601
+  endTime: string; // ISO-8601
+  durationMins: number;
+  visitStatus: VisitStatus;
+  outcome?: string;
+  notes?: string;
+  visitDate: string; // YYYY-MM-DD (local business date)
+  createdAt: string;
+}
+
 export type OutboxAction =
   | 'CREATE_FAMILY'
   | 'UPDATE_FAMILY'
@@ -155,6 +196,7 @@ export type OutboxAction =
   | 'SUBMIT_SURVEY'
   | 'COMPLETE_FOLLOWUP'
   | 'SAVE_MEETING'
+  | 'LOG_VISIT'
   | 'UPDATE_CHILD_VACCINE'
   | 'SEND_TO_ANM'
   | 'CREATE_REFERRAL'

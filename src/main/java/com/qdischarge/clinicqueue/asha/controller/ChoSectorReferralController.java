@@ -7,8 +7,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -62,6 +65,55 @@ public class ChoSectorReferralController {
         Map<String, Object> activity = choReferralService.workerActivity(cho, phone);
         if (activity.isEmpty()) return error(HttpStatus.NOT_FOUND, "NOT_IN_SECTOR");
         return ResponseEntity.ok(activity);
+    }
+
+    @GetMapping("/cho/workers/{phone}/daily-visits")
+    public ResponseEntity<?> workerDailyVisits(@PathVariable String phone,
+                                               @RequestParam(required = false) String date) {
+        String cho = currentUser.getChoPhone();
+        if (cho == null || cho.isBlank()) return error(HttpStatus.UNAUTHORIZED, "UNIDENTIFIED_CALLER");
+        LocalDate parsed = null;
+        if (date != null && !date.isBlank()) {
+            try {
+                parsed = LocalDate.parse(date.trim());
+            } catch (DateTimeParseException e) {
+                return error(HttpStatus.BAD_REQUEST, "INVALID_DATE");
+            }
+        }
+        Map<String, Object> visits = choReferralService.listWorkerDailyVisits(cho, phone, parsed);
+        if (visits.isEmpty()) return error(HttpStatus.NOT_FOUND, "NOT_IN_SECTOR");
+        return ResponseEntity.ok(visits);
+    }
+
+    @PostMapping("/cho/workers/{phone}/attendance")
+    public ResponseEntity<Map<String, Object>> markAttendance(@PathVariable String phone,
+                                                              @RequestBody Map<String, String> body) {
+        String cho = currentUser.getChoPhone();
+        if (cho == null || cho.isBlank()) return error(HttpStatus.UNAUTHORIZED, "UNIDENTIFIED_CALLER");
+        if (choReferralService.sectorSize(cho) == 0) return error(HttpStatus.FORBIDDEN, "NO_SECTOR");
+
+        String rawStatus = body != null ? body.get("status") : null;
+        String normStatus = rawStatus == null ? "" : rawStatus.trim().toUpperCase(Locale.ROOT);
+        if (!ChoReferralService.ATTENDANCE_STATUSES.contains(normStatus)) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_ATTENDANCE_STATUS");
+        }
+        LocalDate parsedDate = null;
+        String dateRaw = body != null ? body.get("date") : null;
+        if (dateRaw != null && !dateRaw.isBlank()) {
+            try {
+                parsedDate = LocalDate.parse(dateRaw.trim());
+            } catch (DateTimeParseException e) {
+                return error(HttpStatus.BAD_REQUEST, "INVALID_DATE");
+            }
+        }
+        String note = body != null ? body.get("note") : null;
+        if (!choReferralService.markAttendance(cho, phone, parsedDate, normStatus, note)) {
+            return error(HttpStatus.NOT_FOUND, "NOT_IN_SECTOR");
+        }
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("success", true);
+        resp.put("status", normStatus);
+        return ResponseEntity.ok(resp);
     }
 
     @PostMapping("/referrals/{id}/approve")

@@ -24,6 +24,15 @@ public class FamilyDetailDto {
     private String headName;
     private String villageName;
     private String houseNumber;
+    private String buildingName;
+    private String wing;
+    private String floor;
+    private String flatUnitNumber;
+    private String toiletType;
+    private String waterSource;
+    private Boolean bplCard;
+    private String rationCardType;
+    private String rationCardNumber;
     private Integer sequentialNumber;
     private Integer visitIntervalDays;
     private LocalDate nextVisitDate;

@@ -15,6 +15,8 @@ import { DictationEventBridge } from './src/voice/dictation';
 import { StartingAnimation } from './src/components/StartingAnimation';
 import { VoiceRecognition, SpeechEngine } from './src/voice/speechEngine';
 import { runBackGuard } from './src/navigation/backGuard';
+import { BroadcastApi, Broadcast } from './src/api/broadcastApi';
+import { countRemainingAssignedToday } from './src/services/taskDeduplication';
 
 // Auth (phone + OTP only — workers are registered by their CHO)
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -55,7 +57,12 @@ type SurveyType = 'PREGNANCY' | 'CHILD' | 'OTHER';
 
 const MainAppContent: React.FC = () => {
   const { user } = useAuth();
-  const { followUps, pendingSyncCount, failedSyncCount } = useOfflineData();
+  const { families, members, followUps, visitLogs, pendingSyncCount, failedSyncCount, lastSyncResult } = useOfflineData();
+  const [cachedBroadcasts, setCachedBroadcasts] = useState<Broadcast[]>([]);
+
+  useEffect(() => {
+    BroadcastApi.cachedInbox().then(setCachedBroadcasts).catch(() => {});
+  }, [lastSyncResult, families.length, visitLogs.length]);
 
   const [activeTab, setActiveTab] = useState<TabKey>(homeTabFor(user.role));
   const [stack, setStack] = useState<SubScreen[]>([]);
@@ -255,9 +262,16 @@ const MainAppContent: React.FC = () => {
   const isFormFilling = top === 'survey';
   const isSubScreen = stack.length > 0;
 
-  const pendingTasks = followUps.filter((f) => !f.isCompleted).length;
+  const remainingAssignedTodayCount = countRemainingAssignedToday({
+    families,
+    members,
+    followUps,
+    visitLogs,
+    broadcasts: cachedBroadcasts,
+  });
+
   const badges: Partial<Record<TabKey, number>> = {
-    today: pendingTasks || undefined,
+    today: remainingAssignedTodayCount || undefined,
     sync: failedSyncCount + pendingSyncCount || undefined,
   };
 

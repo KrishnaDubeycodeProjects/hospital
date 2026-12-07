@@ -2,6 +2,7 @@ import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, SafeAreaView, ScrollView } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Colors } from '../theme/colors';
+import { cachedLanguage, pick } from '../utils/storedLanguage';
 
 interface Props {
   children: ReactNode;
@@ -47,6 +48,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      const lang = cachedLanguage();
+      const tr = (en: string, mr: string) => pick(lang, en, mr);
       return (
         <SafeAreaView style={styles.container}>
           <ScrollView contentContainerStyle={styles.content}>
@@ -54,12 +57,12 @@ export class ErrorBoundary extends Component<Props, State> {
               <View style={styles.iconCircle}>
                 <Text style={{ fontSize: 32 }}>⚠️</Text>
               </View>
-              <Text style={styles.title}>आरोग्य फ़्लो - स्वास्थ्य कार्यकर्ता</Text>
-              <Text style={styles.subtitle}>तकनीकी त्रुटि से सुरक्षित रिकवरी</Text>
+              <Text style={styles.title}>{tr('AarogyaFlow - Health Worker', 'आरोग्यफ्लो - आरोग्य कार्यकर्ती')}</Text>
+              <Text style={styles.subtitle}>{tr('Safe recovery from a technical error', 'तांत्रिक त्रुटीपासून सुरक्षित पुनर्प्राप्ती')}</Text>
 
               <View style={styles.errorBox}>
                 <Text style={styles.errorText}>
-                  {this.state.error?.message || 'अज्ञात त्रुटि (An unexpected runtime error occurred)'}
+                  {this.state.error?.message || tr('An unexpected error occurred', 'अनपेक्षित तांत्रिक त्रुटी आली')}
                 </Text>
               </View>
 
@@ -68,7 +71,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 onPress={this.handleRestart}
                 activeOpacity={0.85}
               >
-                <Text style={styles.primaryBtnText}>🔄 ऐप पुनः शुरू करें (Restart App)</Text>
+                <Text style={styles.primaryBtnText}>{tr('Restart App', 'अ‍ॅप पुन्हा सुरू करा')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -76,7 +79,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 onPress={this.handleResetCacheAndRestart}
                 activeOpacity={0.85}
               >
-                <Text style={styles.secondaryBtnText}>🧹 कैश साफ़ करें और रीसेट करें (Clear Cache)</Text>
+                <Text style={styles.secondaryBtnText}>{tr('Clear Cache & Reset', 'कॅश साफ करून रीसेट करा')}</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>

@@ -6,9 +6,14 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Sector-level CHO referral review: physical referral validation, triage and transport sign-off
@@ -29,6 +34,8 @@ public class ChoReferralService {
 
     /** Referral task types a CHO validates. */
     static final List<String> REFERRAL_TYPES = List.of("ASHA_TO_CHO_REFERRAL", "REFERRAL_CONFIRMATION", "REFERRAL_MISSED");
+    public static final Set<String> ATTENDANCE_STATUSES = Set.of("PRESENT", "OD", "ABSENT");
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 
     private static final String DIGITS10 = "RIGHT(regexp_replace(COALESCE(%s, ''), '[^0-9]', '', 'g'), 10)";
 
@@ -122,10 +129,11 @@ public class ChoReferralService {
         return jdbcTemplate.queryForList(sql, new MapSqlParameterSource("cho", lastTenDigits(choPhone)).addValue("types", REFERRAL_TYPES));
     }
 
-    /** Workers in the CHO's sector with activity counts (no data from outside the sector). */
+    /** Workers in the CHO's sector with activity, daily visit-log & attendance metrics. */
     public List<Map<String, Object>> listSectorWorkers(String choPhone) {
         syncService.ensureSyncSchema();
         String w10 = d10("w.phone");
+        LocalDate today = LocalDate.now(IST);
         String sql = "SELECT w.phone AS \"phone\", w.name AS \"name\", w.village_name AS \"villageName\", " +
                 "UPPER(COALESCE(w.role, 'ASHA')) AS \"role\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 +
@@ -156,11 +164,103 @@ public class ChoReferralService {
                 "   AND t.status NOT IN ('COMPLETED', 'APPROVED_CHO') AND t.due_date < CURRENT_DATE) AS \"tasksOverdue\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 +
                 "   AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND f.last_visited_at >= NOW() - INTERVAL '30 days') AS \"familiesVisited30d\", " +
+                "COALESCE((SELECT att.status FROM clinicqueue.worker_attendance att WHERE att.asha_worker_phone = " + w10 +
+                "   AND att.attendance_date = CAST(:today AS date) LIMIT 1), 'NOT_MARKED') AS \"attendanceStatus\", " +
+                "(SELECT att.source FROM clinicqueue.worker_attendance att WHERE att.asha_worker_phone = " + w10 +
+                "   AND att.attendance_date = CAST(:today AS date) LIMIT 1) AS \"attendanceSource\", " +
+                "(SELECT att.note FROM clinicqueue.worker_attendance att WHERE att.asha_worker_phone = " + w10 +
+                "   AND att.attendance_date = CAST(:today AS date) LIMIT 1) AS \"attendanceNote\", " +
+                "(SELECT COUNT(DISTINCT COALESCE(v.family_unit_id::text, COALESCE(v.building_name,'')||'|'||COALESCE(v.flat_unit_number, v.id::text))) " +
+                "   FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 +
+                "   AND v.visit_date = CAST(:today AS date) AND v.visit_status = 'Completed') AS \"completedFlatsToday\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 +
+                "   AND v.visit_date = CAST(:today AS date)) AS \"visitsLoggedToday\", " +
+                "(SELECT MIN(COALESCE(v.start_time, v.created_at)) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 +
+                "   AND v.visit_date = CAST(:today AS date)) AS \"firstCheckIn\", " +
+                "(SELECT MAX(COALESCE(v.end_time, v.created_at)) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 +
+                "   AND v.visit_date = CAST(:today AS date)) AS \"latestTimestamp\", " +
+                "(SELECT COALESCE(SUM(v.duration_mins), 0) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 +
+                "   AND v.visit_date = CAST(:today AS date)) AS \"totalFieldMinsToday\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 +
+                "   AND v.visit_date = CAST(:today AS date) AND v.visit_status = 'Completed' " +
+                "   AND (v.broadcast_id IS NOT NULL OR v.outcome IN ('Drive Completed', 'Campaign Done', 'Survey Completed'))) AS \"completedDrivesToday\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.survey_responses s WHERE " + d10("s.asha_worker_phone") + " = " + w10 +
+                "   AND (s.created_at AT TIME ZONE 'Asia/Kolkata')::date = CAST(:today AS date)) AS \"completedSurveysToday\", " +
                 "GREATEST((SELECT MAX(s.created_at) FROM clinicqueue.survey_responses s WHERE " + d10("s.asha_worker_phone") + " = " + w10 + "), " +
                 "         (SELECT MAX(f.last_visited_at) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 + "), " +
+                "         (SELECT MAX(v.end_time) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 + "), " +
                 "         (SELECT MAX(t.completed_at) FROM clinicqueue.follow_up_tasks t WHERE " + d10("t.asha_worker_phone") + " = " + w10 + ")) AS \"lastActive\" " +
                 "FROM clinicqueue.asha_workers w WHERE " + w10 + " IN (" + SECTOR_PHONES + ") ORDER BY w.name";
-        return jdbcTemplate.queryForList(sql, new MapSqlParameterSource("cho", lastTenDigits(choPhone)).addValue("types", REFERRAL_TYPES));
+        return jdbcTemplate.queryForList(sql, new MapSqlParameterSource("cho", lastTenDigits(choPhone))
+                .addValue("types", REFERRAL_TYPES)
+                .addValue("today", today.toString()));
+    }
+
+    /** Daily flat-by-flat visit breakdown + attendance record for one worker in the CHO's sector. */
+    public Map<String, Object> listWorkerDailyVisits(String choPhone, String workerPhone, LocalDate date) {
+        syncService.ensureSyncSchema();
+        String w = lastTenDigits(workerPhone);
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!isAshaInSector(choPhone, w)) return out;
+        LocalDate targetDate = date != null ? date : LocalDate.now(IST);
+        MapSqlParameterSource p = new MapSqlParameterSource("w", w).addValue("d", targetDate.toString());
+
+        List<Map<String, Object>> attRows = jdbcTemplate.queryForList(
+                "SELECT status AS \"status\", source AS \"source\", marked_by AS \"markedBy\", " +
+                        "marked_at AS \"markedAt\", note AS \"note\" " +
+                        "FROM clinicqueue.worker_attendance " +
+                        "WHERE asha_worker_phone = :w AND attendance_date = CAST(:d AS date) LIMIT 1", p);
+        Map<String, Object> attendance = attRows.isEmpty()
+                ? Map.of("status", "NOT_MARKED", "date", targetDate.toString())
+                : attRows.get(0);
+
+        List<Map<String, Object>> visits = jdbcTemplate.queryForList(
+                "SELECT v.id AS \"id\", v.offline_id AS \"offlineId\", v.family_unit_id AS \"familyUnitId\", " +
+                        "v.family_member_id AS \"familyMemberId\", v.broadcast_id AS \"broadcastId\", " +
+                        "COALESCE(v.building_name, f.building_name) AS \"buildingName\", " +
+                        "COALESCE(v.wing, f.wing) AS \"wing\", COALESCE(v.floor, f.floor) AS \"floor\", " +
+                        "COALESCE(v.flat_unit_number, f.flat_unit_number, f.house_number) AS \"flatUnitNumber\", " +
+                        "f.head_name AS \"headName\", fm.name AS \"memberName\", " +
+                        "v.start_time AS \"startTime\", v.end_time AS \"endTime\", v.duration_mins AS \"durationMins\", " +
+                        "v.visit_status AS \"visitStatus\", v.outcome AS \"outcome\", v.notes AS \"notes\", " +
+                        "v.visit_date AS \"visitDate\" " +
+                        "FROM clinicqueue.visit_logs v " +
+                        "LEFT JOIN clinicqueue.family_units f ON f.id = v.family_unit_id " +
+                        "LEFT JOIN clinicqueue.family_members fm ON fm.id = v.family_member_id " +
+                        "WHERE " + d10("v.asha_worker_phone") + " = :w AND v.visit_date = CAST(:d AS date) " +
+                        "ORDER BY COALESCE(v.start_time, v.created_at) DESC", p);
+
+        out.put("date", targetDate.toString());
+        out.put("attendance", attendance);
+        out.put("visits", visits);
+        return out;
+    }
+
+    /** Manual CHO attendance / OD override for a worker in their sector. */
+    public boolean markAttendance(String choPhone, String workerPhone, LocalDate date, String status, String note) {
+        syncService.ensureSyncSchema();
+        String w = lastTenDigits(workerPhone);
+        String c = lastTenDigits(choPhone);
+        if (!isAshaInSector(c, w)) return false;
+        String normStatus = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+        if (!ATTENDANCE_STATUSES.contains(normStatus)) return false;
+        LocalDate targetDate = date != null ? date : LocalDate.now(IST);
+        String trimmedNote = note != null && !note.isBlank() ? note.trim() : null;
+
+        jdbcTemplate.update(
+                "INSERT INTO clinicqueue.worker_attendance " +
+                        "(asha_worker_phone, attendance_date, status, source, marked_by, marked_at, note) " +
+                        "VALUES (:w, CAST(:d AS date), :st, 'MANUAL', :cho, NOW(), :note) " +
+                        "ON CONFLICT (asha_worker_phone, attendance_date) DO UPDATE SET " +
+                        "status = EXCLUDED.status, source = 'MANUAL', marked_by = EXCLUDED.marked_by, " +
+                        "marked_at = NOW(), note = COALESCE(EXCLUDED.note, clinicqueue.worker_attendance.note)",
+                new MapSqlParameterSource("w", w)
+                        .addValue("d", targetDate.toString())
+                        .addValue("st", normStatus)
+                        .addValue("cho", c)
+                        .addValue("note", trimmedNote));
+        log.info("CHO {} marked attendance {} for worker {} on {}", c, normStatus, w, targetDate);
+        return true;
     }
 
     /**

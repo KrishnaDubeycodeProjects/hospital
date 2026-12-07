@@ -41,10 +41,17 @@ public class AnmController {
         return ResponseEntity.status(HttpStatus.CREATED).body(anmService.register(phone, name, phcName));
     }
 
+    private String requireCallerPhone() {
+        String phone = currentUser.getAshaPhone();
+        if (phone == null || phone.isBlank()) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated worker phone required");
+        }
+        return phone;
+    }
+
     @GetMapping("/me")
     public ResponseEntity<AnmProfileDto> getMe() {
-        String phone = currentUser.getAshaPhone();
-        if (phone == null || phone.isBlank()) phone = "9876543211";
+        String phone = requireCallerPhone();
         Optional<AnmProfileDto> anm = anmService.getByPhone(phone);
         if (anm.isEmpty()) {
             return ResponseEntity.notFound().build();
@@ -56,15 +63,13 @@ public class AnmController {
 
     @GetMapping("/data")
     public ResponseEntity<List<Map<String, Object>>> getIncomingData(@RequestParam(required = false, defaultValue = "ALL") String section) {
-        String phone = currentUser.getAshaPhone();
-        if (phone == null || phone.isBlank()) phone = "9876543211";
+        String phone = requireCallerPhone();
         return ResponseEntity.ok(anmService.getIncomingData(phone, section));
     }
 
     @GetMapping("/ashas")
     public ResponseEntity<List<AshaWorkerDto>> listAshaWorkers() {
-        String phone = currentUser.getAshaPhone();
-        if (phone == null || phone.isBlank()) phone = "9876543211";
+        String phone = requireCallerPhone();
         return ResponseEntity.ok(anmService.listAshaWorkers(phone));
     }
 
@@ -101,8 +106,7 @@ public class AnmController {
 
     @PostMapping({"/session", "/qr"})
     public ResponseEntity<Map<String, Object>> createSession(@RequestBody(required = false) Map<String, String> body) {
-        String phone = currentUser.getAshaPhone();
-        if (phone == null || phone.isBlank()) phone = "9876543211";
+        String phone = requireCallerPhone();
         String title = body != null ? body.get("title") : null;
         String category = body != null ? body.get("category") : null;
         String qrCode = body != null ? (body.get("qrCode") != null ? body.get("qrCode") : body.get("qrCodeValue")) : null;

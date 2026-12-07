@@ -18,6 +18,10 @@ public class FamilyGridDto {
     private Integer sequentialNumber;
     private String headName;
     private String houseNumber;
+    private String buildingName;
+    private String wing;
+    private String floor;
+    private String flatUnitNumber;
 
     /** 7, 15, or 30 — determines the grid circle color */
     private Integer visitIntervalDays;

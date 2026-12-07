@@ -29,7 +29,7 @@ public class AshaWorkerService {
     @Transactional
     public AshaWorkerDto register(AshaWorkerDto body) {
         String lang = body.getPreferredLanguage() != null && !body.getPreferredLanguage().isBlank() 
-                ? body.getPreferredLanguage().trim().toLowerCase() : "hi";
+                ? body.getPreferredLanguage().trim().toLowerCase() : "en";
         // Only ASHA / ANM can be registered here; CHOs are provisioned (app.cho-phones / cho_officers).
         String role = "ANM".equalsIgnoreCase(body.getRole() != null ? body.getRole().trim() : "") ? "ANM" : "ASHA";
         String sql = "INSERT INTO clinicqueue.asha_workers (phone, name, village_name, block_name, district_name, phc_id, anm_phone, preferred_language, role, is_active, created_at, updated_at) " +
@@ -86,7 +86,7 @@ public class AshaWorkerService {
                 Integer households = jdbcTemplate.queryForObject(
                         "SELECT COUNT(*) FROM clinicqueue.family_units WHERE " + String.format(d10, "asha_worker_phone") +
                                 " = :p AND (is_deleted IS NULL OR is_deleted = FALSE)", params, Integer.class);
-                if (households != null && households > 0) {
+                if (households != null) {
                     w.setHouseholdCount(households);
                 }
             } catch (Exception ignored) {}
@@ -129,7 +129,7 @@ public class AshaWorkerService {
                 .districtName(district)
                 .anmPhone(anmPhone)
                 .role(role)
-                .preferredLanguage("hi")
+                .preferredLanguage("en")
                 .isActive(true)
                 .householdCount(6)
                 .build();
@@ -249,6 +249,10 @@ public class AshaWorkerService {
             dto.setSequentialNumber(rs.getObject("sequential_number", Integer.class));
             dto.setHeadName(rs.getString("head_name"));
             dto.setHouseNumber(rs.getString("house_number"));
+            dto.setBuildingName(rs.getString("building_name"));
+            dto.setWing(rs.getString("wing"));
+            dto.setFloor(rs.getString("floor"));
+            dto.setFlatUnitNumber(rs.getString("flat_unit_number"));
             Integer interval = rs.getObject("visit_interval_days", Integer.class);
             dto.setVisitIntervalDays(interval);
             java.sql.Date nextVisitDate = rs.getDate("next_visit_date");
@@ -278,15 +282,48 @@ public class AshaWorkerService {
 
     @Transactional
     public FamilyDetailDto createFamily(String ashaPhone, FamilyGridDto body) {
-        String sql = "INSERT INTO clinicqueue.family_units (head_name, house_number, sequential_number, asha_worker_phone, is_deleted, created_at, updated_at) " +
-                "VALUES (:headName, :houseNumber, :sequentialNumber, :ashaPhone, false, NOW(), NOW()) RETURNING id";
+        String sql = "INSERT INTO clinicqueue.family_units (head_name, house_number, building_name, wing, floor, flat_unit_number, sequential_number, asha_worker_phone, is_deleted, created_at, updated_at) " +
+                "VALUES (:headName, :houseNumber, :buildingName, :wing, :floor, :flatUnitNumber, :sequentialNumber, :ashaPhone, false, NOW(), NOW()) RETURNING id";
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("headName", body.getHeadName())
                 .addValue("houseNumber", body.getHouseNumber())
+                .addValue("buildingName", body.getBuildingName())
+                .addValue("wing", body.getWing())
+                .addValue("floor", body.getFloor())
+                .addValue("flatUnitNumber", body.getFlatUnitNumber())
                 .addValue("sequentialNumber", body.getSequentialNumber())
                 .addValue("ashaPhone", ashaPhone);
         Integer id = jdbcTemplate.queryForObject(sql, params, Integer.class);
         return getFamilyDetail(id);
+    }
+
+    /** Returns the 10-digit ASHA owner phone of a family unit, or empty if not found. */
+    public Optional<String> getFamilyOwnerPhone(Integer familyId) {
+        if (familyId == null) return Optional.empty();
+        List<String> rows = jdbcTemplate.query(
+                "SELECT asha_worker_phone FROM clinicqueue.family_units WHERE id = :id AND (is_deleted = FALSE OR is_deleted IS NULL) LIMIT 1",
+                new MapSqlParameterSource("id", familyId), (rs, rn) -> rs.getString(1));
+        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
+    }
+
+    /** Returns the familyUnitId and owner phone of a member, or empty if not found. */
+    public Optional<String> getMemberOwnerPhone(Integer memberId) {
+        if (memberId == null) return Optional.empty();
+        List<String> rows = jdbcTemplate.query(
+                "SELECT f.asha_worker_phone FROM clinicqueue.family_members m " +
+                        "JOIN clinicqueue.family_units f ON f.id = m.family_unit_id " +
+                        "WHERE m.id = :id AND (m.is_deleted = FALSE OR m.is_deleted IS NULL) AND (f.is_deleted = FALSE OR f.is_deleted IS NULL) LIMIT 1",
+                new MapSqlParameterSource("id", memberId), (rs, rn) -> rs.getString(1));
+        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
+    }
+
+    /** True when the given member belongs to the specified family unit. */
+    public boolean isMemberInFamily(Integer familyId, Integer memberId) {
+        if (familyId == null || memberId == null) return false;
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM clinicqueue.family_members WHERE id = :mid AND family_unit_id = :fid AND (is_deleted = FALSE OR is_deleted IS NULL)",
+                new MapSqlParameterSource("mid", memberId).addValue("fid", familyId), Integer.class);
+        return count != null && count > 0;
     }
 
     @Transactional
@@ -369,6 +406,10 @@ public class AshaWorkerService {
         dto.setHeadName(rs.getString("head_name"));
         dto.setVillageName(rs.getString("village_name"));
         dto.setHouseNumber(rs.getString("house_number"));
+        dto.setBuildingName(rs.getString("building_name"));
+        dto.setWing(rs.getString("wing"));
+        dto.setFloor(rs.getString("floor"));
+        dto.setFlatUnitNumber(rs.getString("flat_unit_number"));
         dto.setSequentialNumber(rs.getObject("sequential_number", Integer.class));
         dto.setVisitIntervalDays(rs.getObject("visit_interval_days", Integer.class));
         java.sql.Date nextVisit = rs.getDate("next_visit_date");

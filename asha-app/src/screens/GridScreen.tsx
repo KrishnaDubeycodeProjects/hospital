@@ -13,6 +13,8 @@ import { QrCode, X, Filter } from 'lucide-react-native';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { useLanguage } from '../context/LanguageContext';
 import { VoiceGuideBanner } from '../components/VoiceGuideBanner';
+import { calculatePregnancyMetrics } from '../services/maternalMath';
+import { useTr } from '../ui';
 
 interface GridScreenProps {
   onNavigateToFamilyDetail: (houseNo: number, familyName: string) => void;
@@ -27,39 +29,40 @@ export const GridScreen: React.FC<GridScreenProps> = ({
 }) => {
   const { families, members, surveys } = useOfflineData();
   const { t } = useLanguage();
+  const tr = useTr();
 
   const [activeCategory, setActiveCategory] = useState<MainCategory>('All');
   const [selectedSubFilter, setSelectedSubFilter] = useState<string | null>(null);
   const [selectedDot, setSelectedDot] = useState<HouseholdDot | null>(null);
 
   // Sub-filter options per category
-  const subFilterOptions: Record<MainCategory, { key: string; labelHi: string; labelEn: string }[]> = {
+  const subFilterOptions: Record<MainCategory, { key: string; labelEn: string; labelMr: string }[]> = {
     All: [
-      { key: 'all', labelHi: 'सभी 24 परिवार', labelEn: 'All 24 Families' },
-      { key: 'due7', labelHi: 'गंभीर (उच्च प्राथमिकता)', labelEn: 'Severe (High Priority)' },
-      { key: 'due15', labelHi: 'मध्यम (समीक्षा / ANC)', labelEn: 'Medium (Review / ANC)' },
-      { key: 'due30', labelHi: 'सामान्य (नियमित)', labelEn: 'Normal (Routine Check)' },
+      { key: 'all', labelEn: 'All', labelMr: 'सर्व' },
+      { key: 'due7', labelEn: 'Urgent (7d)', labelMr: 'तातडीचे (७ दि)' },
+      { key: 'due15', labelEn: 'Due (15d)', labelMr: 'देय (१५ दि)' },
+      { key: 'due30', labelEn: 'Routine (30d)', labelMr: 'नियमित (३० दि)' },
     ],
     Pregnancy: [
-      { key: 'all_preg', labelHi: 'सभी गर्भवती', labelEn: 'All Pregnant' },
-      { key: 'anc1', labelHi: 'प्रथम त्रैमासिक (ANC 1)', labelEn: '1st Trimester (ANC 1)' },
-      { key: 'anc2', labelHi: 'द्वितीय त्रैमासिक (ANC 2)', labelEn: '2nd Trimester (ANC 2)' },
-      { key: 'hrp', labelHi: 'उच्च जोखिम (HRP)', labelEn: 'High Risk (HRP)' },
-      { key: 'due_delivery', labelHi: 'प्रसव देय (Due Delivery)', labelEn: 'Delivery Due Soon' },
+      { key: 'all_preg', labelEn: 'All Pregnant', labelMr: 'सर्व गरोदर' },
+      { key: 'anc1', labelEn: '1st Trimester (ANC 1)', labelMr: 'पहिली तिमाही (ANC 1)' },
+      { key: 'anc2', labelEn: '2nd Trimester (ANC 2)', labelMr: 'दुसरी तिमाही (ANC 2)' },
+      { key: 'hrp', labelEn: 'High Risk (HRP)', labelMr: 'उच्च जोखीम (HRP)' },
+      { key: 'due_delivery', labelEn: 'Delivery Due Soon', labelMr: 'प्रसूती जवळ' },
     ],
     Disease: [
-      { key: 'all_ncd', labelHi: 'सभी रोग', labelEn: 'All NCD' },
-      { key: 'htn', labelHi: 'उच्च रक्तचाप (BP)', labelEn: 'Hypertension' },
-      { key: 'diabetes', labelHi: 'मधुमेह (Sugar)', labelEn: 'Diabetes' },
-      { key: 'oral_cancer', labelHi: 'मुख कैंसर', labelEn: 'Oral Cancer' },
-      { key: 'breast_cancer', labelHi: 'स्तन कैंसर', labelEn: 'Breast Cancer' },
-      { key: 'cervical_cancer', labelHi: 'गर्भाशय ग्रीवा', labelEn: 'Cervical Cancer' },
+      { key: 'all_ncd', labelEn: 'All NCD', labelMr: 'सर्व NCD' },
+      { key: 'htn', labelEn: 'Hypertension (BP)', labelMr: 'उच्च रक्तदाब (BP)' },
+      { key: 'diabetes', labelEn: 'Diabetes (Sugar)', labelMr: 'मधुमेह (Sugar)' },
+      { key: 'oral_cancer', labelEn: 'Oral Cancer', labelMr: 'तोंडाचा कर्करोग' },
+      { key: 'breast_cancer', labelEn: 'Breast Cancer', labelMr: 'स्तनाचा कर्करोग' },
+      { key: 'cervical_cancer', labelEn: 'Cervical Cancer', labelMr: 'गर्भाशय मुख कर्करोग' },
     ],
     Child: [
-      { key: 'all_child', labelHi: 'सभी बच्चे', labelEn: 'All Children' },
-      { key: 'infants', labelHi: '0-1 वर्ष शिशु', labelEn: '0-1 Year Infants' },
-      { key: 'vax_due', labelHi: 'टीकाकरण देय', labelEn: 'Vaccine Due' },
-      { key: 'vax_done', labelHi: 'पूर्ण प्रतिरक्षित', labelEn: 'Fully Immunized' },
+      { key: 'all_child', labelEn: 'All Children', labelMr: 'सर्व बालके' },
+      { key: 'infants', labelEn: '0-1 Year Infants', labelMr: '0-1 वर्षे बालके' },
+      { key: 'vax_due', labelEn: 'Vaccine Due', labelMr: 'लस देय' },
+      { key: 'vax_done', labelEn: 'Fully Immunised', labelMr: 'पूर्ण लसीकरण' },
     ],
   };
 
@@ -103,7 +106,18 @@ export const GridScreen: React.FC<GridScreenProps> = ({
         return famSurveys.some((s) => s.answers?.ancVisitNumber === 'ANC 2' || s.answers?.trimester === '2nd Trimester');
       }
       if (selectedSubFilter === 'due_delivery') {
-        return fam.status === '7days' || fam.status === '15days';
+        return famMembers.some(
+          (m) =>
+            m.isPregnant &&
+            calculatePregnancyMetrics({
+              lmpDate: m.lmpDate,
+              expectedDeliveryDate: m.expectedDeliveryDate,
+              isHrp: m.isHrp,
+              hb: m.pregnancyCare?.hb,
+              bp: m.pregnancyCare?.bp,
+              age: m.age,
+            }).isDeliveryNear
+        );
       }
       return true;
     }
@@ -151,11 +165,11 @@ export const GridScreen: React.FC<GridScreenProps> = ({
     return true;
   };
 
-  // Map 24 households to interactive grid dots (strictly houses 1 to 24)
+  // Map all households to interactive hierarchical heatmap dots (no fixed 24-house cap)
   const gridDots: HouseholdDot[] = families
     .filter((fam) => {
       const num = Number(fam.houseNumber) || fam.sequentialNumber;
-      return num >= 1 && num <= 24;
+      return num >= 1;
     })
     .sort((a, b) => (Number(a.houseNumber) || a.sequentialNumber) - (Number(b.houseNumber) || b.sequentialNumber))
     .map((fam) => {
@@ -178,7 +192,15 @@ export const GridScreen: React.FC<GridScreenProps> = ({
         },
         familyUnitId: fam.id,
         primaryPhone: fam.primaryPhone || '',
-        villageName: fam.villageName || 'चाँदपुर गाँव',
+        villageName: fam.villageName || tr('Chandpur Village', 'चांदपूर गाव'),
+        buildingName: fam.buildingName,
+        wing: fam.wing,
+        floor: fam.floor,
+        flatUnitNumber: fam.flatUnitNumber,
+        toiletType: fam.toiletType,
+        waterSource: fam.waterSource,
+        bplCard: fam.bplCard,
+        rationCardType: fam.rationCardType,
         membersList: famMembers.map((m) => ({
           id: m.id,
           name: m.name,
@@ -188,10 +210,10 @@ export const GridScreen: React.FC<GridScreenProps> = ({
           isChild: Boolean(m.isChild || (m.age && m.age <= 5)),
           hasDisease: m.hasChronicCondition || m.isNcdPatient,
           condition: m.isPregnant
-            ? 'गर्भवती (ANC)'
+            ? tr('Pregnant (ANC)', 'गरोदर (ANC)')
             : m.isChild
-            ? 'शिशु (बाल स्वास्थ्य)'
-            : m.chronicConditionType || m.ncdDiagnosis || 'सामान्य',
+            ? tr('Infant (Child Health)', 'बाळ (बाल आरोग्य)')
+            : m.chronicConditionType || m.ncdDiagnosis || tr('General', 'सामान्य'),
         })),
       };
     });
@@ -205,8 +227,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Offline Audio Guidance Banner */}
         <VoiceGuideBanner
-          sectionTitle="आशा 3x8 परिवार ग्रिड (24 घर)"
-          guideTextHi="यहाँ आपके क्षेत्र के 24 घरों का 3x8 ग्रिड है। ऊपर श्रेणी चुनें और नीचे दिए गए विकल्पों से तुरंत फ़िल्टर करें।"
+          sectionTitle={tr('ASHA 3x8 Family Grid (24 Houses)', 'आशा 3x8 कुटुंब ग्रिड (24 घरे)')}
           guideTextMr="येथे तुमच्या क्षेत्रातील २४ घरांचा ३x८ ग्रिड आहे. वरील श्रेणी निवडा आणि लगेच फिल्टर करा."
           guideTextEn="Here is the 3x8 grid of 24 village households. Tap categories above and choose sub-filters to filter directly."
         />
@@ -224,12 +245,12 @@ export const GridScreen: React.FC<GridScreenProps> = ({
               >
                 <Text style={[styles.mainTabText, isActive && styles.mainTabTextActive]}>
                   {tab === 'All'
-                    ? 'सभी (All)'
+                    ? tr('All', 'सर्व')
                     : tab === 'Pregnancy'
-                    ? 'गर्भावस्था (ANC)'
+                    ? tr('Pregnancy (ANC)', 'गर्भधारणा (ANC)')
                     : tab === 'Disease'
-                    ? 'रोग जांच (NCD)'
-                    : 'बाल स्वास्थ्य'}
+                    ? tr('Disease screening (NCD)', 'आजार तपासणी (NCD)')
+                    : tr('Child health', 'बाल आरोग्य')}
                 </Text>
               </TouchableOpacity>
             );
@@ -242,12 +263,12 @@ export const GridScreen: React.FC<GridScreenProps> = ({
             <Filter size={13} color={Colors.primary} style={{ marginRight: 5 }} />
             <Text style={styles.subFilterTitle}>
               {activeCategory === 'All'
-                ? 'प्राथमिकता फ़िल्टर:'
+                ? tr('Priority filter:', 'प्राधान्य फिल्टर:')
                 : activeCategory === 'Pregnancy'
-                ? 'मातृ स्वास्थ्य उप-फ़िल्टर:'
+                ? tr('Maternal health sub-filter:', 'मातृ आरोग्य उप-फिल्टर:')
                 : activeCategory === 'Disease'
-                ? 'रोग प्रकार उप-फ़िल्टर:'
-                : 'बाल स्वास्थ्य उप-फ़िल्टर:'}
+                ? tr('Disease type sub-filter:', 'आजार प्रकार उप-फिल्टर:')
+                : tr('Child health sub-filter:', 'बाल आरोग्य उप-फिल्टर:')}
             </Text>
           </View>
 
@@ -262,7 +283,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
                   activeOpacity={0.75}
                 >
                   <Text style={[styles.subPillText, isSelected && styles.subPillTextSelected]}>
-                    {opt.labelHi}
+                    {tr(opt.labelEn, opt.labelMr)}
                   </Text>
                 </TouchableOpacity>
               );
@@ -274,7 +295,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
             <View style={styles.activeFilterChipRow}>
               <View style={styles.activeFilterBadge}>
                 <Text style={styles.activeFilterText}>
-                  सक्रिय: {activeSubOption.labelHi}
+                  {tr('Active:', 'सक्रिय:')} {tr(activeSubOption.labelEn, activeSubOption.labelMr)}
                 </Text>
                 <TouchableOpacity
                   onPress={() => setSelectedSubFilter(null)}
@@ -285,7 +306,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
                 </TouchableOpacity>
               </View>
               <Text style={styles.matchCountText}>
-                {matchingCount} घर मेल खा रहे हैं
+                {matchingCount} {tr(matchingCount === 1 ? 'house matches' : 'houses match', matchingCount === 1 ? 'घर जुळते' : 'घरे जुळतात')}
               </Text>
             </View>
           )}
@@ -314,7 +335,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
           activeOpacity={0.85}
         >
           <QrCode size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-          <Text style={styles.sendDataText}>डायरेक्ट QR स्कैन / एएनएम को डेटा भेजें</Text>
+          <Text style={styles.sendDataText}>{tr('Direct QR Scan / Send Data to ANM', 'थेट QR स्कॅन / एएनएमला डेटा पाठवा')}</Text>
         </TouchableOpacity>
       </ScrollView>
 

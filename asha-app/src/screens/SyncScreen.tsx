@@ -5,7 +5,9 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { CloudOff, Wifi, RefreshCw, RotateCcw, QrCode, CircleCheck, AlertTriangle, Clock } from 'lucide-react-native';
+import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
+import { formatSyncFailureReason } from '../services/syncValidation';
 import { Screen, Card, IconBadge, Stat, Button, ListRow, SectionTitle, StatusPill, color, space, text, useTr } from '../ui';
 
 interface SyncScreenProps {
@@ -14,6 +16,7 @@ interface SyncScreenProps {
 
 export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
   const tr = useTr();
+  const { localeCode } = useLanguage();
   const { isOnline, isSyncing, pendingSyncCount, failedSyncCount, outbox, triggerSync, retryFailedRecords, lastSyncResult } =
     useOfflineData();
   const [busy, setBusy] = useState(false);
@@ -25,7 +28,7 @@ export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
     .sort()
     .pop();
   const lastSyncedText = lastSynced
-    ? new Date(lastSynced).toLocaleString(tr('hi-IN', 'mr-IN', 'en-IN'), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+    ? new Date(lastSynced).toLocaleString(localeCode, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
     : '—';
 
   const allClear = pendingSyncCount === 0 && failedSyncCount === 0;
@@ -48,38 +51,41 @@ export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
           <IconBadge icon={allClear ? CircleCheck : isOnline ? RefreshCw : CloudOff} tone={heroTone} size="lg" />
           <View style={styles.heroText}>
             <Text style={text.title}>
-              {allClear ? tr('सब सुरक्षित', 'सर्व सुरक्षित', 'All safe') : failedSyncCount > 0 ? tr('ध्यान दें', 'लक्ष द्या', 'Needs attention') : tr('भेजना बाकी', 'पाठवणे बाकी', 'Pending to send')}
+              {allClear ? tr('All safe', 'सर्व सुरक्षित') : failedSyncCount > 0 ? tr('Needs attention', 'लक्ष द्या') : tr('Ready to send', 'पाठवणे बाकी')}
             </Text>
             <StatusPill
               tone={isOnline ? 'green' : 'amber'}
               icon={isOnline ? Wifi : CloudOff}
-              label={isOnline ? tr('ऑनलाइन', 'ऑनलाइन', 'Online') : tr('ऑफलाइन', 'ऑफलाइन', 'Offline')}
+              label={isOnline ? tr('Online', 'ऑनलाइन') : tr('Offline', 'ऑफलाइन')}
             />
           </View>
         </View>
         <View style={styles.stats}>
-          <Stat value={pendingSyncCount} label={tr('बाकी', 'बाकी', 'Pending')} tone="amber" />
-          <Stat value={failedSyncCount} label={tr('नहीं भेजे', 'पाठवले नाहीत', 'Not sent')} tone="red" />
-          <Stat value={syncedCount} label={tr('भेजे गए', 'पाठवले', 'Sent')} tone="green" />
+          <Stat value={pendingSyncCount} label={tr('Pending', 'बाकी')} tone="amber" />
+          <Stat value={failedSyncCount} label={tr('Failed', 'पाठवले नाहीत')} tone="red" />
+          <Stat value={syncedCount} label={tr('Synced', 'पाठवले')} tone="green" />
         </View>
       </Card>
 
       <Button
-        label={tr('अभी भेजें', 'आता पाठवा', 'Send now')}
+        label={tr('Send now', 'आता पाठवा')}
         icon={RefreshCw}
         loading={isSyncing || busy}
-        disabled={!isOnline}
+        disabled={isSyncing || busy}
         onPress={() => run(triggerSync)}
       />
       {!isOnline ? (
-        <Text style={styles.note}>{tr('नेटवर्क मिलते ही अपने आप सिंक', 'नेटवर्क मिळताच आपोआप सिंक', 'Syncs automatically when network is available')}</Text>
+        <Text style={styles.note}>{tr('Syncs automatically when network is available', 'नेटवर्क मिळताच आपोआप सिंक होईल')}</Text>
       ) : null}
 
       {failedSyncCount > 0 ? (
         <>
-          <Button label={tr('पुनः भेजें', 'पुन्हा पाठवा', 'Resend')} icon={RotateCcw} variant="danger" loading={busy} onPress={() => run(retryFailedRecords)} />
+          <Button label={tr('Resend', 'पुन्हा पाठवा')} icon={RotateCcw} variant="danger" loading={busy} onPress={() => run(retryFailedRecords)} />
           <Text style={styles.note}>
-            {tr('डेटा फ़ोन में सुरक्षित', 'डेटा फोनमध्ये सुरक्षित', 'Data safe on phone')}
+            {formatSyncFailureReason(outbox.find((o) => o.status === 'FAILED')?.lastError, tr)}
+          </Text>
+          <Text style={styles.note}>
+            {tr('Data is safe on this device', 'डेटा फोनमध्ये सुरक्षित आहे')}
           </Text>
         </>
       ) : null}
@@ -97,9 +103,9 @@ export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
         </Card>
       ) : null}
 
-      <SectionTitle label={tr('अन्य', 'इतर', 'Other')} />
-      <ListRow icon={QrCode} title={tr('एएनएम को भेजें', 'एएनएमला पाठवा', 'Send to ANM')} subtitle={tr('QR या कोड', 'QR किंवा कोड', 'QR or code')} onPress={onOpenSendToAnm} />
-      <ListRow icon={Clock} tone="neutral" title={tr('अंतिम सिंक', 'शेवटचा सिंक', 'Last sync')} right={<Text style={text.label}>{lastSyncedText}</Text>} />
+      <SectionTitle label={tr('Other', 'इतर')} />
+      <ListRow icon={QrCode} title={tr('Send to ANM', 'एएनएमला पाठवा')} subtitle={tr('QR or code', 'QR किंवा कोड')} onPress={onOpenSendToAnm} />
+      <ListRow icon={Clock} tone="neutral" title={tr('Last sync', 'शेवटचा सिंक')} right={<Text style={text.label}>{lastSyncedText}</Text>} />
     </Screen>
   );
 };

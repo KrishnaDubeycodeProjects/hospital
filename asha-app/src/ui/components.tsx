@@ -409,18 +409,26 @@ export const Field: React.FC<{
   voice?: VoiceKind;
 }> = ({ label, value, onChangeText, keyboardType, error, helper, maxLength, placeholder, multiline, autoFocus, right, voice }) => {
   const tr = useTr();
-  const [vs, setVs] = useState<VoiceState>({ listening: false, partial: null, notUnderstood: false });
+  const [vs, setVs] = useState<VoiceState>({ listening: false, partial: null, notUnderstood: false, error: null });
+  const [altDismissed, setAltDismissed] = useState(false);
+  useEffect(() => {
+    setAltDismissed(false);
+  }, [vs.altValue, vs.listening]);
   const voiceLine = vs.listening
     ? vs.partial
-      ? `${tr('सुन रहे हैं', 'ऐकत आहे', 'Listening')}: ${vs.partial}`
-      : tr('बोलिए…', 'बोला…', 'Speak…')
+      ? `${tr('Listening', 'ऐकत आहे')}: ${vs.partial}`
+      : tr('Speak…', 'बोला…')
+    : vs.error
+    ? vs.error
     : vs.notUnderstood
-    ? tr('समझ नहीं आया, फिर से बोलें', 'समजले नाही, पुन्हा बोला', 'Didn\'t catch that, please speak again')
+    ? tr("Didn't catch that, please speak again", 'समजले नाही, कृपया पुन्हा बोला')
     : null;
+  const hasVoiceError = !vs.listening && !!(vs.error || vs.notUnderstood);
+  const showAltChip = Boolean(!vs.listening && !altDismissed && vs.altLabel && vs.altValue && value !== vs.altValue);
   return (
     <View style={styles.field}>
       <Text style={text.label}>{label}</Text>
-      <View style={[styles.inputWrap, error ? styles.inputError : null, vs.listening ? styles.inputListening : null]}>
+      <View style={[styles.inputWrap, (error || hasVoiceError) ? styles.inputError : null, vs.listening ? styles.inputListening : null]}>
         <TextInput
           value={value}
           onChangeText={onChangeText}
@@ -439,13 +447,40 @@ export const Field: React.FC<{
             kind={voice}
             value={value}
             onChangeText={(v) => onChangeText(maxLength ? v.slice(0, maxLength) : v)}
-            label={`${label} — ${tr('बोलकर भरें', 'बोलून भरा', 'Fill by voice')}`}
+            label={`${label} — ${tr('Fill by voice', 'बोलून भरा')}`}
             onStateChange={setVs}
           />
         ) : null}
       </View>
+      {showAltChip ? (
+        <View style={styles.altWrap}>
+          <Text style={styles.altText} numberOfLines={1}>
+            {vs.altLabel}
+          </Text>
+          <Pressable
+            onPress={() => {
+              if (!vs.altValue) return;
+              onChangeText(maxLength ? vs.altValue.slice(0, maxLength) : vs.altValue);
+              setAltDismissed(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={tr('Use', 'वापरा')}
+            style={({ pressed }) => [styles.altUseBtn, pressed && styles.pressed]}
+          >
+            <Text style={styles.altUseText}>{tr('Use', 'वापरा')}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setAltDismissed(true)}
+            accessibilityRole="button"
+            accessibilityLabel={tr('Dismiss suggestion', 'सूचना बंद करा')}
+            style={styles.altDismissBtn}
+          >
+            <Text style={styles.altDismissText}>×</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {voiceLine ? (
-        <Text style={[text.caption, vs.notUnderstood && !vs.listening ? styles.errorText : null]} accessibilityLiveRegion="polite">
+        <Text style={[text.caption, hasVoiceError ? styles.errorText : null]} accessibilityLiveRegion="polite">
           {voiceLine}
         </Text>
       ) : error ? (
@@ -690,6 +725,27 @@ const styles = StyleSheet.create({
   inputError: { borderColor: color.red, backgroundColor: color.redSoft },
   input: { flex: 1, fontSize: 18, fontWeight: '600', color: color.ink, paddingVertical: space.md },
   inputMultiline: { minHeight: 96, textAlignVertical: 'top' },
+  altWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: 6,
+    borderRadius: radius.control,
+    backgroundColor: color.accentSoft,
+    borderWidth: 1,
+    borderColor: color.accentLine,
+  },
+  altText: { flex: 1, fontSize: 13, fontWeight: '700', color: color.accentPressed },
+  altUseBtn: {
+    paddingHorizontal: space.md,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: color.accent,
+  },
+  altUseText: { fontSize: 12, fontWeight: '800', color: color.white },
+  altDismissBtn: { paddingHorizontal: 6, paddingVertical: 2 },
+  altDismissText: { fontSize: 16, fontWeight: '700', color: color.muted },
   errorText: { ...text.caption, color: color.redText, fontWeight: '700' },
   empty: {
     alignItems: 'center',

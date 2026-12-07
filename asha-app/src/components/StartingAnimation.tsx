@@ -36,14 +36,14 @@ export const StartingAnimation: React.FC<StartingAnimationProps> = ({
   useEffect(() => {
     getStoredLanguage().then(setLanguage);
   }, []);
-  const tr = (hi: string, mr: string, en: string) => pick(language, hi, mr, en);
+  const tr = (en: string, mr: string) => pick(language, en, mr);
   const [status, setStatusText] = useState<BootStatus>('boot');
   const statusText = {
-    boot: tr('डिजिटल स्वास्थ्य प्रणाली प्रारंभ हो रही है...', 'डिजिटल आरोग्य प्रणाली सुरू होत आहे...', 'Starting digital health system...'),
-    ready: tr('ऑफ़लाइन डेटाबेस और भाषा मॉडल तैयार...', 'ऑफलाइन डेटाबेस आणि भाषा मॉडेल तयार...', 'Offline database and language models ready...'),
-    session: tr('सुरक्षित सत्र सत्यापित (NHM Portal)...', 'सुरक्षित सत्र सत्यापित (NHM Portal)...', 'Secure session verified (NHM Portal)...'),
-    downloading: tr('ऑफ़लाइन आवाज़ मॉडल डाउनलोड हो रहा है...', 'ऑफलाइन आवाज मॉडेल डाउनलोड होत आहे...', 'Downloading offline voice models...'),
-    done: tr('✅ आवाज़ मॉडल सफलतापूर्वक तैयार!', '✅ आवाज मॉडेल यशस्वीरित्या तयार!', '✅ Voice models ready!'),
+    boot: tr('Starting digital health system...', 'डिजिटल आरोग्य प्रणाली सुरू होत आहे...'),
+    ready: tr('Offline database and language models ready...', 'ऑफलाइन डेटाबेस आणि भाषा मॉडेल तयार आहेत...'),
+    session: tr('Secure session verified (NHM Portal)...', 'सुरक्षित सत्र पडताळणी पूर्ण (NHM Portal)...'),
+    downloading: tr('Downloading offline voice models...', 'ऑफलाइन आवाज मॉडेल डाउनलोड होत आहे...'),
+    done: tr('✅ Voice models ready!', '✅ आवाज मॉडेल यशस्वीरित्या तयार!'),
   }[status];
   const [needsDownload, setNeedsDownload] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -136,7 +136,7 @@ export const StartingAnimation: React.FC<StartingAnimationProps> = ({
         setDownloadSuccess(true);
         setStatusText('done');
       }
-    } catch {}
+    } catch { }
     setTimeout(() => {
       if (onAnimationFinish) onAnimationFinish();
     }, 1200);
@@ -163,17 +163,17 @@ export const StartingAnimation: React.FC<StartingAnimationProps> = ({
 
         {/* Brand Titles & Indian Flag NHM Line */}
         <Animated.View style={[styles.textContainer, { opacity: contentFadeAnim }]}>
-          <Text style={styles.appTitle}>{tr('आरोग्य प्रवाह', 'आरोग्य प्रवाह', 'Aarogya Flow')}</Text>
-          {language !== 'en' ? <Text style={styles.appTitleEn}>Aarogya Flow</Text> : null}
+          <Text style={styles.appTitle}>{tr('AarogyaFlow', 'आरोग्यफ्लो')}</Text>
+          {language !== 'en' ? <Text style={styles.appTitleEn}>AarogyaFlow</Text> : null}
 
           <View style={styles.badgeRow}>
             <View style={styles.nhmBadge}>
               <Text style={styles.flagEmoji}>🇮🇳</Text>
-              <Text style={styles.nhmBadgeText}>{tr('राष्ट्रीय स्वास्थ्य मिशन (NHM)', 'राष्ट्रीय आरोग्य अभियान (NHM)', 'National Health Mission (NHM)')}</Text>
+              <Text style={styles.nhmBadgeText}>{tr('National Health Mission (NHM)', 'राष्ट्रीय आरोग्य अभियान (NHM)')}</Text>
             </View>
           </View>
 
-          <Text style={styles.tagline}>{tr('सशक्त आशा • स्वस्थ परिवार • सुरक्षित समाज', 'सक्षम आशा • निरोगी कुटुंब • सुरक्षित समाज', 'Empowered ASHA • Healthy family • Safe society')}</Text>
+          <Text style={styles.tagline}>{tr('Empowered ASHA • Healthy family • Safe society', 'सक्षम आशा • निरोगी कुटुंब • सुरक्षित समाज')}</Text>
         </Animated.View>
 
         {/* Interactive Voice Model Download Card (Displayed if offline voice models are missing) */}
@@ -184,28 +184,27 @@ export const StartingAnimation: React.FC<StartingAnimationProps> = ({
                 <Mic size={22} color="#059669" strokeWidth={2.2} />
               </View>
               <View style={styles.voiceCardHeadText}>
-                <Text style={styles.voiceCardTitle}>{tr('ऑफ़लाइन आवाज़ मॉडल', 'ऑफलाइन आवाज मॉडेल', 'Offline voice models')}</Text>
-                <Text style={styles.voiceCardTitleEn}>Offline Voice Pack Setup</Text>
+                <Text style={styles.voiceCardTitle}>{tr('Offline voice models', 'ऑफलाइन आवाज मॉडेल')}</Text>
+                {language !== 'en' ? <Text style={styles.voiceCardTitleEn}>Offline Voice Pack Setup</Text> : null}
               </View>
             </View>
 
             <Text style={styles.voiceCardDesc}>
               {tr(
-                'बिना इंटरनेट बोलकर फॉर्म भरने और आवाज़ सुनने के लिए ऑफ़लाइन वॉइस मॉडल डाउनलोड आवश्यक है।',
-                'इंटरनेटशिवाय बोलून फॉर्म भरण्यासाठी आणि आवाज ऐकण्यासाठी ऑफलाइन व्हॉइस मॉडेल डाउनलोड आवश्यक आहे.',
-                'Download the offline voice models to fill forms by voice and hear audio without internet.',
+                'Download the offline voice models to fill forms by voice and listen to audio without internet.',
+                'इंटरनेटशिवाय बोलून फॉर्म भरण्यासाठी आणि आवाज ऐकण्यासाठी ऑफलाइन आवाज मॉडेल डाउनलोड करा.'
               )}
             </Text>
 
             {downloadSuccess ? (
               <View style={styles.successBox}>
                 <CheckCircle2 size={20} color="#16A34A" strokeWidth={2.2} />
-                <Text style={styles.successText}>{tr('आवाज़ मॉडल तैयार! ऐप खुल रहा है...', 'आवाज मॉडेल तयार! ॲप उघडत आहे...', 'Voice models ready! Opening the app...')}</Text>
+                <Text style={styles.successText}>{tr('Voice models ready! Opening the app...', 'आवाज मॉडेल तयार आहेत! अ‍ॅप उघडत आहे...')}</Text>
               </View>
             ) : downloading ? (
               <View style={styles.downloadingBox}>
                 <ActivityIndicator size="small" color="#059669" />
-                <Text style={styles.downloadingText}>{tr('डाउनलोड शुरू — स्थिति ऐप में ऊपर दिखेगी', 'डाउनलोड सुरू — स्थिती ॲपमध्ये वर दिसेल', 'Download started — status shows at the top of the app')}</Text>
+                <Text style={styles.downloadingText}>{tr('Download started — status shows at the top of the app', 'डाउनलोड सुरू झाले — स्थिती अ‍ॅपमध्ये वर दिसेल')}</Text>
               </View>
             ) : (
               <View style={styles.buttonCol}>
@@ -215,11 +214,11 @@ export const StartingAnimation: React.FC<StartingAnimationProps> = ({
                   accessibilityRole="button"
                 >
                   <Download size={18} color="#FFFFFF" strokeWidth={2.2} />
-                  <Text style={styles.downloadBtnText}>{tr('मॉडल डाउनलोड करें', 'मॉडेल डाउनलोड करा', 'Download models')}</Text>
+                  <Text style={styles.downloadBtnText}>{tr('Download models', 'मॉडेल डाउनलोड करा')}</Text>
                 </Pressable>
 
                 <Pressable style={styles.skipBtn} onPress={handleSkip} accessibilityRole="button">
-                  <Text style={styles.skipBtnText}>{tr('बाद में करें • ऐप खोलें', 'नंतर करा • ॲप उघडा', 'Later • Open app')}</Text>
+                  <Text style={styles.skipBtnText}>{tr('Later • Open app', 'नंतर करा • अ‍ॅप उघडा')}</Text>
                   <ArrowRight size={16} color="#64748B" strokeWidth={2} />
                 </Pressable>
               </View>
@@ -236,8 +235,8 @@ export const StartingAnimation: React.FC<StartingAnimationProps> = ({
 
       {/* Official Footer Notice */}
       <View style={styles.footerContainer}>
-        <Text style={styles.footerText}>🇮🇳 {tr('स्वास्थ्य एवं परिवार कल्याण मंत्रालय', 'आरोग्य व कुटुंब कल्याण मंत्रालय', 'Ministry of Health and Family Welfare')}</Text>
-        <Text style={styles.footerSubText}>Ministry of Health and Family Welfare, Govt. of India</Text>
+        <Text style={styles.footerText}>🇮🇳 {tr('Ministry of Health and Family Welfare', 'आरोग्य व कुटुंब कल्याण मंत्रालय')}</Text>
+        {language !== 'en' ? <Text style={styles.footerSubText}>Ministry of Health and Family Welfare, Govt. of India</Text> : null}
       </View>
     </View>
   );

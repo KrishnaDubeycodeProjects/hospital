@@ -20,6 +20,7 @@ public class SyncDownloadResponse {
     private List<MemberDto> members;
     private List<SurveyTemplateDto> templates;
     private List<FollowUpTaskDto> followUps;
+    private List<VisitLogDto> visitLogs;
     private List<Integer> deletedFamilyIds;
     private List<Integer> deletedMemberIds;
 

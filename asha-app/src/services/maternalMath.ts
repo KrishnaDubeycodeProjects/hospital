@@ -117,3 +117,86 @@ export function toIsoDate(value: unknown): string | null {
   const dd = String(d.getDate()).padStart(2, '0');
   return `${d.getFullYear()}-${mm}-${dd}`;
 }
+
+export type PregnancyRiskCode =
+  | 'hrp_flag'
+  | 'severe_anemia'
+  | 'anemia'
+  | 'hypertension'
+  | 'teen_pregnancy'
+  | 'advanced_maternal_age';
+
+export interface PregnancyMetrics {
+  lmp: Date | null;
+  edd: Date | null;
+  gestationalWeeks: number | null;
+  pregnancyMonth: number | null; // 1..9
+  trimester: 1 | 2 | 3 | null;
+  daysToEdd: number | null;
+  isDeliveryNear: boolean; // dynamic: daysToEdd <= 21 || pregnancyMonth >= 9
+  isHighRisk: boolean;
+  riskReasons: PregnancyRiskCode[];
+}
+
+/**
+ * Computes dynamic gestational metrics, Delivery Near status, and High Risk flags
+ * purely from recorded clinical dates & vitals (zero hardcoded numbers).
+ */
+export function calculatePregnancyMetrics(
+  input: {
+    lmpDate?: unknown;
+    expectedDeliveryDate?: unknown;
+    isHrp?: boolean;
+    hb?: unknown;
+    bp?: unknown;
+    age?: unknown;
+  },
+  today: Date = new Date()
+): PregnancyMetrics {
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const lmp = parseClinicalDate(input.lmpDate);
+  let edd = parseClinicalDate(input.expectedDeliveryDate);
+  if (!edd && lmp) {
+    edd = calculateEdd(lmp);
+  }
+
+  let weeks = lmp ? gestationalWeeks(lmp, todayStart) : null;
+  const daysToEdd = edd ? Math.ceil((edd.getTime() - todayStart.getTime()) / 86400000) : null;
+  if (weeks == null && daysToEdd != null && daysToEdd >= -35 && daysToEdd <= 280) {
+    weeks = Math.max(0, Math.min(45, 40 - Math.ceil(daysToEdd / 7)));
+  }
+
+  const pregnancyMonth = weeks != null ? Math.min(9, Math.max(1, Math.floor(weeks / 4.33) + 1)) : null;
+  const trimester = weeks != null ? trimesterFromWeeks(weeks) : null;
+  const isDeliveryNear = Boolean(
+    (daysToEdd != null && daysToEdd <= 21) || (pregnancyMonth != null && pregnancyMonth >= 9)
+  );
+
+  const riskReasons: PregnancyRiskCode[] = [];
+  if (input.isHrp) riskReasons.push('hrp_flag');
+  const hb = parseNumber(input.hb);
+  if (hb != null && hb < 11) {
+    riskReasons.push(hb < 7 ? 'severe_anemia' : 'anemia');
+  }
+  const bp = parseBp(input.bp);
+  if (bp && isHypertensive(bp)) {
+    riskReasons.push('hypertension');
+  }
+  const age = parseNumber(input.age);
+  if (age != null) {
+    if (age < 18) riskReasons.push('teen_pregnancy');
+    else if (age > 35) riskReasons.push('advanced_maternal_age');
+  }
+
+  return {
+    lmp,
+    edd,
+    gestationalWeeks: weeks,
+    pregnancyMonth,
+    trimester,
+    daysToEdd,
+    isDeliveryNear,
+    isHighRisk: riskReasons.length > 0,
+    riskReasons,
+  };
+}

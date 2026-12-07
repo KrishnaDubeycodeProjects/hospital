@@ -1,6 +1,6 @@
 /**
  * Mic button for a form field. One tap → listening starts immediately (no popup).
- * The spoken answer is cleaned for the field (phone digits, name without "मेरा नाम…", numbers, BP…):
+ * The spoken answer is cleaned for the field (phone digits, name without "my name is…", numbers, BP…):
  * short fields are replaced on each new attempt, comment fields (`long`) keep appending.
  */
 import React, { useEffect, useRef, useState } from 'react';
@@ -8,7 +8,8 @@ import { Pressable, StyleSheet, Animated } from 'react-native';
 import { Mic, Square } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import { Dictation, speechLocale } from '../voice/dictation';
-import { VoiceKind, applySpokenValue } from '../voice/smartExtract';
+import { SpokenLanguage, VoiceKind, applySpokenValueWithMeta } from '../voice/smartExtract';
+import { getVoiceErrorMessage } from '../voice/voiceFeedback';
 import { color, radius, touch } from './theme';
 
 export interface VoiceState {
@@ -16,6 +17,14 @@ export interface VoiceState {
   partial: string | null;
   /** Something was heard but nothing usable could be extracted for this field. */
   notUnderstood: boolean;
+  /** Localized error message when mic permission, network, pack, or audio failed. */
+  error: string | null;
+  /** Detected spoken language/script from the transcript (`en` | `mr` | `hi`). */
+  detectedLang?: SpokenLanguage | null;
+  /** Localized alternate display suggestion (e.g. "मराठी: कृष्णा" or "English: Krishna"). */
+  altLabel?: string | null;
+  /** Value inserted when the user taps "Use" on the alternate suggestion chip. */
+  altValue?: string | null;
 }
 
 export const VoiceMic: React.FC<{
@@ -28,6 +37,7 @@ export const VoiceMic: React.FC<{
   const { language } = useLanguage();
   const [listening, setListening] = useState(false);
   const sessionRef = useRef<number | null>(null);
+  const manualStopRef = useRef(false);
   const valueRef = useRef(value);
   valueRef.current = value;
   const onChangeRef = useRef(onChangeText);
@@ -58,27 +68,74 @@ export const VoiceMic: React.FC<{
 
   const onPress = () => {
     if (listening) {
+      manualStopRef.current = true;
       Dictation.stop();
       return;
     }
-    // Comment fields append to what is there when the mic was tapped; other fields are replaced.
+    const locale = speechLocale(language);
     const base = valueRef.current;
     let notUnderstood = false;
+    let errorMsg: string | null = null;
+    let detectedLang: SpokenLanguage | null = null;
+    let altLabel: string | null = null;
+    let altValue: string | null = null;
+    manualStopRef.current = false;
     setListening(true);
-    stateRef.current?.({ listening: true, partial: null, notUnderstood: false });
-    sessionRef.current = Dictation.start(speechLocale(language), {
-      onPartial: (t) => stateRef.current?.({ listening: true, partial: t, notUnderstood: false }),
+    stateRef.current?.({
+      listening: true,
+      partial: null,
+      notUnderstood: false,
+      error: null,
+      detectedLang: null,
+      altLabel: null,
+      altValue: null,
+    });
+    sessionRef.current = Dictation.start(locale, {
+      onPartial: (t) =>
+        stateRef.current?.({
+          listening: true,
+          partial: t,
+          notUnderstood: false,
+          error: null,
+        }),
       onFinal: (t) => {
-        const next = applySpokenValue(kind, base, t);
-        if (next !== null) onChangeRef.current(next);
-        notUnderstood = next === null;
+        const res = applySpokenValueWithMeta(kind, base, t, language);
+        if (res && res.value) {
+          onChangeRef.current(res.value);
+          detectedLang = res.detectedLanguage;
+          const alt = language === 'en' ? res.marathiText : res.englishText;
+          if (alt && alt !== res.value) {
+            altValue = alt;
+            altLabel = language === 'en' ? `मराठी: ${alt}` : `English: ${alt}`;
+          } else {
+            altValue = null;
+            altLabel = null;
+          }
+          notUnderstood = false;
+          errorMsg = null;
+        } else {
+          notUnderstood = true;
+        }
       },
-      // Language-pack prompts (download / downloading) are shown by Dictation itself.
-      onError: () => {},
-      onEnd: () => {
+      onError: (code) => {
+        if (code === 'aborted') return;
+        errorMsg = getVoiceErrorMessage(code, locale);
+      },
+      onEnd: (heardSomething) => {
         sessionRef.current = null;
         setListening(false);
-        stateRef.current?.({ listening: false, partial: null, notUnderstood });
+        if (!heardSomething && !errorMsg && !notUnderstood && !manualStopRef.current) {
+          errorMsg = getVoiceErrorMessage('no-speech', locale);
+        }
+        stateRef.current?.({
+          listening: false,
+          partial: null,
+          notUnderstood,
+          error: errorMsg,
+          detectedLang,
+          altLabel,
+          altValue,
+        });
       },
     });
   };

@@ -1,5 +1,8 @@
 import { Platform } from 'react-native';
 import jsQR from 'jsqr';
+import { cachedLanguage } from './storedLanguage';
+
+const qrMsg = (en: string, mr: string) => (cachedLanguage() === 'mr' ? mr : en);
 
 /**
  * Universal QR parser: extracts session ID, ANM code, or phone from any scanned string,
@@ -73,19 +76,19 @@ export function parseQrIdentifier(raw: string): string {
 export async function scanQrFromImageFile(file: File | Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') {
-      return reject(new Error('फ़ोटो स्कैनर केवल समर्थित ब्राउज़र/डिवाइस पर उपलब्ध है'));
+      return reject(new Error(qrMsg('Photo scanner is only available on supported browsers/devices.', 'फोटो स्कॅनर फक्त समर्थित ब्राउझर/डिव्हाइसवर उपलब्ध आहे.')));
     }
 
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('फ़ोटो फ़ाइल लोड नहीं हो सकी (Failed to read file)'));
+    reader.onerror = () => reject(new Error(qrMsg('Failed to read the photo file.', 'फोटो फाइल वाचता आली नाही.')));
     reader.onload = async (e) => {
       const src = e.target?.result as string;
       if (!src) {
-        return reject(new Error('फ़ोटो खाली है (Empty image)'));
+        return reject(new Error(qrMsg('The selected image is empty.', 'निवडलेला फोटो रिकामा आहे.')));
       }
 
       const img = new Image();
-      img.onerror = () => reject(new Error('छवि लोड करने में त्रुटि (Failed to load image)'));
+      img.onerror = () => reject(new Error(qrMsg('Failed to load the image.', 'फोटो लोड करताना त्रुटी आली.')));
       img.onload = async () => {
         try {
           // Pass 1: Native BarcodeDetector (Chrome, Edge, Android Chrome, Safari 17+)
@@ -196,7 +199,7 @@ export async function scanQrFromImageFile(file: File | Blob): Promise<string> {
             if (found) return resolve(found);
           }
 
-          reject(new Error('QR कोड पहचाना नहीं जा सका। कृपया कैमरे को सीधा रखें और स्पष्ट फोटो लें।'));
+          reject(new Error(qrMsg('QR code could not be recognised. Hold the camera steady and take a clear photo.', 'QR कोड ओळखता आला नाही. कृपया कॅमेरा स्थिर धरून स्पष्ट फोटो घ्या.')));
         } catch (err: any) {
           reject(err);
         }

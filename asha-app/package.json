@@ -10,7 +10,8 @@
     "web": "expo start --web",
     "deploy": "eas build --platform android --profile preview --non-interactive --no-wait",
     "deploy:prod": "eas build --platform android --profile production --non-interactive --no-wait",
-    "build:apk": "eas build --platform android --profile preview --non-interactive --no-wait"
+    "build:apk": "eas build --platform android --profile preview --non-interactive --no-wait",
+    "test:voice": "node --test __tests__/voiceRegression.test.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~4.0.1",
@@ -18,6 +19,8 @@
     "@react-native-community/netinfo": "11.4.1",
     "@types/qrcode": "^1.5.6",
     "expo": "~52.0.0",
+    "expo-av": "~15.0.2",
+    "expo-file-system": "~18.0.12",
     "expo-print": "~14.0.3",
     "expo-sharing": "~13.0.1",
     "expo-speech": "~13.0.1",
@@ -28,7 +31,7 @@
     "qrcode": "^1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-native": "0.76.7",
+    "react-native": "0.76.9",
     "react-native-svg": "15.8.0",
     "react-native-web": "~0.19.13"
   },

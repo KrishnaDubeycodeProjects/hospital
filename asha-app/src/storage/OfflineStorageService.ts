@@ -7,20 +7,27 @@ import {
   ChildVaccinationRecord,
   AshaMeetingRecord,
   AnmSessionFolder,
+  VisitLog,
+  VisitStatus,
+  PregnancyCareRecord,
   OutboxItem,
   OutboxAction,
 } from '../types/storage';
-import {
-  SEED_FAMILIES,
-  SEED_MEMBERS,
-  SEED_FOLLOWUPS,
-  SEED_SURVEYS,
-  SEED_CHILD_VACCINATIONS,
-  SEED_MEETINGS,
-  SEED_ANM_SESSIONS,
-} from './seedData';
 import { generateUUID } from './uuid';
-import { calculateEdd, formatClinicalDate, parseAffirmative, parseClinicalDate } from '../services/maternalMath';
+import { calculateEdd, formatClinicalDate, parseAffirmative, parseClinicalDate, toIsoDate } from '../services/maternalMath';
+import {
+  isSyntheticMemberId,
+  validateChildVaccineInput,
+  validateFamilyInput,
+  validateMeetingInput,
+  validateMemberInput,
+  validateReferralInput,
+  validateSurveyInput,
+  validateVisitLogInput,
+} from '../services/syncValidation';
+import { cachedLanguage } from '../utils/storedLanguage';
+
+const storageMsg = (en: string, mr: string) => (cachedLanguage() === 'mr' ? mr : en);
 
 let currentWorkerPhone = '9876543210';
 
@@ -60,10 +67,29 @@ const STORAGE_KEYS = {
   get FOLLOWUPS() { return `@asha_${currentWorkerPhone}_followups_v6`; },
   get VACCINATIONS() { return `@asha_${currentWorkerPhone}_vaccinations_v6`; },
   get MEETINGS() { return `@asha_${currentWorkerPhone}_meetings_v6`; },
+  get VISIT_LOGS() { return `@asha_${currentWorkerPhone}_visit_logs_v6`; },
   get ANM_SESSIONS() { return `@asha_${currentWorkerPhone}_anm_sessions_v6`; },
   get OUTBOX() { return `@asha_${currentWorkerPhone}_outbox_v6`; },
+  get LAST_SYNC() { return `@asha_${currentWorkerPhone}_last_sync_v6`; },
   get INITIALIZED() { return `@asha_${currentWorkerPhone}_initialized_v6`; },
 };
+
+const SYNCED_OUTBOX_RETENTION_MS = 24 * 60 * 60 * 1000;
+const MAX_RETAINED_SYNCED_OUTBOX = 30;
+
+function compactOutbox(items: OutboxItem[]): OutboxItem[] {
+  const nowMs = Date.now();
+  const recentSynced = items
+    .filter((item) => {
+      if (item.status !== 'SYNCED') return false;
+      const ts = Date.parse(item.syncedAt || item.createdAt || '');
+      return Number.isFinite(ts) && nowMs - ts <= SYNCED_OUTBOX_RETENTION_MS;
+    })
+    .sort((a, b) => String(b.syncedAt || b.createdAt).localeCompare(String(a.syncedAt || a.createdAt)))
+    .slice(0, MAX_RETAINED_SYNCED_OUTBOX);
+  const keepSyncedIds = new Set(recentSynced.map((i) => i.id));
+  return items.filter((item) => item.status !== 'SYNCED' || keepSyncedIds.has(item.id));
+}
 
 class OfflineStorageServiceImpl {
   private isInitialized = false;
@@ -80,48 +106,17 @@ class OfflineStorageServiceImpl {
       const initialized = await AsyncStorage.getItem(STORAGE_KEYS.INITIALIZED);
       this.isInitialized = true;
       if (!initialized) {
-        const isDemoWorker = currentWorkerPhone === '9876543210';
-        let initialFamilies = isDemoWorker ? SEED_FAMILIES : [];
-        let initialMembers = isDemoWorker ? SEED_MEMBERS : [];
-        let initialFollowups = isDemoWorker ? SEED_FOLLOWUPS : [];
-        let initialSurveys = isDemoWorker ? SEED_SURVEYS : [];
-        let initialVaccinations = isDemoWorker ? SEED_CHILD_VACCINATIONS : [];
-        let initialMeetings = isDemoWorker ? SEED_MEETINGS : [];
-        let initialAnmSessions = isDemoWorker ? SEED_ANM_SESSIONS : [];
-
-        // Graceful migration from legacy v5 for default demo worker
-        if (isDemoWorker) {
-          try {
-            const legacyFamilies = await AsyncStorage.getItem('@asha_families_v5');
-            if (legacyFamilies) initialFamilies = JSON.parse(legacyFamilies);
-            const legacyMembers = await AsyncStorage.getItem('@asha_members_v5');
-            if (legacyMembers) initialMembers = JSON.parse(legacyMembers);
-            const legacyFollowups = await AsyncStorage.getItem('@asha_followups_v5');
-            if (legacyFollowups) initialFollowups = JSON.parse(legacyFollowups);
-            const legacySurveys = await AsyncStorage.getItem('@asha_surveys_v5');
-            if (legacySurveys) initialSurveys = JSON.parse(legacySurveys);
-          } catch {}
-        }
-
         await Promise.all([
-          AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(initialFamilies)),
-          AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(initialMembers)),
-          AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(initialSurveys)),
-          AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(initialFollowups)),
-          AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(initialVaccinations)),
-          AsyncStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(initialMeetings)),
-          AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify(initialAnmSessions)),
+          AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify([])),
           AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify([])),
           AsyncStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true'),
         ]);
-      } else {
-        if (currentWorkerPhone === '9876543210') {
-          // Ensure ANM sessions are initialized even if other keys exist
-          const existingSessions = await AsyncStorage.getItem(STORAGE_KEYS.ANM_SESSIONS);
-          if (!existingSessions) {
-            await AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify(SEED_ANM_SESSIONS));
-          }
-        }
       }
     } catch (error) {
       console.error('Failed to initialize local offline storage:', error);
@@ -129,31 +124,61 @@ class OfflineStorageServiceImpl {
   }
 
   // ----------------------------------------------------
-  // FAMILIES CRUD (Complete 24-Household 3x8 Grid)
+  // FAMILIES CRUD
   // ----------------------------------------------------
 
   async getFamilies(): Promise<FamilyUnit[]> {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.FAMILIES);
-      let parsed: FamilyUnit[] = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210') {
-        if (parsed.length < 24) {
-          await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(SEED_FAMILIES));
-          return SEED_FAMILIES;
-        }
-        // Ensure only valid village houses 1 to 24 are included; remove any rogue/orphaned house numbers (e.g. 29)
-        if (parsed.some((f) => Number(f.houseNumber) > 24 || f.sequentialNumber > 24 || Number(f.houseNumber) === 29)) {
-          parsed = parsed.filter(
-            (f) => Number(f.houseNumber) >= 1 && Number(f.houseNumber) <= 24 && f.sequentialNumber <= 24
-          );
-          await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(parsed));
-        }
-      }
-      return parsed;
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading families from storage:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_FAMILIES : [];
+      return [];
+    }
+  }
+
+  /**
+   * Ensures a locally created or pre-seeded parent family (and optional member) without a
+   * serverId has a PENDING CREATE_FAMILY / ADD_MEMBER in the outbox before any child record.
+   */
+  async ensureFamilyAndMemberQueued(familyUnitId: string, familyMemberId?: string): Promise<void> {
+    if (!familyUnitId) return;
+    const [families, members, outbox] = await Promise.all([
+      this.getFamilies(),
+      this.getMembers(),
+      this.getOutbox(),
+    ]);
+
+    const fam = families.find((f) => f.id === familyUnitId);
+    if (fam && fam.serverId == null) {
+      const hasPendingFam = outbox.some(
+        (o) =>
+          o.status === 'PENDING' &&
+          (o.action === 'CREATE_FAMILY' || o.action === 'UPDATE_FAMILY' || o.action === 'DELETE_FAMILY') &&
+          (o.payload?.id === fam.id || o.payload?.clientUuid === fam.id)
+      );
+      if (!hasPendingFam) {
+        await this.addToOutbox('CREATE_FAMILY', {
+          ...fam,
+          nextVisitDate: toIsoDate(fam.nextVisitDate) || undefined,
+        });
+      }
+    }
+
+    if (familyMemberId && !isSyntheticMemberId(familyMemberId)) {
+      const mem = members.find((m) => m.id === familyMemberId);
+      if (mem && mem.serverId == null) {
+        const hasPendingMem = outbox.some(
+          (o) =>
+            o.status === 'PENDING' &&
+            (o.action === 'ADD_MEMBER' || o.action === 'DELETE_MEMBER') &&
+            (o.payload?.id === mem.id || o.payload?.clientUuid === mem.id)
+        );
+        if (!hasPendingMem) {
+          await this.addToOutbox('ADD_MEMBER', mem);
+        }
+      }
     }
   }
 
@@ -161,6 +186,9 @@ class OfflineStorageServiceImpl {
     family: Omit<FamilyUnit, 'id' | 'updatedAt'> & { id?: string }
   ): Promise<FamilyUnit> {
     await this.initialize();
+    const err = validateFamilyInput(family);
+    if (err) throw new Error(err);
+
     const families = await this.getFamilies();
     const id = family.id || generateUUID();
     const newFamily: FamilyUnit = {
@@ -223,29 +251,14 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.MEMBERS);
-      let members: FamilyMember[] = raw ? JSON.parse(raw) : [];
-
-      // Auto-heal / self-heal ONLY for demo test number 9876543210
-      if (currentWorkerPhone === '9876543210') {
-        const existingFamIds = new Set(members.map((m) => m.familyUnitId));
-        const missingSeedMembers = SEED_MEMBERS.filter((sm) => !existingFamIds.has(sm.familyUnitId));
-        if (missingSeedMembers.length > 0 || members.length < SEED_MEMBERS.length) {
-          const existingIds = new Set(members.map((m) => m.id));
-          const toAdd = SEED_MEMBERS.filter((sm) => !existingIds.has(sm.id));
-          if (toAdd.length > 0) {
-            members = [...members, ...toAdd];
-            await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
-          }
-        }
-      }
-
+      const members: FamilyMember[] = raw ? JSON.parse(raw) : [];
       if (familyUnitId) {
         return members.filter((m) => m.familyUnitId === familyUnitId);
       }
       return members;
     } catch (e) {
       console.error('Error reading members from storage:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_MEMBERS : [];
+      return [];
     }
   }
 
@@ -253,7 +266,14 @@ class OfflineStorageServiceImpl {
     member: Omit<FamilyMember, 'id' | 'updatedAt'> & { id?: string }
   ): Promise<FamilyMember> {
     await this.initialize();
-    const members = await this.getMembers();
+    const [members, families] = await Promise.all([this.getMembers(), this.getFamilies()]);
+    if (!families.some((f) => f.id === member.familyUnitId)) {
+      throw new Error(storageMsg('Selected family was not found locally', 'निवडलेले कुटुंब फोनमध्ये सापडले नाही'));
+    }
+    const existingFamMembers = members.filter((m) => m.familyUnitId === member.familyUnitId);
+    const err = validateMemberInput(member, existingFamMembers);
+    if (err) throw new Error(err);
+
     const id = member.id || generateUUID();
     const newMember: FamilyMember = {
       ...member,
@@ -271,7 +291,6 @@ class OfflineStorageServiceImpl {
     await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
 
     // Update family totalMembers count
-    const families = await this.getFamilies();
     const famIndex = families.findIndex((f) => f.id === member.familyUnitId);
     if (famIndex >= 0) {
       const famMembers = members.filter((m) => m.familyUnitId === member.familyUnitId);
@@ -281,6 +300,7 @@ class OfflineStorageServiceImpl {
       await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
     }
 
+    await this.ensureFamilyAndMemberQueued(member.familyUnitId);
     await this.addToOutbox('ADD_MEMBER', newMember);
     return newMember;
   }
@@ -311,6 +331,39 @@ class OfflineStorageServiceImpl {
     });
   }
 
+  async updatePregnancyCare(
+    memberId: string,
+    patch: {
+      lmpDate?: string;
+      expectedDeliveryDate?: string;
+      isHrp?: boolean;
+      pregnancyCare?: PregnancyCareRecord;
+    }
+  ): Promise<FamilyMember | null> {
+    await this.initialize();
+    const members = await this.getMembers();
+    const idx = members.findIndex((m) => m.id === memberId);
+    if (idx < 0) return null;
+    const nowIso = new Date().toISOString();
+    const updated: FamilyMember = {
+      ...members[idx],
+      ...(patch.lmpDate !== undefined ? { lmpDate: patch.lmpDate } : {}),
+      ...(patch.expectedDeliveryDate !== undefined ? { expectedDeliveryDate: patch.expectedDeliveryDate } : {}),
+      ...(patch.isHrp !== undefined ? { isHrp: patch.isHrp } : {}),
+      ...(patch.pregnancyCare !== undefined
+        ? { pregnancyCare: { ...patch.pregnancyCare, updatedAt: nowIso } }
+        : {}),
+      updatedAt: nowIso,
+    };
+    members[idx] = updated;
+    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
+    if (updated.familyUnitId) {
+      await this.ensureFamilyAndMemberQueued(updated.familyUnitId);
+    }
+    await this.addToOutbox('ADD_MEMBER', updated);
+    return updated;
+  }
+
   // ----------------------------------------------------
   // SURVEY RESPONSES
   // ----------------------------------------------------
@@ -319,15 +372,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.SURVEYS);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210' && parsed.length === 0) {
-        await AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(SEED_SURVEYS));
-        return SEED_SURVEYS;
-      }
-      return parsed;
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading surveys from storage:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_SURVEYS : [];
+      return [];
     }
   }
 
@@ -337,7 +385,27 @@ class OfflineStorageServiceImpl {
     }
   ): Promise<SurveyResponse> {
     await this.initialize();
-    const surveys = await this.getSurveys();
+    const err = validateSurveyInput(survey);
+    if (err) throw new Error(err);
+
+    const [families, members, surveys] = await Promise.all([
+      this.getFamilies(),
+      this.getMembers(),
+      this.getSurveys(),
+    ]);
+    if (!families.some((f) => f.id === survey.familyUnitId)) {
+      throw new Error(storageMsg('Selected family was not found locally', 'निवडलेले कुटुंब फोनमध्ये सापडले नाही'));
+    }
+    const mIndex = members.findIndex((m) => m.id === survey.familyMemberId);
+    if (mIndex < 0) {
+      throw new Error(
+        storageMsg(
+          'Please add this person as a family member before saving a survey',
+          'सर्वे जतन करण्यापूर्वी कृपया या व्यक्तीची कुटुंबात सदस्य म्हणून नोंद करा'
+        )
+      );
+    }
+
     const id = survey.id || generateUUID();
     const newSurvey: SurveyResponse = {
       ...survey,
@@ -350,24 +418,21 @@ class OfflineStorageServiceImpl {
     await AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(surveys));
 
     // Update member's last survey date
-    const members = await this.getMembers();
-    const mIndex = members.findIndex((m) => m.id === survey.familyMemberId);
-    if (mIndex >= 0) {
-      members[mIndex].lastSurveyDate = formatClinicalDate(new Date());
-      if (survey.categoryCode === 'PREGNANCY') {
-        const pregnant = parseAffirmative(survey.answers?.isPregnant);
-        if (pregnant !== null) members[mIndex].isPregnant = pregnant;
-        const lmp = parseClinicalDate(survey.answers?.lmpDate);
-        if (lmp && pregnant !== false) {
-          // EDD strictly by Naegele's rule (Annexure 1)
-          members[mIndex].expectedDeliveryDate = formatClinicalDate(calculateEdd(lmp));
-        }
+    members[mIndex].lastSurveyDate = formatClinicalDate(new Date());
+    if (survey.categoryCode === 'PREGNANCY') {
+      const pregnant = parseAffirmative(survey.answers?.isPregnant);
+      if (pregnant !== null) members[mIndex].isPregnant = pregnant;
+      const lmp = parseClinicalDate(survey.answers?.lmpDate);
+      if (lmp && pregnant !== false) {
+        // EDD strictly by Naegele's rule (Annexure 1)
+        members[mIndex].expectedDeliveryDate = formatClinicalDate(calculateEdd(lmp));
       }
-      members[mIndex].updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
     }
+    members[mIndex].updatedAt = new Date().toISOString();
+    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
 
-    // Queue to outbox
+    // Ensure parent family & member are queued before the survey
+    await this.ensureFamilyAndMemberQueued(survey.familyUnitId, survey.familyMemberId);
     await this.addToOutbox('SUBMIT_SURVEY', newSurvey);
     return newSurvey;
   }
@@ -399,9 +464,16 @@ class OfflineStorageServiceImpl {
     task.completedAt = willBeCompleted ? new Date().toISOString() : undefined;
 
     await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+    if (task.familyUnitId) {
+      await this.ensureFamilyAndMemberQueued(task.familyUnitId, task.familyMemberId || undefined);
+    }
+    const srcRaw = task.sourceReferralId != null ? String(task.sourceReferralId) : '';
+    const srcMatch = srcRaw.match(/^(?:remote-)?(\d+)$/);
+    const serverId = srcMatch ? Number(srcMatch[1]) : undefined;
     await this.addToOutbox('COMPLETE_FOLLOWUP', {
       taskId,
       offlineId: task.id,
+      ...(serverId != null ? { serverId } : {}),
       familyUnitId: task.familyUnitId,
       familyMemberId: task.familyMemberId,
       taskType: task.taskType,
@@ -446,17 +518,20 @@ class OfflineStorageServiceImpl {
       (f) => f.houseNumber.toString() === params.houseNumber.toString()
     );
 
-    const familyUnitId = famIndex >= 0 ? families[famIndex].id : 'f012-0000-0000-0012';
-    let familyMemberId = 'm001-0000-0000-0001';
+    const familyUnitId = famIndex >= 0 ? families[famIndex].id : '';
+    let familyMemberId = '';
 
-    // 2. Locate member
-    const member = members.find(
-      (m) =>
-        m.familyUnitId === familyUnitId &&
-        m.name.toLowerCase().includes(params.memberName.toLowerCase())
-    );
-    if (member) {
-      familyMemberId = member.id;
+    // 2. Locate member (within matched family only; never substitute a hardcoded seed id)
+    if (familyUnitId) {
+      const member =
+        members.find(
+          (m) =>
+            m.familyUnitId === familyUnitId &&
+            m.name.toLowerCase().includes(params.memberName.toLowerCase())
+        ) || members.find((m) => m.familyUnitId === familyUnitId);
+      if (member) {
+        familyMemberId = member.id;
+      }
     }
 
     // 3. Determine status and urgency
@@ -542,7 +617,25 @@ class OfflineStorageServiceImpl {
     ashaWorkerPhone?: string;
   }): Promise<FollowUpTask> {
     await this.initialize();
-    const tasks = await this.getFollowUps();
+    const err = validateReferralInput(params);
+    if (err) throw new Error(err);
+
+    const [families, members, tasks] = await Promise.all([
+      this.getFamilies(),
+      this.getMembers(),
+      this.getFollowUps(),
+    ]);
+    if (!families.some((f) => f.id === params.familyUnitId)) {
+      throw new Error(storageMsg('Selected family was not found locally', 'निवडलेले कुटुंब फोनमध्ये सापडले नाही'));
+    }
+    if (!members.some((m) => m.id === params.familyMemberId)) {
+      throw new Error(
+        storageMsg(
+          'Please add this person as a family member before referring to CHO',
+          'सीएचओकडे संदर्भ पाठवण्यापूर्वी कृपया या व्यक्तीची सदस्य म्हणून नोंद करा'
+        )
+      );
+    }
 
     const initials = params.name
       .split(' ')
@@ -565,7 +658,7 @@ class OfflineStorageServiceImpl {
       referralReason: params.reason,
       vitals: params.vitals,
       dueDate: new Date(Date.now() + 7 * 86400000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      urgencyDays: params.urgencyDays || 'गंभीर (Severe)',
+      urgencyDays: params.urgencyDays || 'Urgent (7 days)',
       prescriptionDetails: params.prescriptionDetails,
       prescriptionDeadline: params.prescriptionDeadline || '7 days',
       isCompleted: false,
@@ -576,6 +669,7 @@ class OfflineStorageServiceImpl {
 
     tasks.unshift(newReferralTask);
     await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+    await this.ensureFamilyAndMemberQueued(params.familyUnitId, params.familyMemberId);
     await this.addToOutbox('CREATE_REFERRAL', newReferralTask);
     return newReferralTask;
   }
@@ -722,17 +816,18 @@ class OfflineStorageServiceImpl {
     await withOutboxLock(async () => {
       const outbox = await this.getOutbox();
       const idSet = new Set(itemIds);
+      const now = new Date().toISOString();
       const updated = outbox.map((item) => {
         if (idSet.has(item.id)) {
           return {
             ...item,
             status: 'SYNCED' as const,
-            syncedAt: new Date().toISOString(),
+            syncedAt: now,
           };
         }
         return item;
       });
-      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(updated));
+      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(compactOutbox(updated)));
     });
   }
 
@@ -758,7 +853,7 @@ class OfflineStorageServiceImpl {
           return { ...item, status: 'FAILED' as const, retryCount: (item.retryCount || 0) + 1, lastError: o.error };
         return { ...item, retryCount: (item.retryCount || 0) + 1, lastError: o.error };
       });
-      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(updated));
+      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(compactOutbox(updated)));
     });
   }
 
@@ -863,37 +958,79 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.VACCINATIONS);
-      const parsed: ChildVaccinationRecord[] = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210' && parsed.length === 0) {
-        await AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(SEED_CHILD_VACCINATIONS));
-        return SEED_CHILD_VACCINATIONS;
-      }
-      return parsed;
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading vaccinations:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_CHILD_VACCINATIONS : [];
+      return [];
     }
   }
 
   async updateVaccineStatus(
     childMemberId: string,
     vaccineName: string,
-    status: 'Given' | 'Due' | 'Not Given'
+    status: 'Given' | 'Due' | 'Not Given',
+    childContext?: {
+      familyUnitId?: string;
+      childName?: string;
+      fatherName?: string;
+      gender?: 'Male' | 'Female' | 'Other';
+      dob?: string;
+      ageMonths?: number;
+      phone?: string;
+    }
   ): Promise<ChildVaccinationRecord | null> {
-    const list = await this.getChildVaccinations();
+    await this.initialize();
+    const err = validateChildVaccineInput({ childMemberId, vaccineName, status });
+    if (err) throw new Error(err);
+
+    const [list, members] = await Promise.all([this.getChildVaccinations(), this.getMembers()]);
+    const childMember = members.find((m) => m.id === childMemberId);
     const idx = list.findIndex((c) => c.childMemberId === childMemberId);
+    const now = new Date().toISOString();
+
+    let targetRecord: ChildVaccinationRecord;
     if (idx >= 0) {
       list[idx].vaccines[vaccineName] = status;
-      list[idx].updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(list));
-      await this.addToOutbox('UPDATE_CHILD_VACCINE', {
+      list[idx].updatedAt = now;
+      targetRecord = list[idx];
+    } else {
+      const familyUnitId = childContext?.familyUnitId || childMember?.familyUnitId || '';
+      if (!familyUnitId || !childMember) {
+        throw new Error(
+          storageMsg(
+            'Please add this child as a family member before updating vaccines',
+            'लसीकरण नोंदवण्यापूर्वी कृपया बाळाची कुटुंबात सदस्य म्हणून नोंद करा'
+          )
+        );
+      }
+      targetRecord = {
+        id: `vax-${childMemberId}`,
+        familyUnitId,
         childMemberId,
-        vaccineName,
-        status,
-      });
-      return list[idx];
+        childName: childContext?.childName || childMember.name,
+        fatherName: childContext?.fatherName || childMember.fatherOrHusbandName || '—',
+        gender: childContext?.gender || childMember.gender || 'Other',
+        dob: childContext?.dob || childMember.dob || '—',
+        ageMonths: childContext?.ageMonths ?? (childMember.age != null ? childMember.age * 12 : 0),
+        phone: childContext?.phone || childMember.phone,
+        vaccines: { [vaccineName]: status },
+        updatedAt: now,
+      };
+      list.push(targetRecord);
     }
-    return null;
+
+    await AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(list));
+    if (targetRecord.familyUnitId) {
+      await this.ensureFamilyAndMemberQueued(targetRecord.familyUnitId, childMemberId);
+    }
+    await this.addToOutbox('UPDATE_CHILD_VACCINE', {
+      childMemberId,
+      familyUnitId: targetRecord.familyUnitId,
+      childName: targetRecord.childName,
+      vaccineName,
+      status,
+    });
+    return targetRecord;
   }
 
   // ----------------------------------------------------
@@ -904,15 +1041,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.MEETINGS);
-      const parsed: AshaMeetingRecord[] = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210' && parsed.length === 0) {
-        await AsyncStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(SEED_MEETINGS));
-        return SEED_MEETINGS;
-      }
-      return parsed;
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading meetings:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_MEETINGS : [];
+      return [];
     }
   }
 
@@ -920,6 +1052,9 @@ class OfflineStorageServiceImpl {
     meeting: Omit<AshaMeetingRecord, 'id' | 'createdAt'> & { id?: string }
   ): Promise<AshaMeetingRecord> {
     await this.initialize();
+    const err = validateMeetingInput(meeting);
+    if (err) throw new Error(err);
+
     const meetings = await this.getMeetings();
     const id = meeting.id || generateUUID();
     const newMeeting: AshaMeetingRecord = {
@@ -934,6 +1069,130 @@ class OfflineStorageServiceImpl {
     return newMeeting;
   }
 
+  // ----------------------------------------------------
+  // STRUCTURED VISIT LOGS (Subtask #5)
+  // ----------------------------------------------------
+
+  async getVisitLogs(): Promise<VisitLog[]> {
+    await this.initialize();
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.VISIT_LOGS);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      console.error('Error reading visit logs:', e);
+      return [];
+    }
+  }
+
+  async saveVisitLog(input: {
+    familyUnitId?: string;
+    familyMemberId?: string;
+    broadcastId?: number;
+    buildingName?: string;
+    wing?: string;
+    floor?: string;
+    flatUnitNumber?: string;
+    startTime: string;
+    endTime?: string;
+    durationMins?: number;
+    visitStatus: VisitStatus;
+    outcome?: string;
+    notes?: string;
+    followUpId?: string;
+  }): Promise<VisitLog> {
+    await this.initialize();
+    const err = validateVisitLogInput(input);
+    if (err) throw new Error(err);
+
+    const nowIso = new Date().toISOString();
+    const startMs = Date.parse(input.startTime) || Date.now();
+    const endIso = input.endTime || nowIso;
+    const endMs = Date.parse(endIso) || Date.now();
+    const durationMins =
+      typeof input.durationMins === 'number' && input.durationMins >= 0
+        ? input.durationMins
+        : Math.max(1, Math.round(Math.max(0, endMs - startMs) / 60000));
+    const d = new Date(startMs);
+    const visitDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const entry: VisitLog = {
+      id: generateUUID(),
+      familyUnitId: input.familyUnitId,
+      familyMemberId: input.familyMemberId,
+      broadcastId: input.broadcastId,
+      buildingName: input.buildingName,
+      wing: input.wing,
+      floor: input.floor,
+      flatUnitNumber: input.flatUnitNumber,
+      startTime: new Date(startMs).toISOString(),
+      endTime: endIso,
+      durationMins,
+      visitStatus: input.visitStatus,
+      outcome: input.outcome,
+      notes: input.notes?.trim() || undefined,
+      visitDate,
+      createdAt: nowIso,
+    };
+
+    const existing = await this.getVisitLogs();
+    existing.unshift(entry);
+    await AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(existing));
+    if (input.familyUnitId) {
+      await this.ensureFamilyAndMemberQueued(input.familyUnitId, input.familyMemberId);
+    }
+    await this.addToOutbox('LOG_VISIT', entry);
+
+    // Only 'Completed' updates household completion timestamps/status cleanly.
+    if (input.visitStatus === 'Completed' && input.familyUnitId) {
+      const families = await this.getFamilies();
+      const idx = families.findIndex((f) => f.id === input.familyUnitId);
+      if (idx >= 0) {
+        const fam = families[idx];
+        const intervalDays = fam.visitIntervalDays || 30;
+        const nextVisitDate = new Date(Date.now() + intervalDays * 86400000).toISOString().split('T')[0];
+        families[idx] = {
+          ...fam,
+          status: 'visited',
+          visitIntervalDays: intervalDays,
+          nextVisitDate,
+          lastVisitedAt: endIso,
+          updatedAt: nowIso,
+        };
+        await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
+      }
+    }
+
+    if (input.visitStatus === 'Completed' && input.followUpId) {
+      if (input.followUpId.startsWith(CHO_SECTOR_PREFIX)) {
+        await this.approveReferralByCho(input.followUpId);
+      } else {
+        const followUps = await this.getFollowUps();
+        const target = followUps.find((t) => t.id === input.followUpId);
+        if (target && !target.isCompleted) {
+          await this.toggleFollowUp(target.id);
+        }
+      }
+    }
+
+    return entry;
+  }
+
+  async getLastSyncTimestamp(): Promise<string | null> {
+    await this.initialize();
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.LAST_SYNC);
+      return raw && raw.trim() ? raw.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setLastSyncTimestamp(timestamp: string): Promise<void> {
+    if (!timestamp || !timestamp.trim()) return;
+    await this.initialize();
+    await AsyncStorage.setItem(STORAGE_KEYS.LAST_SYNC, timestamp.trim());
+  }
+
   async clearAllData(): Promise<void> {
     await Promise.all([
       AsyncStorage.removeItem(STORAGE_KEYS.FAMILIES),
@@ -942,8 +1201,10 @@ class OfflineStorageServiceImpl {
       AsyncStorage.removeItem(STORAGE_KEYS.FOLLOWUPS),
       AsyncStorage.removeItem(STORAGE_KEYS.VACCINATIONS),
       AsyncStorage.removeItem(STORAGE_KEYS.MEETINGS),
+      AsyncStorage.removeItem(STORAGE_KEYS.VISIT_LOGS),
       AsyncStorage.removeItem(STORAGE_KEYS.ANM_SESSIONS),
       AsyncStorage.removeItem(STORAGE_KEYS.OUTBOX),
+      AsyncStorage.removeItem(STORAGE_KEYS.LAST_SYNC),
       AsyncStorage.removeItem(STORAGE_KEYS.INITIALIZED),
     ]);
     this.isInitialized = false;
@@ -1015,13 +1276,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.ANM_SESSIONS);
-      if (raw) {
-        return JSON.parse(raw);
-      }
-      return currentWorkerPhone === '9876543210' ? SEED_ANM_SESSIONS : [];
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading ANM sessions from storage:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_ANM_SESSIONS : [];
+      return [];
     }
   }
 
@@ -1096,19 +1354,71 @@ class OfflineStorageServiceImpl {
     remoteFamilies: any[] = [],
     remoteMembers: any[] = [],
     deletedFamilyIds: (number | string)[] = [],
-    deletedMemberIds: (number | string)[] = []
+    deletedMemberIds: (number | string)[] = [],
+    remoteVisitLogs: any[] = []
   ): Promise<{ mergedFamilies: number; mergedMembers: number }> {
     await this.initialize();
 
     // 1. Merge Families
-    const localFamilies = await this.getFamilies();
-    const delFamSet = new Set(deletedFamilyIds.map(String));
+    const [localFamilies, outbox] = await Promise.all([
+      this.getFamilies(),
+      this.getOutbox(),
+    ]);
+    const unresolvedFamilyIds = new Set<string>();
+    const unresolvedFamilyServerIds = new Set<string>();
+    const pendingDeleteFamilyIds = new Set<string>();
+    const unresolvedMemberIds = new Set<string>();
+    const unresolvedMemberServerIds = new Set<string>();
+    const pendingDeleteMemberIds = new Set<string>();
+    for (const item of outbox) {
+      const isUnresolved = item.status === 'PENDING' || item.status === 'FAILED';
+      if (!isUnresolved) continue;
+      if (item.action === 'CREATE_FAMILY' || item.action === 'UPDATE_FAMILY' || item.action === 'DELETE_FAMILY') {
+        if (item.payload?.id != null) unresolvedFamilyIds.add(String(item.payload.id));
+        if (item.payload?.clientUuid != null) unresolvedFamilyIds.add(String(item.payload.clientUuid));
+        if (item.payload?.serverId != null) unresolvedFamilyServerIds.add(String(item.payload.serverId));
+        if (item.action === 'DELETE_FAMILY') {
+          if (item.payload?.id != null) pendingDeleteFamilyIds.add(String(item.payload.id));
+          if (item.payload?.clientUuid != null) pendingDeleteFamilyIds.add(String(item.payload.clientUuid));
+          if (item.payload?.serverId != null) pendingDeleteFamilyIds.add(String(item.payload.serverId));
+        }
+      } else if (item.action === 'ADD_MEMBER' || item.action === 'DELETE_MEMBER') {
+        if (item.payload?.id != null) unresolvedMemberIds.add(String(item.payload.id));
+        if (item.payload?.clientUuid != null) unresolvedMemberIds.add(String(item.payload.clientUuid));
+        if (item.payload?.serverId != null) unresolvedMemberServerIds.add(String(item.payload.serverId));
+        if (item.action === 'DELETE_MEMBER') {
+          if (item.payload?.id != null) pendingDeleteMemberIds.add(String(item.payload.id));
+          if (item.payload?.clientUuid != null) pendingDeleteMemberIds.add(String(item.payload.clientUuid));
+          if (item.payload?.serverId != null) pendingDeleteMemberIds.add(String(item.payload.serverId));
+        }
+      }
+    }
+    const resolveAddressField = (
+      remObj: Record<string, any>,
+      key: 'buildingName' | 'wing' | 'floor' | 'flatUnitNumber',
+      localVal: string | undefined,
+      hasPending: boolean
+    ): string | undefined => {
+      if (hasPending) return localVal;
+      if (!remObj || !Object.prototype.hasOwnProperty.call(remObj, key)) {
+        return localVal;
+      }
+      const raw = remObj[key];
+      if (raw == null) return undefined;
+      const trimmed = String(raw).trim();
+      return trimmed || undefined;
+    };
+    const delFamSet = new Set([...deletedFamilyIds.map(String), ...pendingDeleteFamilyIds]);
     
-    // Filter out deleted families. Tombstones are server ids (legacy) or client UUIDs (v2);
-    // they are compared to local id / serverId only — never to house sequence numbers.
+    // Filter out deleted families (and locally queued DELETE_FAMILY before ACK).
+    // Tombstones are server ids (legacy) or client UUIDs (v2); they are compared to
+    // local id / serverId only — never to house sequence numbers.
     let activeFamilies = localFamilies.filter(
       f => !delFamSet.has(String(f.id)) && !(f.serverId != null && delFamSet.has(String(f.serverId)))
     );
+
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
     let mergedFamCount = 0;
     for (const remFam of remoteFamilies) {
@@ -1129,6 +1439,17 @@ class OfflineStorageServiceImpl {
              ))
       );
 
+      const intervalDays = [7, 15, 30].includes(Number(remFam.visitIntervalDays))
+        ? (Number(remFam.visitIntervalDays) as 7 | 15 | 30)
+        : null;
+      const intervalStatus: FamilyUnit['status'] =
+        intervalDays === 7 ? '7days' : intervalDays === 15 ? '15days' : intervalDays === 30 ? '30days' : 'noData';
+      const remLastVisitedDay = remFam.lastVisitedAt ? String(remFam.lastVisitedAt).slice(0, 10) : '';
+      const remNextVisitDay = remFam.nextVisitDate ? String(remFam.nextVisitDate).slice(0, 10) : '';
+      const remLooksVisited = Boolean(
+        remFam.lastVisitedAt && (remLastVisitedDay === todayIso || (remNextVisitDay && remNextVisitDay > todayIso))
+      );
+
       const mappedFamily: FamilyUnit = {
         id: remKey || generateUUID(),
         serverId: remFam.id != null ? Number(remFam.id) : undefined,
@@ -1137,11 +1458,20 @@ class OfflineStorageServiceImpl {
         headName: remFam.headName || '',
         primaryPhone: remFam.primaryPhone || '',
         villageName: remFam.villageName || '',
-        visitIntervalDays: [7, 15, 30].includes(Number(remFam.visitIntervalDays)) ? (Number(remFam.visitIntervalDays) as 7 | 15 | 30) : null,
+        buildingName: remFam.buildingName ? String(remFam.buildingName) : undefined,
+        wing: remFam.wing ? String(remFam.wing) : undefined,
+        floor: remFam.floor ? String(remFam.floor) : undefined,
+        flatUnitNumber: remFam.flatUnitNumber ? String(remFam.flatUnitNumber) : undefined,
+        toiletType: remFam.toiletType || undefined,
+        waterSource: remFam.waterSource || undefined,
+        bplCard: remFam.bplCard != null ? Boolean(remFam.bplCard) : undefined,
+        rationCardType: remFam.rationCardType || undefined,
+        rationCardNumber: remFam.rationCardNumber || undefined,
+        visitIntervalDays: intervalDays,
         nextVisitDate: remFam.nextVisitDate || '',
         lastVisitedAt: remFam.lastVisitedAt || null,
         ashaWorkerPhone: currentWorkerPhone,
-        status: (remFam.visitIntervalDays === 7 ? '7days' : remFam.visitIntervalDays === 15 ? '15days' : remFam.visitIntervalDays === 30 ? '30days' : 'noData') as any,
+        status: remLooksVisited ? 'visited' : intervalStatus,
         totalMembers: remFam.totalMembers || 0,
         hasPregnancy: Boolean(remFam.hasPregnancy),
         hasDisease: Boolean(remFam.hasDisease),
@@ -1150,12 +1480,58 @@ class OfflineStorageServiceImpl {
       };
 
       if (existingIdx >= 0) {
-        activeFamilies[existingIdx] = {
-          ...mappedFamily,
-          ...activeFamilies[existingIdx],
-          headName: activeFamilies[existingIdx].headName || mappedFamily.headName,
-          serverId: mappedFamily.serverId ?? activeFamilies[existingIdx].serverId,
-        };
+        const local = activeFamilies[existingIdx];
+        const hasUnresolvedLocalChanges =
+          unresolvedFamilyIds.has(String(local.id)) ||
+          (local.serverId != null && unresolvedFamilyServerIds.has(String(local.serverId)));
+        if (hasUnresolvedLocalChanges) {
+          activeFamilies[existingIdx] = {
+            ...mappedFamily,
+            ...local,
+            headName: local.headName || mappedFamily.headName,
+            serverId: mappedFamily.serverId ?? local.serverId,
+            buildingName: resolveAddressField(remFam, 'buildingName', local.buildingName, true),
+            wing: resolveAddressField(remFam, 'wing', local.wing, true),
+            floor: resolveAddressField(remFam, 'floor', local.floor, true),
+            flatUnitNumber: resolveAddressField(remFam, 'flatUnitNumber', local.flatUnitNumber, true),
+          };
+        } else {
+          const effectiveLastVisited = mappedFamily.lastVisitedAt ?? local.lastVisitedAt;
+          const effectiveNextVisit = mappedFamily.nextVisitDate || local.nextVisitDate;
+          const effectiveNextDay = effectiveNextVisit ? String(effectiveNextVisit).slice(0, 10) : '';
+          const preserveLocalVisited =
+            local.status === 'visited' &&
+            Boolean(effectiveLastVisited) &&
+            (!effectiveNextDay || effectiveNextDay > todayIso || String(effectiveLastVisited).slice(0, 10) === todayIso);
+          activeFamilies[existingIdx] = {
+            ...local,
+            ...mappedFamily,
+            id: local.id,
+            serverId: mappedFamily.serverId ?? local.serverId,
+            sequentialNumber: mappedFamily.sequentialNumber || local.sequentialNumber,
+            headName: mappedFamily.headName || local.headName,
+            primaryPhone: mappedFamily.primaryPhone || local.primaryPhone,
+            villageName: mappedFamily.villageName || local.villageName,
+            houseNumber: mappedFamily.houseNumber || local.houseNumber,
+            visitIntervalDays: mappedFamily.visitIntervalDays ?? local.visitIntervalDays,
+            nextVisitDate: mappedFamily.nextVisitDate || local.nextVisitDate,
+            lastVisitedAt: mappedFamily.lastVisitedAt ?? local.lastVisitedAt,
+            status: preserveLocalVisited
+              ? 'visited'
+              : mappedFamily.visitIntervalDays
+              ? intervalStatus
+              : local.status,
+            buildingName: resolveAddressField(remFam, 'buildingName', local.buildingName, false),
+            wing: resolveAddressField(remFam, 'wing', local.wing, false),
+            floor: resolveAddressField(remFam, 'floor', local.floor, false),
+            flatUnitNumber: resolveAddressField(remFam, 'flatUnitNumber', local.flatUnitNumber, false),
+            toiletType: remFam.toiletType ?? local.toiletType,
+            waterSource: remFam.waterSource ?? local.waterSource,
+            bplCard: remFam.bplCard != null ? Boolean(remFam.bplCard) : local.bplCard,
+            rationCardType: remFam.rationCardType ?? local.rationCardType,
+            rationCardNumber: remFam.rationCardNumber ?? local.rationCardNumber,
+          };
+        }
       } else {
         activeFamilies.push(mappedFamily);
         mergedFamCount++;
@@ -1165,7 +1541,7 @@ class OfflineStorageServiceImpl {
 
     // 2. Merge Members
     const localMembers = await this.getMembers();
-    const delMemSet = new Set(deletedMemberIds.map(String));
+    const delMemSet = new Set([...deletedMemberIds.map(String), ...pendingDeleteMemberIds]);
     let activeMembers = localMembers.filter(
       m => !delMemSet.has(String(m.id)) && !(m.serverId != null && delMemSet.has(String(m.serverId)))
     );
@@ -1200,7 +1576,9 @@ class OfflineStorageServiceImpl {
         isAbhaLinked: Boolean(remMem.isAbhaLinked),
         isPregnant: Boolean(remMem.isPregnant),
         expectedDeliveryDate: remMem.expectedDeliveryDate ? String(remMem.expectedDeliveryDate) : undefined,
+        lmpDate: remMem.lmpDate ? String(remMem.lmpDate) : undefined,
         isHrp: Boolean(remMem.isHrp),
+        pregnancyCare: remMem.pregnancyCare && typeof remMem.pregnancyCare === 'object' ? remMem.pregnancyCare : undefined,
         hasChronicCondition: Boolean(remMem.hasChronicCondition),
         chronicConditionType: remMem.chronicConditionType || '',
         isChild: Boolean((remMem.age != null && remMem.age <= 5)),
@@ -1209,11 +1587,43 @@ class OfflineStorageServiceImpl {
       };
 
       if (existingIdx >= 0) {
-        activeMembers[existingIdx] = {
-          ...mappedMember,
-          ...activeMembers[existingIdx],
-          serverId: mappedMember.serverId ?? activeMembers[existingIdx].serverId,
-        };
+        const local = activeMembers[existingIdx];
+        const hasUnresolvedLocalChanges =
+          unresolvedMemberIds.has(String(local.id)) ||
+          (local.serverId != null && unresolvedMemberServerIds.has(String(local.serverId)));
+        if (hasUnresolvedLocalChanges) {
+          activeMembers[existingIdx] = {
+            ...mappedMember,
+            ...local,
+            serverId: mappedMember.serverId ?? local.serverId,
+          };
+        } else {
+          activeMembers[existingIdx] = {
+            ...local,
+            ...mappedMember,
+            id: local.id,
+            serverId: mappedMember.serverId ?? local.serverId,
+            familyUnitId: localFamily ? localFamily.id : local.familyUnitId,
+            name: mappedMember.name || local.name,
+            initials: mappedMember.name ? mappedMember.initials : local.initials,
+            relationship: mappedMember.relationship || local.relationship,
+            dob: mappedMember.dob ?? local.dob,
+            age: mappedMember.age ?? local.age,
+            gender: mappedMember.gender ?? local.gender,
+            phone: mappedMember.phone || local.phone,
+            abhaNumber: mappedMember.abhaNumber || local.abhaNumber,
+            isAbhaLinked: remMem.isAbhaLinked != null ? Boolean(remMem.isAbhaLinked) : local.isAbhaLinked,
+            isPregnant: remMem.isPregnant != null ? Boolean(remMem.isPregnant) : local.isPregnant,
+            expectedDeliveryDate: mappedMember.expectedDeliveryDate ?? local.expectedDeliveryDate,
+            lmpDate: mappedMember.lmpDate ?? local.lmpDate,
+            isHrp: remMem.isHrp != null ? Boolean(remMem.isHrp) : local.isHrp,
+            pregnancyCare: mappedMember.pregnancyCare ?? local.pregnancyCare,
+            hasChronicCondition: remMem.hasChronicCondition != null ? Boolean(remMem.hasChronicCondition) : local.hasChronicCondition,
+            chronicConditionType: mappedMember.chronicConditionType || local.chronicConditionType,
+            followUpReason: mappedMember.followUpReason || local.followUpReason,
+            isChild: mappedMember.age != null ? mappedMember.age <= 5 : local.isChild,
+          };
+        }
       } else {
         activeMembers.push(mappedMember);
         mergedMemCount++;
@@ -1231,6 +1641,109 @@ class OfflineStorageServiceImpl {
       activeFamilies[i].hasChild = famMems.some(m => m.isChild || (m.age && m.age <= 5));
     }
     await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(activeFamilies));
+
+    let mergedVisitLogs = await this.getVisitLogs();
+    if (Array.isArray(remoteVisitLogs) && remoteVisitLogs.length > 0) {
+      const famById = new Map<string, FamilyUnit>();
+      const famByServerId = new Map<string, FamilyUnit>();
+      for (const f of activeFamilies) {
+        famById.set(String(f.id), f);
+        if (f.serverId != null) famByServerId.set(String(f.serverId), f);
+      }
+      const memById = new Map<string, FamilyMember>();
+      const memByServerId = new Map<string, FamilyMember>();
+      for (const m of activeMembers) {
+        memById.set(String(m.id), m);
+        if (m.serverId != null) memByServerId.set(String(m.serverId), m);
+      }
+
+      const byId = new Map<string, VisitLog>(mergedVisitLogs.map((v) => [v.id, v]));
+      for (const rv of remoteVisitLogs) {
+        const oid = rv.offlineId ? String(rv.offlineId) : rv.id != null ? `srv-${rv.id}` : null;
+        if (!oid) continue;
+        const existing = byId.get(oid);
+        const matchedFam =
+          (rv.familyClientUuid && famById.get(String(rv.familyClientUuid))) ||
+          (rv.familyUnitId != null && famByServerId.get(String(rv.familyUnitId))) ||
+          (rv.familyUnitId != null && famById.get(String(rv.familyUnitId))) ||
+          undefined;
+        const matchedMem =
+          (rv.memberClientUuid && memById.get(String(rv.memberClientUuid))) ||
+          (rv.familyMemberId != null && memByServerId.get(String(rv.familyMemberId))) ||
+          (rv.familyMemberId != null && memById.get(String(rv.familyMemberId))) ||
+          undefined;
+        const startTime = rv.startTime || existing?.startTime || new Date().toISOString();
+        const endTime = rv.endTime || rv.startTime || existing?.endTime || startTime;
+        const visitDate = rv.visitDate || String(startTime).slice(0, 10) || existing?.visitDate || '';
+
+        byId.set(oid, {
+          id: oid,
+          serverId: rv.id != null ? Number(rv.id) : existing?.serverId,
+          familyUnitId:
+            matchedFam?.id ||
+            existing?.familyUnitId ||
+            (rv.familyUnitId != null ? String(rv.familyUnitId) : undefined),
+          familyMemberId:
+            matchedMem?.id ||
+            existing?.familyMemberId ||
+            (rv.familyMemberId != null ? String(rv.familyMemberId) : undefined),
+          broadcastId: rv.broadcastId != null ? Number(rv.broadcastId) : existing?.broadcastId,
+          buildingName: rv.buildingName || existing?.buildingName || undefined,
+          wing: rv.wing || existing?.wing || undefined,
+          floor: rv.floor || existing?.floor || undefined,
+          flatUnitNumber: rv.flatUnitNumber || existing?.flatUnitNumber || undefined,
+          startTime,
+          endTime,
+          durationMins: rv.durationMins != null ? Number(rv.durationMins) : existing?.durationMins || 0,
+          visitStatus: (rv.visitStatus || existing?.visitStatus || 'Completed') as VisitStatus,
+          outcome: rv.outcome ?? existing?.outcome ?? undefined,
+          notes: rv.notes ?? existing?.notes ?? undefined,
+          visitDate,
+          createdAt: rv.startTime || existing?.createdAt || new Date().toISOString(),
+        });
+      }
+      mergedVisitLogs = Array.from(byId.values()).sort((a, b) =>
+        String(b.endTime).localeCompare(String(a.endTime))
+      );
+      await AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(mergedVisitLogs));
+    }
+
+    // Reconcile household status when a Completed visit log exists for today
+    const completedTodayEndByFam = new Map<string, string>();
+    for (const v of mergedVisitLogs) {
+      if (v.visitStatus === 'Completed' && v.visitDate === todayIso && v.familyUnitId) {
+        const key = String(v.familyUnitId);
+        const prev = completedTodayEndByFam.get(key);
+        const end = v.endTime || v.createdAt;
+        if (!prev || String(end) > String(prev)) {
+          completedTodayEndByFam.set(key, end);
+        }
+      }
+    }
+    if (completedTodayEndByFam.size > 0) {
+      let famStatusChanged = false;
+      for (let i = 0; i < activeFamilies.length; i++) {
+        const fam = activeFamilies[i];
+        const hasUnresolvedLocalChanges =
+          unresolvedFamilyIds.has(String(fam.id)) ||
+          (fam.serverId != null && unresolvedFamilyServerIds.has(String(fam.serverId)));
+        if (hasUnresolvedLocalChanges) continue;
+        const completedEnd = completedTodayEndByFam.get(String(fam.id));
+        if (completedEnd) {
+          if (fam.status !== 'visited' || !fam.lastVisitedAt) {
+            activeFamilies[i] = {
+              ...fam,
+              status: 'visited',
+              lastVisitedAt: fam.lastVisitedAt || completedEnd,
+            };
+            famStatusChanged = true;
+          }
+        }
+      }
+      if (famStatusChanged) {
+        await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(activeFamilies));
+      }
+    }
 
     return { mergedFamilies: mergedFamCount, mergedMembers: mergedMemCount };
   }

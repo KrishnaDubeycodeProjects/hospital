@@ -1,0 +1,215 @@
+{
+  "info": {
+    "name": "AarogyaFlow ASHA & CHO Monitoring API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Stage 3 API verification collection for ASHA Worker, ANM, and CHO Monitoring flows. Set collection variables `baseUrl` and `token` (obtained from POST /api/auth/otp/verify with purpose=WORKER). Never commit real tokens or secrets."
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com" },
+    { "key": "token", "value": "" },
+    { "key": "workerPhone", "value": "9876543210" },
+    { "key": "broadcastId", "value": "1" },
+    { "key": "referralId", "value": "1" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "0. Health",
+      "item": [
+        {
+          "name": "Actuator Health",
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/actuator/health" }
+        }
+      ]
+    },
+    {
+      "name": "1. OTP Authentication",
+      "item": [
+        {
+          "name": "Send OTP",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"phone\": \"{{workerPhone}}\"\n}" },
+            "url": "{{baseUrl}}/api/auth/otp/send"
+          }
+        },
+        {
+          "name": "Verify OTP (WORKER)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"phone\": \"{{workerPhone}}\",\n  \"code\": \"123456\",\n  \"purpose\": \"WORKER\"\n}" },
+            "url": "{{baseUrl}}/api/auth/otp/verify"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. ASHA Profile, Sync v2 & Visit Logs",
+      "item": [
+        {
+          "name": "Get Current Worker Profile (/me)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/me" }
+        },
+        {
+          "name": "Sync Upload v2 (Families + Members + Surveys + FollowUps + VisitLogs)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contractVersion\": 2,\n  \"families\": [],\n  \"members\": [],\n  \"surveys\": [],\n  \"followUps\": [],\n  \"meetings\": [],\n  \"visitLogs\": [\n    {\n      \"outboxId\": \"ob-sample-1\",\n      \"clientUuid\": \"vlog-sample-1\",\n      \"buildingName\": \"Kesar\",\n      \"wing\": \"A\",\n      \"floor\": \"4\",\n      \"flatUnitNumber\": \"402\",\n      \"visitStatus\": \"Completed\",\n      \"outcome\": \"Drive Completed\",\n      \"durationMins\": 10\n    }\n  ],\n  \"deletedFamilies\": [],\n  \"deletedMembers\": []\n}"
+            },
+            "url": "{{baseUrl}}/api/sync/upload"
+          }
+        },
+        {
+          "name": "Sync Download v2",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/sync/download?since=1970-01-01T00:00:00Z" }
+        },
+        {
+          "name": "Send Data to ANM",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"section\": \"ALL\",\n  \"anmIdentifier\": \"ANM-9876543211\"\n}" },
+            "url": "{{baseUrl}}/api/sync/send-to-anm"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. ASHA Broadcasts & Audio",
+      "item": [
+        {
+          "name": "Get Worker Broadcast / Initiative Inbox",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/broadcasts/inbox" }
+        },
+        {
+          "name": "Download Broadcast Audio Note",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/broadcasts/{{broadcastId}}/audio" }
+        },
+        {
+          "name": "Acknowledge Broadcast Read / Done",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"done\": true\n}" },
+            "url": "{{baseUrl}}/api/asha/broadcasts/{{broadcastId}}/ack"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. CHO Initiatives, Attendance & Monitoring",
+      "item": [
+        {
+          "name": "Register ASHA / ANM Worker",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"phone\": \"9811166666\",\n  \"name\": \"Test Asha\",\n  \"villageName\": \"Sector 1\",\n  \"preferredLanguage\": \"mr\",\n  \"role\": \"ASHA\"\n}" },
+            "url": "{{baseUrl}}/api/asha/register"
+          }
+        },
+        {
+          "name": "Get Sector Workers & Daily Metrics",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/cho/workers" }
+        },
+        {
+          "name": "Get Worker Daily Visits & Attendance",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/cho/workers/{{workerPhone}}/daily-visits" }
+        },
+        {
+          "name": "Get Worker 14-Day Activity",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/cho/workers/{{workerPhone}}/activity" }
+        },
+        {
+          "name": "Mark Manual Worker Attendance / OD",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"OD\",\n  \"note\": \"Polio booth duty\"\n}" },
+            "url": "{{baseUrl}}/api/asha/cho/workers/{{workerPhone}}/attendance"
+          }
+        },
+        {
+          "name": "Get Sector Buildings",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/cho/buildings" }
+        },
+        {
+          "name": "Create CHO Initiative",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Polio Awareness Drive\",\n  \"message\": \"Cover Kesar and Amrut buildings\",\n  \"priority\": \"URGENT\",\n  \"audience\": \"ASHA\",\n  \"initiativeType\": \"INITIATIVE\",\n  \"startDate\": \"2026-12-04\",\n  \"endDate\": \"2026-12-07\",\n  \"targetBuildings\": [\"Kesar\", \"Amrut\"],\n  \"assignedAshas\": [\"9876543210\"]\n}"
+            },
+            "url": "{{baseUrl}}/api/asha/cho/broadcasts"
+          }
+        },
+        {
+          "name": "Upload Initiative Audio (Base64)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"base64Audio\": \"AAAAIGZ0eXBtcDQy\",\n  \"contentType\": \"audio/mp4\",\n  \"durationSec\": 10\n}"
+            },
+            "url": "{{baseUrl}}/api/asha/cho/broadcasts/{{broadcastId}}/audio"
+          }
+        },
+        {
+          "name": "List Sent Broadcasts",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/cho/broadcasts" }
+        },
+        {
+          "name": "Withdraw Broadcast",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/asha/cho/broadcasts/{{broadcastId}}/withdraw" }
+        },
+        {
+          "name": "List Sector Referrals",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/asha/cho/referrals?scope=all" }
+        },
+        {
+          "name": "Approve Referral",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"note\": \"Verified by CHO\"\n}" },
+            "url": "{{baseUrl}}/api/asha/referrals/{{referralId}}/approve"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. ANM & Surveys",
+      "item": [
+        { "name": "Get ANM Profile", "request": { "method": "GET", "url": "{{baseUrl}}/api/anm/me" } },
+        { "name": "Get ANM ASHAs", "request": { "method": "GET", "url": "{{baseUrl}}/api/anm/ashas" } },
+        { "name": "Get ANM Incoming Data", "request": { "method": "GET", "url": "{{baseUrl}}/api/anm/data?section=ALL" } },
+        { "name": "Get ASHA Forms for ANM", "request": { "method": "GET", "url": "{{baseUrl}}/api/anm/data/{{workerPhone}}/forms" } },
+        {
+          "name": "Register ANM Session",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"VHND\",\n  \"category\": \"ANC\",\n  \"qrCode\": \"ANM-9876543211\"\n}" },
+            "url": "{{baseUrl}}/api/anm/session"
+          }
+        },
+        { "name": "Get Survey Categories", "request": { "method": "GET", "url": "{{baseUrl}}/api/surveys/categories" } },
+        { "name": "Get Survey Templates", "request": { "method": "GET", "url": "{{baseUrl}}/api/surveys/templates" } },
+        { "name": "Get FollowUps", "request": { "method": "GET", "url": "{{baseUrl}}/api/followups" } }
+      ]
+    }
+  ]
+}
