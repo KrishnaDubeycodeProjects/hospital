@@ -316,4 +316,34 @@ class SyncServiceContractTest {
         assertEquals(SyncRecordResult.ACCEPTED, flr.status());
         assertEquals(801, flr.serverId());
     }
+
+    @Test
+    void upsertMemberWithNullPregnancyCareUsesTypedJsonbCastInConflictUpdate() {
+        when(jdbc.query(contains("WHERE client_uuid = :uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(501));
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(601);
+
+        SyncUploadRequest req = new SyncUploadRequest();
+        req.setMembers(List.of(Map.of(
+                "outboxId", "ob-mem-plain",
+                "clientUuid", "mem-plain-uuid",
+                "familyClientUuid", "fam-san-uuid",
+                "name", "Aarav Patil",
+                "relationship", "Child",
+                "age", 2,
+                "gender", "Male",
+                "isPregnant", false)));
+
+        SyncRecordResult r = results(service.upload("9876543210", req)).get(0);
+        assertEquals(SyncRecordResult.ACCEPTED, r.status());
+        assertEquals(601, r.serverId());
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sqlCaptor.capture(), any(SqlParameterSource.class), eq(Integer.class));
+        String insertSql = sqlCaptor.getValue();
+        assertFalse(insertSql.contains("WHEN :pregCare IS NOT NULL"),
+                "Untyped WHEN :pregCare IS NOT NULL causes PostgreSQL parameter type errors when pregnancyCare is null");
+        assertTrue(insertSql.contains("COALESCE(CAST(:pregCare AS jsonb), clinicqueue.family_members.pregnancy_care)"), insertSql);
+    }
 }

@@ -625,7 +625,7 @@ public class SyncService {
                 "expected_delivery_date = COALESCE(EXCLUDED.expected_delivery_date, clinicqueue.family_members.expected_delivery_date), " +
                 "lmp_date = COALESCE(EXCLUDED.lmp_date, clinicqueue.family_members.lmp_date), " +
                 "is_hrp = COALESCE(EXCLUDED.is_hrp, clinicqueue.family_members.is_hrp), " +
-                "pregnancy_care = CASE WHEN :pregCare IS NOT NULL THEN CAST(:pregCare AS jsonb) ELSE clinicqueue.family_members.pregnancy_care END, " +
+                "pregnancy_care = COALESCE(CAST(:pregCare AS jsonb), clinicqueue.family_members.pregnancy_care), " +
                 "has_chronic_condition = COALESCE(EXCLUDED.has_chronic_condition, clinicqueue.family_members.has_chronic_condition), " +
                 "chronic_condition_type = COALESCE(EXCLUDED.chronic_condition_type, clinicqueue.family_members.chronic_condition_type), " +
                 "is_deleted = FALSE, updated_at = NOW() RETURNING id",
