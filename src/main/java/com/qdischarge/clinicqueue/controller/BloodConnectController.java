@@ -1,8 +1,8 @@
 package com.qdischarge.clinicqueue.controller;
 
 import com.qdischarge.clinicqueue.security.CurrentUser;
+import com.qdischarge.clinicqueue.service.BloodBankDirectoryService;
 import com.qdischarge.clinicqueue.service.BloodConnectService;
-import com.qdischarge.clinicqueue.service.EkaCareBloodBankService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 @RestController
@@ -27,13 +28,13 @@ import java.util.concurrent.CompletableFuture;
 public class BloodConnectController {
 
     private final BloodConnectService bloodConnectService;
-    private final EkaCareBloodBankService ekaCareBloodBankService;
+    private final BloodBankDirectoryService bloodBankDirectoryService;
     private final CurrentUser currentUser;
 
     public record DonorRegistrationRequest(
             @NotBlank @Pattern(regexp = "^(AB|A|B|O)[+-]$") String bloodGroup,
-            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
-            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
+            @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
             @AssertTrue boolean notificationConsent,
             @AssertTrue boolean locationConsent,
             @Size(max = 120) String donorName,
@@ -47,18 +48,22 @@ public class BloodConnectController {
 
     public record BloodSearchRequest(
             @NotBlank @Pattern(regexp = "^(AB|A|B|O)[+-]$") String bloodGroup,
-            @NotBlank @Size(max = 80) String bloodComponent,
-            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
-            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
-            @NotNull @DecimalMin("1.0") @DecimalMax("100.0") Double radiusKm
+            @Size(max = 80) String bloodComponent,
+            @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
+            @DecimalMin("1.0") @DecimalMax("250.0") Double radiusKm,
+            @Size(max = 120) String cityOrPincode,
+            Boolean useGps
     ) {}
 
     public record SearchAndNotifyRequest(
             @NotBlank @Pattern(regexp = "^(AB|A|B|O)[+-]$") String bloodGroup,
-            @NotBlank @Size(max = 80) String bloodComponent,
-            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
-            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
-            @NotNull @DecimalMin("1.0") @DecimalMax("100.0") Double radiusKm,
+            @Size(max = 80) String bloodComponent,
+            @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
+            @DecimalMin("1.0") @DecimalMax("250.0") Double radiusKm,
+            @Size(max = 120) String cityOrPincode,
+            Boolean useGps,
             Integer maxDonors,
             boolean shareRequesterContact,
             @Size(max = 120) String requesterName,
@@ -84,9 +89,26 @@ public class BloodConnectController {
             boolean shareContact
     ) {}
 
+    private record ResolvedCenter(double latitude, double longitude, String label) {}
+
     @GetMapping("/account-prefill")
     public Map<String, Object> getAccountPrefill() {
         return ok(bloodConnectService.getAccountPrefill(currentUser.requirePatientPhone()));
+    }
+
+    @GetMapping("/banks/resolve")
+    public Map<String, Object> resolveArea(@RequestParam String query) {
+        Optional<BloodBankDirectoryService.AreaPoint> area = bloodBankDirectoryService.resolveAreaCoordinates(query);
+        if (area.isEmpty()) {
+            return ok(Map.of("resolved", false));
+        }
+        BloodBankDirectoryService.AreaPoint p = area.get();
+        return ok(Map.of(
+                "resolved", true,
+                "latitude", p.latitude(),
+                "longitude", p.longitude(),
+                "label", p.label()
+        ));
     }
 
     @GetMapping("/donor/me")
@@ -97,13 +119,15 @@ public class BloodConnectController {
     @PostMapping({"/donor", "/donors/register"})
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> registerAsDonor(@Valid @RequestBody DonorRegistrationRequest request) {
+        String phone = currentUser.requirePatientPhone();
+        ResolvedCenter center = resolveCenter(phone, request.latitude(), request.longitude(), request.city(), false);
         return ok(bloodConnectService.register(
-                currentUser.requirePatientPhone(),
+                phone,
                 request.bloodGroup(),
-                request.latitude(),
-                request.longitude(),
+                center.latitude(),
+                center.longitude(),
                 request.donorName(),
-                request.city(),
+                request.city() != null && !request.city().isBlank() ? request.city() : center.label(),
                 request.source()
         ));
     }
@@ -123,65 +147,88 @@ public class BloodConnectController {
     @PostMapping("/search")
     public Map<String, Object> searchBlood(@Valid @RequestBody BloodSearchRequest request) {
         String requesterPhone = currentUser.requirePatientPhone();
+        double radiusKm = request.radiusKm() != null ? request.radiusKm() : 10.0;
+        String component = (request.bloodComponent() != null && !request.bloodComponent().isBlank())
+                ? request.bloodComponent().trim() : "Whole Blood";
+        ResolvedCenter center = resolveCenter(
+                requesterPhone, request.latitude(), request.longitude(),
+                request.cityOrPincode(), Boolean.TRUE.equals(request.useGps())
+        );
+
         CompletableFuture<List<BloodConnectService.DonorMatch>> localDonorsFuture =
                 CompletableFuture.supplyAsync(() -> bloodConnectService.findNearbyDonors(
-                        requesterPhone, request.bloodGroup(), request.latitude(),
-                        request.longitude(), request.radiusKm()));
+                        requesterPhone, request.bloodGroup(), center.latitude(),
+                        center.longitude(), radiusKm));
 
-        CompletableFuture<EkaCareBloodBankService.UhiSearchResult> uhiFuture =
-                CompletableFuture.supplyAsync(() -> ekaCareBloodBankService.startLocationSearch(
-                        request.bloodGroup(), request.bloodComponent(),
-                        request.latitude(), request.longitude(), request.radiusKm()));
+        CompletableFuture<List<BloodBankDirectoryService.BloodBankMatch>> bloodBanksFuture =
+                CompletableFuture.supplyAsync(() -> bloodBankDirectoryService.findNearby(
+                        center.latitude(), center.longitude(), radiusKm, component, request.cityOrPincode()));
 
-        // Both sources are queried concurrently; neither source is treated as the other's inventory.
         var localDonors = localDonorsFuture.join();
-        var uhi = uhiFuture.join();
+        var bloodBanks = bloodBanksFuture.join();
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("localDonors", localDonors);
-        data.put("ekaCare", uhi);
-        data.put("notice", "Local donors and UHI blood-bank inventory are separate sources. Confirm stock and compatibility with the blood bank before travelling.");
+        data.put("bloodBanks", bloodBanks);
+        data.put("searchCenter", Map.of(
+                "latitude", center.latitude(),
+                "longitude", center.longitude(),
+                "label", center.label(),
+                "radiusKm", radiusKm
+        ));
+        data.put("totalDirectoryBanks", bloodBankDirectoryService.totalCount());
+        data.put("notice", "Community donors and verified blood bank directory results are displayed separately. Call or confirm compatibility before visiting.");
         return ok(data);
     }
 
     @PostMapping("/search-and-notify")
     public Map<String, Object> searchAndNotifyNearest(@Valid @RequestBody SearchAndNotifyRequest request) {
         String requesterPhone = currentUser.requirePatientPhone();
+        double radiusKm = request.radiusKm() != null ? request.radiusKm() : 10.0;
+        String component = (request.bloodComponent() != null && !request.bloodComponent().isBlank())
+                ? request.bloodComponent().trim() : "Whole Blood";
+        ResolvedCenter center = resolveCenter(
+                requesterPhone, request.latitude(), request.longitude(),
+                request.cityOrPincode(), Boolean.TRUE.equals(request.useGps())
+        );
+        String resolvedLoc = (request.patientLocation() != null && !request.patientLocation().isBlank())
+                ? request.patientLocation() : center.label();
+
         CompletableFuture<List<BloodConnectService.NotifySummary>> notifyFuture =
                 CompletableFuture.supplyAsync(() -> bloodConnectService.searchAndNotifyNearest(
                         requesterPhone,
                         request.bloodGroup(),
-                        request.bloodComponent(),
-                        request.latitude(),
-                        request.longitude(),
-                        request.radiusKm(),
-                        request.maxDonors() != null ? request.maxDonors() : 3,
+                        component,
+                        center.latitude(),
+                        center.longitude(),
+                        radiusKm,
+                        request.maxDonors() != null ? request.maxDonors() : 5,
                         request.shareRequesterContact(),
                         request.requesterName(),
-                        request.patientLocation(),
+                        resolvedLoc,
                         request.urgency(),
                         request.message()
                 ));
 
-        CompletableFuture<EkaCareBloodBankService.UhiSearchResult> uhiFuture =
-                CompletableFuture.supplyAsync(() -> ekaCareBloodBankService.startLocationSearch(
-                        request.bloodGroup(), request.bloodComponent(),
-                        request.latitude(), request.longitude(), request.radiusKm()));
+        CompletableFuture<List<BloodBankDirectoryService.BloodBankMatch>> bloodBanksFuture =
+                CompletableFuture.supplyAsync(() -> bloodBankDirectoryService.findNearby(
+                        center.latitude(), center.longitude(), radiusKm, component, request.cityOrPincode()));
 
         var notified = notifyFuture.join();
-        var uhi = uhiFuture.join();
+        var bloodBanks = bloodBanksFuture.join();
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("notifiedDonors", notified);
         data.put("notifiedCount", notified.size());
-        data.put("ekaCare", uhi);
-        data.put("notice", "Matched nearby donors have been sent a WhatsApp request with a portal link to view your details and reply I accept.");
+        data.put("bloodBanks", bloodBanks);
+        data.put("searchCenter", Map.of(
+                "latitude", center.latitude(),
+                "longitude", center.longitude(),
+                "label", center.label(),
+                "radiusKm", radiusKm
+        ));
+        data.put("notice", "Matched nearby people have been sent a WhatsApp request with a portal link to view your details and reply I accept.");
         return ok(data);
-    }
-
-    @GetMapping("/search/uhi/{requestId}")
-    public Map<String, Object> refreshUhiSearch(@PathVariable @Size(max = 160) String requestId) {
-        return ok(ekaCareBloodBankService.getSearchResults(requestId));
     }
 
     @PostMapping("/requests")
@@ -239,6 +286,30 @@ public class BloodConnectController {
         data.put("updated", true);
         data.put("handoff", handoff);
         return ok(data);
+    }
+
+    private ResolvedCenter resolveCenter(String phone, Double lat, Double lon, String cityOrPincode, boolean useGps) {
+        if (!useGps && cityOrPincode != null && !cityOrPincode.isBlank()) {
+            Optional<BloodBankDirectoryService.AreaPoint> area = bloodBankDirectoryService.resolveAreaCoordinates(cityOrPincode);
+            if (area.isPresent()) {
+                return new ResolvedCenter(area.get().latitude(), area.get().longitude(), area.get().label());
+            }
+        }
+        if (lat != null && lon != null) {
+            String label = (cityOrPincode != null && !cityOrPincode.isBlank()) ? cityOrPincode.trim() : "GPS Location";
+            return new ResolvedCenter(lat, lon, label);
+        }
+        if (cityOrPincode != null && !cityOrPincode.isBlank()) {
+            Optional<BloodBankDirectoryService.AreaPoint> area = bloodBankDirectoryService.resolveAreaCoordinates(cityOrPincode);
+            if (area.isPresent()) {
+                return new ResolvedCenter(area.get().latitude(), area.get().longitude(), area.get().label());
+            }
+        }
+        BloodConnectService.AccountPrefill prefill = bloodConnectService.getAccountPrefill(phone);
+        double dLat = prefill.defaultLatitude() != null ? prefill.defaultLatitude() : 19.2183;
+        double dLon = prefill.defaultLongitude() != null ? prefill.defaultLongitude() : 72.9781;
+        String label = prefill.city() != null && !prefill.city().isBlank() ? prefill.city() : "Hospital Area";
+        return new ResolvedCenter(dLat, dLon, label);
     }
 
     private Map<String, Object> ok(Object data) {

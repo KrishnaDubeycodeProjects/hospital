@@ -43,7 +43,7 @@ export const HOME_STRINGS = {
       track: { title: "Check my token", subtitle: "See how many people are ahead of you" },
       records: { title: "My reports & medicines", subtitle: "View prescriptions, test reports and past visits" },
       family: { title: "My family", subtitle: "Book visits for children and parents" },
-      bloodConnect: { title: "Blood Connect", subtitle: "Find nearby donors & UHI blood banks or donate via Web & WhatsApp" }
+      bloodConnect: { title: "Blood Connect", subtitle: "Find nearby blood banks (1/10/100 km) or ask people via Web & WhatsApp" }
     },
     bloodBanner: {
       heading: "Blood Connect on Web & WhatsApp",
@@ -115,7 +115,7 @@ export const HOME_STRINGS = {
       track: { title: "मेरी बारी देखें", subtitle: "अपने आगे कितने लोग हैं, देखें" },
       records: { title: "मेरी रिपोर्ट और दवाएँ", subtitle: "पर्ची, जाँच रिपोर्ट और पुरानी मुलाकातें देखें" },
       family: { title: "मेरा परिवार", subtitle: "बच्चों और माता-पिता के लिए बुक करें" },
-      bloodConnect: { title: "ब्लड कनेक्ट", subtitle: "पास के रक्तदाता व UHI ब्लड बैंक खोजें या व्हाट्सऐप पर जुड़ें" }
+      bloodConnect: { title: "ब्लड कनेक्ट", subtitle: "पास के ब्लड बैंक (1/10/100 किमी) व रक्तदाता खोजें या व्हाट्सऐप पर जुड़ें" }
     },
     bloodBanner: {
       heading: "वेब और व्हाट्सऐप पर ब्लड कनेक्ट",

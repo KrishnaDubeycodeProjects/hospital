@@ -1490,9 +1490,25 @@ public class QueueManagerService {
         updateTokenStatus(String.valueOf(token.getId()), "missed");
     }
 
-    private void sendTurnNotification(String phone, int displayNumber) {
-        // Proactive WhatsApp notifications from server removed (only respond when user initiates)
-        log.info("Turn notification for Token #{}. WhatsApp notification skipped.", displayNumber);
+    private void sendTurnNotification(TokenDto token) {
+        if (token == null || token.getPhone() == null || token.getPhone().isBlank()) {
+            return;
+        }
+        try {
+            Lang lang = resolveLang(token.getPhone());
+            HospitalDto hospital = token.getHospitalId() != null
+                    ? hospitalService.getById(token.getHospitalId())
+                    : hospitalService.getOperatingHospital();
+            String hospName = (hospital != null && hospital.getName() != null && !hospital.getName().isBlank())
+                    ? hospital.getName() : "Hospital";
+            twilioStudioCallService.triggerNowServingCall(
+                    token.getPhone(), token.getName(), token.displayTokenCode(),
+                    token.getCounterId(), token.getCategory(), hospName, lang);
+            log.info("📞 Turn-arrived/now-serving Twilio voice call triggered for Token #{}", token.displayTokenCode());
+        } catch (Exception e) {
+            log.warn("Failed triggering turn-arrived Twilio call for Token #{}: {}",
+                    token.displayTokenCode(), e.getMessage());
+        }
     }
 
     private void sendNextInLineNotification(String phone, int displayNumber) {
@@ -1544,7 +1560,7 @@ public class QueueManagerService {
                 return null;
             }
             TokenDto token = rows.get(0);
-            sendTurnNotification(token.getPhone(), token.displayNumber());
+            sendTurnNotification(token);
 
             TokenDto view = TokenDto.builder()
                     .id(token.getId()).phone(token.getPhone()).name(token.getName()).status(token.getStatus())
@@ -1726,7 +1742,7 @@ public class QueueManagerService {
         if (claimed == null) {
             return null;
         }
-        sendTurnNotification(claimed.getPhone(), claimed.displayNumber());
+        sendTurnNotification(claimed);
 
         Map<String, Object> params = new HashMap<>();
         params.put("hospitalId", hospitalId);
@@ -2464,6 +2480,9 @@ public class QueueManagerService {
             String msg = botMessages.bufferPeriodStartedNotification(lang, token.displayTokenCode(), token.getName(), bufferMins, token.getCategory(), hospName);
             whatsAppService.sendWhatsAppMessage(token.getPhone(), msg);
             log.info("Sent buffer period started notification to Token {}", token.displayTokenCode());
+            twilioStudioCallService.triggerTurnArrivedCall(
+                    token.getPhone(), token.getName(), token.displayTokenCode(), token.getCategory(), hospName, bufferMins, lang);
+            log.info("📞 Turn-arrived buffer Twilio voice call triggered for Token {}", token.displayTokenCode());
         } catch (Exception e) {
             log.warn("Failed sending buffer period started notification: {}", e.getMessage());
         }

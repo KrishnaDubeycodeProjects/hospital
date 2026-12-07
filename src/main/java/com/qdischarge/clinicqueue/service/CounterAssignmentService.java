@@ -3,9 +3,10 @@ package com.qdischarge.clinicqueue.service;
 import com.qdischarge.clinicqueue.bot.BotMessages;
 import com.qdischarge.clinicqueue.bot.Lang;
 import com.qdischarge.clinicqueue.bot.WaSessionService;
+import com.qdischarge.clinicqueue.dto.HospitalDto;
 import com.qdischarge.clinicqueue.dto.TokenDto;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -47,7 +48,6 @@ import java.util.Map;
  * once a counter frees up.
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class CounterAssignmentService {
 
@@ -57,6 +57,38 @@ public class CounterAssignmentService {
     private final WhatsAppService whatsAppService;
     private final BotMessages botMessages;
     private final WaSessionService waSessionService;
+    private final TwilioStudioCallService twilioStudioCallService;
+    private final HospitalService hospitalService;
+
+    @Autowired
+    public CounterAssignmentService(
+            NamedParameterJdbcTemplate jdbc,
+            QueueManagerService queueManagerService,
+            HospitalDepartmentService hospitalDepartmentService,
+            WhatsAppService whatsAppService,
+            BotMessages botMessages,
+            WaSessionService waSessionService,
+            TwilioStudioCallService twilioStudioCallService,
+            HospitalService hospitalService) {
+        this.jdbc = jdbc;
+        this.queueManagerService = queueManagerService;
+        this.hospitalDepartmentService = hospitalDepartmentService;
+        this.whatsAppService = whatsAppService;
+        this.botMessages = botMessages;
+        this.waSessionService = waSessionService;
+        this.twilioStudioCallService = twilioStudioCallService;
+        this.hospitalService = hospitalService;
+    }
+
+    public CounterAssignmentService(
+            NamedParameterJdbcTemplate jdbc,
+            QueueManagerService queueManagerService,
+            HospitalDepartmentService hospitalDepartmentService,
+            WhatsAppService whatsAppService,
+            BotMessages botMessages,
+            WaSessionService waSessionService) {
+        this(jdbc, queueManagerService, hospitalDepartmentService, whatsAppService, botMessages, waSessionService, null, null);
+    }
 
     private static final RowMapper<TokenDto> TOKEN_ROW_MAPPER = new BeanPropertyRowMapper<>(TokenDto.class);
 
@@ -297,8 +329,28 @@ public class CounterAssignmentService {
 
     private void sendCounterServingNotification(TokenDto token, int counterId) {
         if (token == null || token.getPhone() == null) return;
+        Lang lang = resolveLang(token.getPhone());
+        if (twilioStudioCallService != null && !token.getPhone().isBlank()) {
+            try {
+                String hospName = "Hospital";
+                if (hospitalService != null) {
+                    HospitalDto hospital = token.getHospitalId() != null
+                            ? hospitalService.getById(token.getHospitalId())
+                            : hospitalService.getOperatingHospital();
+                    if (hospital != null && hospital.getName() != null && !hospital.getName().isBlank()) {
+                        hospName = hospital.getName();
+                    }
+                }
+                twilioStudioCallService.triggerNowServingCall(
+                        token.getPhone(), token.getName(), token.displayTokenCode(),
+                        counterId, token.getCategory(), hospName, lang);
+                log.info("📞 Now-serving Twilio voice call triggered for Token {} at Counter {}",
+                        token.displayTokenCode(), counterId);
+            } catch (Exception e) {
+                log.warn("Failed triggering now-serving Twilio call for Token {}: {}", token.displayTokenCode(), e.getMessage());
+            }
+        }
         try {
-            Lang lang = resolveLang(token.getPhone());
             whatsAppService.sendWhatsAppMessage(token.getPhone(),
                     botMessages.nowServingNotification(lang, token.displayTokenCode(), token.getName(), counterId, token.getCategory()));
             log.info("Now serving notification sent for Token {} at Counter {}", token.displayTokenCode(), counterId);

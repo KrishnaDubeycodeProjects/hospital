@@ -279,6 +279,7 @@ export const patientApi = {
 
 export const bloodConnectApi = {
   prefill: () => getD('/api/blood-connect/account-prefill', authFor('PATIENT')),
+  resolveArea: (query) => getD('/api/blood-connect/banks/resolve', { ...authFor('PATIENT'), params: { query } }),
   me: () => getD('/api/blood-connect/donor/me', authFor('PATIENT')),
   register: (payload) => postD('/api/blood-connect/donor', payload, authFor('PATIENT')),
   setAvailability: (availabilityStatus) =>
@@ -286,8 +287,6 @@ export const bloodConnectApi = {
   withdraw: () => postD('/api/blood-connect/donor/me/withdraw', {}, authFor('PATIENT')),
   search: (payload) => postD('/api/blood-connect/search', payload, authFor('PATIENT')),
   searchAndNotify: (payload) => postD('/api/blood-connect/search-and-notify', payload, authFor('PATIENT')),
-  refreshUhi: (requestId) =>
-    getD('/api/blood-connect/search/uhi/' + encodeURIComponent(requestId), authFor('PATIENT')),
   createRequest: (payload) => postD('/api/blood-connect/requests', payload, authFor('PATIENT')),
   getRequestDetail: (requestId) =>
     getD('/api/blood-connect/requests/' + encodeURIComponent(requestId), authFor('PATIENT')),

@@ -88,6 +88,39 @@ public class TwilioStudioCallService {
     }
 
     /**
+     * Places a voice call to the patient when their token reaches the top of the queue
+     * and enters the arrival buffer window ("YOUR TURN HAS ARRIVED — BUFFER ACTIVE").
+     */
+    public void triggerTurnArrivedCall(String toPhone, String patientName, String tokenCode,
+                                       String department, String hospital, int bufferMinutes, Lang lang) {
+        String spokenMessage = buildTurnArrivedSpokenMessage(
+                patientName, tokenCode, department, hospital, bufferMinutes, lang);
+        triggerCall(toPhone, spokenMessage, lang);
+    }
+
+    /**
+     * Places a voice call to the patient when their token is called into service ("NOW SERVING - IT'S YOUR TURN!").
+     */
+    public void triggerNowServingCall(String toPhone, String patientName, String tokenCode,
+                                      Integer counterId, String department, String hospital, Lang lang) {
+        String spokenMessage = buildNowServingSpokenMessage(
+                patientName, tokenCode, counterId, department, hospital, lang);
+        triggerCall(toPhone, spokenMessage, lang);
+    }
+
+    /**
+     * Places an urgent voice call to the blood requester when a matched donor accepts their Blood Connect request.
+     */
+    public void triggerBloodDonorAcceptedCall(String toPhone, String requesterName, String donorName,
+                                              String bloodGroup, String bloodComponent, String requestCode,
+                                              boolean donorSharedContact, String patientLocation, Lang lang) {
+        String spokenMessage = buildBloodDonorAcceptedSpokenMessage(
+                requesterName, donorName, bloodGroup, bloodComponent, requestCode,
+                donorSharedContact, patientLocation, lang);
+        triggerCall(toPhone, spokenMessage, lang);
+    }
+
+    /**
      * Dispatches the call. In serverless AWS Lambda, background thread pools are frozen
      * when the handler returns, so outbound API calls are run synchronously before container pause.
      */
@@ -207,6 +240,122 @@ public class TwilioStudioCallService {
         return buildHeadToHospitalSpokenMessage(patientName, tokenCode, department, hospital, peopleAhead, lang);
     }
 
+    /**
+     * Generates a clean spoken prompt when the patient's turn arrives and their reception buffer opens.
+     */
+    public String buildTurnArrivedSpokenMessage(String patientName, String tokenCode, String department,
+                                                String hospital, int bufferMinutes, Lang lang) {
+        String pName = defaultName(patientName, "Patient");
+        String dept = defaultText(department, "OPD");
+        String hosp = defaultText(hospital, "Hospital");
+        String code = formatSpokenCode(tokenCode);
+        int mins = Math.max(1, bufferMinutes);
+
+        return switch (lang != null ? lang : Lang.EN) {
+            case HI -> String.format(
+                    "नमस्ते %s। आरोग्यफ़्लो से आवश्यक सूचना। %s के %s विभाग में आपकी बारी आ गई है। आपका टोकन नंबर %s कतार में सबसे ऊपर है। कृपया %d मिनट के भीतर रिसेप्शन पर चेक-इन करें। धन्यवाद।",
+                    pName, hosp, dept, code, mins);
+            case MR -> String.format(
+                    "नमस्कार %s. आरोग्यफ्लो कडून महत्त्वाची सूचना. %s मधील %s विभागासाठी तुमची पाळी आली आहे. तुमचा टोकन क्रमांक %s रांगेत सर्वात वर आहे. कृपया %d मिनिटांत रिसेप्शनवर चेक-इन करा. धन्यवाद.",
+                    pName, hosp, dept, code, mins);
+            case EN -> String.format(
+                    "Hello %s. Urgent update from AarogyaFlow. Your turn has arrived for %s at %s. Token number %s is at the top of the queue. Please check in at reception within %d minutes. Thank you.",
+                    pName, dept, hosp, code, mins);
+        };
+    }
+
+    /**
+     * Generates a clean spoken prompt when the patient's token is actively being served at a counter.
+     */
+    public String buildNowServingSpokenMessage(String patientName, String tokenCode, Integer counterId,
+                                               String department, String hospital, Lang lang) {
+        String pName = defaultName(patientName, "Patient");
+        String dept = defaultText(department, "OPD");
+        String hosp = defaultText(hospital, "Hospital");
+        String code = formatSpokenCode(tokenCode);
+
+        return switch (lang != null ? lang : Lang.EN) {
+            case HI -> {
+                String room = counterId != null ? "काउंटर नंबर " + counterId : "परामर्श कक्ष";
+                yield String.format(
+                        "नमस्ते %s। आरोग्यफ़्लो से सूचना। %s के %s विभाग में आपका टोकन नंबर %s अभी बुलाया जा रहा है। कृपया तुरंत %s में आएं। धन्यवाद।",
+                        pName, hosp, dept, code, room);
+            }
+            case MR -> {
+                String room = counterId != null ? "काउंटर क्रमांक " + counterId : "तपासणी कक्ष";
+                yield String.format(
+                        "नमस्कार %s. आरोग्यफ्लो कडून सूचना. %s च्या %s विभागामध्ये तुमचा टोकन क्रमांक %s आता बोलावला जात आहे. कृपया ताबडतोब %s मध्ये या. धन्यवाद.",
+                        pName, hosp, dept, code, room);
+            }
+            case EN -> {
+                String room = counterId != null ? "Counter " + counterId : "the consultation room";
+                yield String.format(
+                        "Hello %s. Your turn has arrived at %s! Token number %s for %s is now being served. Please proceed to %s immediately. Thank you.",
+                        pName, hosp, code, dept, room);
+            }
+        };
+    }
+
+    /**
+     * Generates a clean spoken prompt for the blood requester when a donor accepts their Blood Connect request.
+     */
+    public String buildBloodDonorAcceptedSpokenMessage(String requesterName, String donorName, String bloodGroup,
+                                                       String bloodComponent, String requestCode,
+                                                       boolean donorSharedContact, String patientLocation, Lang lang) {
+        String reqName = defaultName(requesterName, "Patient");
+        String donName = (donorName != null && !donorName.isBlank()) ? donorName.trim() : null;
+        String group = defaultText(bloodGroup, "requested");
+        String component = defaultText(bloodComponent, "blood");
+        String code = defaultText(requestCode, "");
+        String loc = (patientLocation != null && !patientLocation.isBlank()) ? patientLocation.trim() : null;
+
+        return switch (lang != null ? lang : Lang.EN) {
+            case HI -> {
+                String donorPart = donName != null ? "रक्तदाता " + donName + " ने" : "एक रक्तदाता ने";
+                String locPart = loc != null ? " स्थान: " + loc + "।" : "";
+                String contactPart = donorSharedContact
+                        ? "रक्तदाता का संपर्क नंबर आपके व्हाट्सएप और ब्लड कनेक्ट पोर्टल पर भेज दिया गया है।"
+                        : "कृपया संपर्क करने के लिए अपना व्हाट्सएप या ब्लड कनेक्ट पोर्टल देखें।";
+                yield String.format(
+                        "नमस्ते %s। आरोग्यफ़्लो ब्लड कनेक्ट से आवश्यक सूचना। %s %s (%s) रक्तदान के लिए आपका अनुरोध %s स्वीकार कर लिया है।%s %s धन्यवाद।",
+                        reqName, donorPart, group, component, code, locPart, contactPart);
+            }
+            case MR -> {
+                String donorPart = donName != null ? "रक्तदाता " + donName + " यांनी" : "एका रक्तदात्याने";
+                String locPart = loc != null ? " ठिकाण: " + loc + "." : "";
+                String contactPart = donorSharedContact
+                        ? "रक्तदात्याचा संपर्क क्रमांक तुमच्या व्हॉट्सॲप आणि ब्लड कनेक्ट पोर्टलवर पाठवला आहे."
+                        : "संपर्क साधण्यासाठी कृपया तुमचे व्हॉट्सॲप किंवा ब्लड कनेक्ट पोर्टल तपासा.";
+                yield String.format(
+                        "नमस्कार %s. आरोग्यफ्लो ब्लड कनेक्ट कडून महत्त्वाची सूचना. %s %s (%s) रक्तदानाची तुमची विनंती %s स्वीकारली आहे.%s %s धन्यवाद.",
+                        reqName, donorPart, group, component, code, locPart, contactPart);
+            }
+            case EN -> {
+                String donorPart = donName != null ? "Donor " + donName + " has" : "A blood donor has";
+                String locPart = loc != null ? " Location: " + loc + "." : "";
+                String contactPart = donorSharedContact
+                        ? "Their phone number and WhatsApp link have been sent to your WhatsApp and Blood Connect portal."
+                        : "Please check your WhatsApp or Blood Connect portal to coordinate.";
+                yield String.format(
+                        "Hello %s. Urgent update from AarogyaFlow Blood Connect. %s accepted your request %s for %s %s.%s %s Thank you.",
+                        reqName, donorPart, code, group, component, locPart, contactPart);
+            }
+        };
+    }
+
+    private static String defaultName(String val, String fallback) {
+        return (val != null && !val.isBlank() && !"Patient".equalsIgnoreCase(val) && !"Primary User".equalsIgnoreCase(val))
+                ? val.trim() : fallback;
+    }
+
+    private static String defaultText(String val, String fallback) {
+        return (val != null && !val.isBlank()) ? val.trim() : fallback;
+    }
+
+    private static String formatSpokenCode(String tokenCode) {
+        return (tokenCode != null && !tokenCode.isBlank()) ? tokenCode.replace("AF-", "") : "";
+    }
+
     /** Twilio TTS locale for <Say>; Marathi has no dedicated classic voice, so it falls back to Hindi. */
     private String sayLanguage(Lang lang) {
         if (lang == Lang.HI || lang == Lang.MR) {
@@ -219,7 +368,7 @@ public class TwilioStudioCallService {
         // Strip markdown asterisks, hashes, and non-spoken characters
         String cleanMessage = message == null ? "" : message
                 .replaceAll("[*#_~`]", "")
-                .replaceAll("[\\uD83C-\\uDBFF\\uDC00-\\uDFFF]+", "") // strip emojis
+                .replaceAll("[\\p{Cs}\\p{So}]+", "") // strip emojis
                 .trim();
 
         String escaped = cleanMessage

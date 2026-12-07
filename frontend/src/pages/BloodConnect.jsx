@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
+  ArrowRight,
+  Building2,
+  Check,
   CheckCircle2,
   Clock3,
   Droplet,
@@ -11,10 +14,13 @@ import {
   Loader2,
   MapPin,
   MessageSquare,
+  Navigation,
   Phone,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import AppHeader from '../components/AppHeader';
@@ -24,131 +30,82 @@ import { bloodConnectApi } from '../api/client';
 import { useAuth, useLinkToken } from '../context/AuthContext';
 
 const WHATSAPP_BLOOD_URL = 'https://wa.me/919120123877?text=blood';
-const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-const COMPONENTS = [
-  { value: 'Whole Blood', label: 'Whole blood' },
-  { value: 'PRBC', label: 'Packed red blood cells (PRBC)' },
-  { value: 'Platelets', label: 'Platelets' },
-  { value: 'Plasma', label: 'Plasma' },
-  { value: 'WBC', label: 'White blood cells (WBC)' },
-  { value: 'Cryoprecipitate', label: 'Cryoprecipitate' },
+const COORDS_CACHE_KEY = 'aarogyaflow_bc_coords';
+const BLOOD_GROUPS = ['O+', 'A+', 'B+', 'AB+', 'O-', 'A-', 'B-', 'AB-'];
+const GROUP_HINTS = {
+  'O-': 'Universal donor',
+  'O+': 'Most requested',
+  'AB+': 'Universal recipient',
+};
+const DISTANCES = [
+  { km: 1, label: '1 km', sub: 'Hyperlocal' },
+  { km: 10, label: '10 km', sub: 'City area' },
+  { km: 100, label: '100 km', sub: 'Region' },
 ];
-const URGENCY_OPTIONS = [
-  { value: 'NORMAL', label: 'Standard / Scheduled' },
-  { value: 'URGENT', label: 'Urgent (Today)' },
-  { value: 'CRITICAL', label: 'Critical / Emergency' },
+const COMPONENTS = ['Whole Blood', 'PRBC', 'Platelets', 'Plasma'];
+const QUICK_CITIES = ['Mumbai', 'Thane', 'Pune', 'Delhi', 'Bengaluru'];
+const QUICK_MESSAGES = [
+  'Need blood urgently at hospital',
+  'Need 2 units today',
+  'Emergency surgery requirement',
 ];
 
-const cardStyle = {
-  background: '#fff',
-  border: '1px solid #E2E8F0',
-  borderRadius: 18,
-  padding: '22px',
-  boxShadow: '0 8px 24px rgba(15, 23, 42, 0.04)',
-};
-const fieldStyle = {
-  width: '100%',
-  padding: '11px 12px',
-  borderRadius: 10,
-  border: '1px solid #CBD5E1',
-  background: '#fff',
-  color: '#0F172A',
-  fontSize: 14,
-  boxSizing: 'border-box',
-};
-const primaryButton = {
-  border: 0,
-  borderRadius: 10,
-  background: '#0F766E',
-  color: '#fff',
-  padding: '11px 16px',
-  fontWeight: 800,
-  cursor: 'pointer',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  gap: 8,
-  textDecoration: 'none',
-};
-const whatsappButton = {
-  ...primaryButton,
-  background: '#16A34A',
-};
-const urgentButton = {
-  ...primaryButton,
-  background: '#B91C1C',
-};
-const secondaryButton = {
-  border: '1px solid #CBD5E1',
-  borderRadius: 10,
-  background: '#fff',
-  color: '#0F172A',
-  padding: '10px 14px',
-  fontWeight: 700,
-  cursor: 'pointer',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  gap: 8,
-  textDecoration: 'none',
-};
+function readCachedCoords() {
+  try {
+    const raw = window.localStorage.getItem(COORDS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      typeof parsed?.latitude === 'number' &&
+      typeof parsed?.longitude === 'number' &&
+      Date.now() - (parsed.ts || 0) < 30 * 60 * 1000
+    ) {
+      return { latitude: parsed.latitude, longitude: parsed.longitude };
+    }
+  } catch {
+    // Ignore storage issues
+  }
+  return null;
+}
+
+function writeCachedCoords(latitude, longitude) {
+  try {
+    window.localStorage.setItem(
+      COORDS_CACHE_KEY,
+      JSON.stringify({ latitude, longitude, ts: Date.now() })
+    );
+  } catch {
+    // Ignore storage issues
+  }
+}
 
 function dateLabel(value) {
-  if (!value) return 'Recently updated';
+  if (!value) return 'Just now';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Recently updated' : date.toLocaleString();
+  return Number.isNaN(date.getTime())
+    ? 'Just now'
+    : date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function statusPillStyle(status) {
+function statusMeta(status) {
   if (status === 'ACCEPTED') {
-    return { background: '#DCFCE7', color: '#166534', border: '1px solid #86EFAC' };
+    return { bg: '#ECFDF5', color: '#065F46', border: '#A7F3D0', label: 'Accepted' };
   }
   if (status === 'DECLINED') {
-    return { background: '#FEE2E2', color: '#991B1B', border: '1px solid #FECACA' };
+    return { bg: '#FEF2F2', color: '#991B1B', border: '#FECACA', label: 'Declined' };
   }
-  return { background: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A' };
+  return { bg: '#FFFBEB', color: '#92400E', border: '#FDE68A', label: 'Waiting reply' };
 }
 
-function extractBankCards(catalog) {
-  if (!catalog) return [];
-  let entries = [];
-  if (Array.isArray(catalog)) entries = catalog;
-  else if (Array.isArray(catalog.providers)) entries = catalog.providers;
-  else if (Array.isArray(catalog.items)) entries = catalog.items;
-  else if (Array.isArray(catalog.results)) entries = catalog.results;
-  else if (Array.isArray(catalog.catalog)) entries = catalog.catalog;
-
-  return entries.map((entry, index) => {
-    const descriptor = entry?.descriptor || {};
-    const location = entry?.locations?.[0] || entry?.location || {};
-    const address = location?.address || location;
-    const items = Array.isArray(entry?.items) ? entry.items : [];
-    const componentNames = items
-      .map((item) => item?.descriptor?.name || item?.name || item?.id)
-      .filter(Boolean);
-    return {
-      id: entry?.id || entry?.provider_id || String(index),
-      name: descriptor?.name || entry?.name || entry?.provider_name || 'Blood bank',
-      address: [address?.locality, address?.city, address?.state, address?.pincode]
-        .filter(Boolean)
-        .join(', '),
-      components: componentNames,
-    };
-  });
+function telHref(phone) {
+  if (!phone) return null;
+  const cleaned = String(phone).replace(/[^0-9+]/g, '');
+  return cleaned ? `tel:${cleaned}` : null;
 }
 
-function SectionTitle({ icon: Icon, title, subtitle }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 18 }}>
-      <span style={{ width: 42, height: 42, borderRadius: 12, display: 'grid', placeItems: 'center', background: '#ECFDF5', color: '#047857', flexShrink: 0 }}>
-        <Icon size={21} />
-      </span>
-      <div>
-        <h2 style={{ fontSize: 19, color: '#0F172A', margin: '0 0 3px' }}>{title}</h2>
-        <p style={{ fontSize: 13, color: '#64748B', margin: 0 }}>{subtitle}</p>
-      </div>
-    </div>
-  );
+function mapsHref(bank) {
+  const q = encodeURIComponent([bank.name, bank.address, bank.city, bank.pincode].filter(Boolean).join(', '));
+  return `https://www.google.com/maps/search/?api=1&query=${q}`;
 }
 
 export default function BloodConnect() {
@@ -163,46 +120,83 @@ export default function BloodConnect() {
   const initialComponent = searchParams.get('component');
   const initialLat = searchParams.get('lat');
   const initialLon = searchParams.get('lon');
+  const initialRadius = Number(searchParams.get('radiusKm'));
+
+  const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'requests' ? 'requests' : 'search');
+  const [resultMode, setResultMode] = useState('banks'); // 'banks' | 'people'
+  const [bankFilter, setBankFilter] = useState('all'); // 'all' | '24x7' | 'govt' | 'components'
 
   const [coords, setCoords] = useState(() => {
     const lat = Number(initialLat);
     const lon = Number(initialLon);
     if (initialLat && initialLon && Number.isFinite(lat) && Number.isFinite(lon)) {
-      return { latitude: Number(lat.toFixed(3)), longitude: Number(lon.toFixed(3)) };
+      return { latitude: Number(lat.toFixed(4)), longitude: Number(lon.toFixed(4)) };
     }
-    return null;
+    return readCachedCoords();
   });
+  const [useGps, setUseGps] = useState(() => Boolean((initialLat && initialLon) || readCachedCoords()));
   const [locating, setLocating] = useState(false);
-  const [locationMessage, setLocationMessage] = useState('');
+
+  const [searchGroup, setSearchGroup] = useState(BLOOD_GROUPS.includes(initialBloodGroup) ? initialBloodGroup : 'O+');
+  const [radiusKm, setRadiusKm] = useState(DISTANCES.some((d) => d.km === initialRadius) ? initialRadius : 10);
+  const [component, setComponent] = useState(COMPONENTS.includes(initialComponent) ? initialComponent : 'Whole Blood');
+  const [cityOrPincode, setCityOrPincode] = useState('');
+  const [requestMessage, setRequestMessage] = useState('');
+  const [urgency, setUrgency] = useState('URGENT');
+  const [shareRequesterContact, setShareRequesterContact] = useState(true);
+
+  const [searchCenter, setSearchCenter] = useState(null);
+  const [totalDirectoryBanks, setTotalDirectoryBanks] = useState(2823);
+  // Master 100km datasets fetched once per (group, location) so 1km / 10km / 100km switch in 0ms!
+  const [rawBanks100, setRawBanks100] = useState([]);
+  const [rawDonors100, setRawDonors100] = useState([]);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [notifiedList, setNotifiedList] = useState([]);
+
   const [prefill, setPrefill] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [donorGroup, setDonorGroup] = useState('O+');
   const [donorName, setDonorName] = useState('');
   const [donorCity, setDonorCity] = useState('');
+  const [allowRequests, setAllowRequests] = useState(true);
+  const [allowLocation, setAllowLocation] = useState(true);
+
   const [incoming, setIncoming] = useState([]);
   const [outgoing, setOutgoing] = useState([]);
   const [selectedRequest, setSelectedRequest] = useState(null);
-  const [donorGroup, setDonorGroup] = useState(BLOOD_GROUPS.includes(initialBloodGroup) ? initialBloodGroup : 'O+');
-  const [allowRequests, setAllowRequests] = useState(true);
-  const [allowLocation, setAllowLocation] = useState(true);
-  const [searchGroup, setSearchGroup] = useState(BLOOD_GROUPS.includes(initialBloodGroup) ? initialBloodGroup : 'O+');
-  const [component, setComponent] = useState(initialComponent || 'Whole Blood');
-  const [radiusKm, setRadiusKm] = useState('25');
-  const [urgency, setUrgency] = useState('URGENT');
-  const [patientLocation, setPatientLocation] = useState('');
-  const [requestMessage, setRequestMessage] = useState('');
-  const [shareRequesterContact, setShareRequesterContact] = useState(true);
-  const [localDonors, setLocalDonors] = useState([]);
-  const [notifiedList, setNotifiedList] = useState([]);
-  const [uhi, setUhi] = useState(null);
+
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
-  const [notifyingNearest, setNotifyingNearest] = useState(false);
+  const [notifying, setNotifying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [actionId, setActionId] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const autoBootedRef = useRef(false);
+  const searchSeqRef = useRef(0);
+  const fetchedCityRef = useRef('');
   const authenticated = Boolean(patient);
+
+  // Instant 0ms client-side distance slicing from the 100km dataset
+  const bloodBanks = useMemo(
+    () => rawBanks100.filter((b) => b.distanceKm == null || b.distanceKm <= radiusKm),
+    [rawBanks100, radiusKm]
+  );
+  const localDonors = useMemo(
+    () => rawDonors100.filter((d) => d.distanceKm == null || d.distanceKm <= radiusKm),
+    [rawDonors100, radiusKm]
+  );
+
+  const distanceCounts = useMemo(() => {
+    const counts = {};
+    for (const d of DISTANCES) {
+      const bankCount = rawBanks100.filter((b) => b.distanceKm == null || b.distanceKm <= d.km).length;
+      const peopleCount = rawDonors100.filter((p) => p.distanceKm == null || p.distanceKm <= d.km).length;
+      counts[d.km] = bankCount + peopleCount;
+    }
+    return counts;
+  }, [rawBanks100, rawDonors100]);
 
   const refreshRequests = useCallback(async () => {
     const [nextIncoming, nextOutgoing] = await Promise.all([
@@ -217,6 +211,51 @@ export default function BloodConnect() {
     }
   }, [requestIdParam]);
 
+  const runSearch = useCallback(
+    async ({ overrideGroup, overrideComponent, overrideUseGps, overrideCoords, overrideCity, silent } = {}) => {
+      const grp = overrideGroup ?? searchGroup;
+      const comp = overrideComponent ?? component;
+      const gpsFlag = overrideUseGps ?? useGps;
+      const c = overrideCoords !== undefined ? overrideCoords : coords;
+      const areaText = overrideCity !== undefined ? overrideCity : cityOrPincode;
+      const seq = ++searchSeqRef.current;
+
+      setSearching(true);
+      if (!silent) {
+        setError('');
+        setNotice('');
+      }
+      try {
+        // Fetch 100 km once sorted nearest-first so 1km / 10km / 100km toggles filter in 0ms!
+        const res = await bloodConnectApi.search({
+          bloodGroup: grp,
+          bloodComponent: comp,
+          latitude: c?.latitude ?? null,
+          longitude: c?.longitude ?? null,
+          radiusKm: 100,
+          cityOrPincode: areaText.trim() || undefined,
+          useGps: Boolean(gpsFlag),
+        });
+        if (seq !== searchSeqRef.current) return; // Ignore stale out-of-order responses
+        fetchedCityRef.current = areaText.trim();
+        setRawBanks100(Array.isArray(res?.bloodBanks) ? res.bloodBanks : []);
+        setRawDonors100(Array.isArray(res?.localDonors) ? res.localDonors : []);
+        setSearchCenter(res?.searchCenter || null);
+        if (res?.totalDirectoryBanks) setTotalDirectoryBanks(res.totalDirectoryBanks);
+        setHasSearched(true);
+      } catch (err) {
+        if (seq === searchSeqRef.current && !silent) {
+          setError(err.message || 'Could not search nearby blood.');
+        }
+      } finally {
+        if (seq === searchSeqRef.current) {
+          setSearching(false);
+        }
+      }
+    },
+    [searchGroup, component, useGps, coords, cityOrPincode]
+  );
+
   const loadPage = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -226,29 +265,61 @@ export default function BloodConnect() {
         bloodConnectApi.me().catch(() => null),
         refreshRequests(),
       ]);
+      let startCoords = coords;
       if (prefillData) {
         setPrefill(prefillData);
         setDonorName((prev) => prev || prefillData.name || '');
         setDonorCity((prev) => prev || prefillData.city || '');
-        setPatientLocation((prev) => prev || prefillData.city || '');
-        if (!coords && prefillData.defaultLatitude != null && prefillData.defaultLongitude != null) {
-          setCoords({
-            latitude: Number(prefillData.defaultLatitude.toFixed(3)),
-            longitude: Number(prefillData.defaultLongitude.toFixed(3)),
-          });
-          setLocationMessage('Using your hospital/account area. Click "Use current location" for live GPS.');
+        if (!startCoords && prefillData.defaultLatitude != null && prefillData.defaultLongitude != null) {
+          startCoords = {
+            latitude: Number(prefillData.defaultLatitude.toFixed(4)),
+            longitude: Number(prefillData.defaultLongitude.toFixed(4)),
+          };
+          setCoords(startCoords);
         }
       }
       setProfile(donorProfile || null);
       if (donorProfile?.bloodGroup) setDonorGroup(donorProfile.bloodGroup);
       if (donorProfile?.donorName) setDonorName(donorProfile.donorName);
       if (donorProfile?.city) setDonorCity(donorProfile.city);
+
+      // Instantly populate nearest results on page open (no blank screen / extra click required!)
+      if (!autoBootedRef.current) {
+        autoBootedRef.current = true;
+        runSearch({ overrideCoords: startCoords, silent: true });
+
+        // Fast passive GPS refresh (reads cached OS location in <100ms, never blocks UI)
+        if (navigator.geolocation && !initialLat && !initialLon) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const gpsCoords = {
+                latitude: Number(pos.coords.latitude.toFixed(4)),
+                longitude: Number(pos.coords.longitude.toFixed(4)),
+              };
+              writeCachedCoords(gpsCoords.latitude, gpsCoords.longitude);
+              const movedSignificantly =
+                !startCoords ||
+                Math.abs(gpsCoords.latitude - startCoords.latitude) > 0.01 ||
+                Math.abs(gpsCoords.longitude - startCoords.longitude) > 0.01;
+              setCoords(gpsCoords);
+              setUseGps(true);
+              if (movedSignificantly) {
+                runSearch({ overrideCoords: gpsCoords, overrideUseGps: true, overrideCity: '', silent: true });
+              }
+            },
+            () => {
+              // Silent fallback to cached/hospital area — never show annoying error popup on load
+            },
+            { enableHighAccuracy: false, timeout: 3500, maximumAge: 600000 }
+          );
+        }
+      }
     } catch (err) {
       setError(err.message || 'Could not load Blood Connect.');
     } finally {
       setLoading(false);
     }
-  }, [coords, refreshRequests]);
+  }, [coords, initialLat, initialLon, refreshRequests, runSearch]);
 
   useEffect(() => {
     if (!authenticated) {
@@ -262,38 +333,150 @@ export default function BloodConnect() {
     loadPage();
   }, [authenticated, urlToken, requestIdParam, loadPage, navigate]);
 
-  const getLocation = useCallback(() => {
+  // Smooth auto-refresh while waiting for any donor to reply "I accept"
+  useEffect(() => {
+    if (!authenticated) return undefined;
+    const hasPendingOutgoing = outgoing.some((r) => r.status === 'PENDING');
+    if (!hasPendingOutgoing) return undefined;
+    const id = window.setInterval(refreshRequests, 8000);
+    return () => window.clearInterval(id);
+  }, [authenticated, outgoing, refreshRequests]);
+
+  // Debounced live search when typing City or 6-digit Pincode
+  useEffect(() => {
+    if (!authenticated || !hasSearched || useGps) return undefined;
+    const trimmed = cityOrPincode.trim();
+    if (trimmed.length < 3 || trimmed === fetchedCityRef.current) return undefined;
+    const timer = window.setTimeout(() => {
+      runSearch({ overrideCity: trimmed, overrideUseGps: false, silent: true });
+    }, 380);
+    return () => window.clearTimeout(timer);
+  }, [authenticated, hasSearched, useGps, cityOrPincode, runSearch]);
+
+  const handleUseGps = () => {
     setError('');
-    setLocationMessage('');
     if (!navigator.geolocation) {
-      setError('Location is not supported by this browser.');
+      setError('GPS is unavailable on this browser. Enter your City or PIN code instead.');
       return;
     }
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const latitude = Number(position.coords.latitude.toFixed(3));
-        const longitude = Number(position.coords.longitude.toFixed(3));
-        setCoords({ latitude, longitude });
-        setLocationMessage('GPS approximate location ready (rounded to ~100m for privacy).');
+      async (pos) => {
+        const nextCoords = {
+          latitude: Number(pos.coords.latitude.toFixed(4)),
+          longitude: Number(pos.coords.longitude.toFixed(4)),
+        };
+        writeCachedCoords(nextCoords.latitude, nextCoords.longitude);
+        setCoords(nextCoords);
+        setUseGps(true);
+        setCityOrPincode('');
         setLocating(false);
+        setNotice('Matched to your current GPS location.');
+        await runSearch({ overrideCoords: nextCoords, overrideUseGps: true, overrideCity: '', silent: true });
       },
       () => {
-        setError('Could not access GPS location. You can continue using your account/hospital area or grant location permission.');
         setLocating(false);
+        setError('Could not read GPS. Pick a city pill or enter your PIN code.');
       },
-      { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }
+      { enableHighAccuracy: false, timeout: 4500, maximumAge: 300000 }
     );
-  }, []);
+  };
 
-  const registerDonor = async (event) => {
-    event.preventDefault();
-    if (!coords) {
-      setError('Select your approximate location first.');
-      return;
+  const pickBloodGroup = async (g) => {
+    setSearchGroup(g);
+    await runSearch({ overrideGroup: g, silent: true });
+  };
+
+  const pickComponent = async (comp) => {
+    setComponent(comp);
+    await runSearch({ overrideComponent: comp, silent: true });
+  };
+
+  const pickCityPreset = async (city) => {
+    setCityOrPincode(city);
+    setUseGps(false);
+    await runSearch({ overrideCity: city, overrideUseGps: false });
+  };
+
+  // Instantaneous distance switching when query hasn't changed, or re-fetch if city changed
+  const pickDistance = (km) => {
+    setRadiusKm(km);
+    if (!useGps && cityOrPincode.trim() !== fetchedCityRef.current) {
+      runSearch({ silent: true });
     }
+  };
+
+  const handleNotifyPeople = async () => {
+    setNotifying(true);
+    setError('');
+    setNotice('');
+    setNotifiedList([]);
+    const effectiveMsg =
+      requestMessage.trim() ||
+      `Need ${searchGroup} (${component}) within ${radiusKm} km${searchCenter?.label ? ` of ${searchCenter.label}` : ''}.`;
+    try {
+      const res = await bloodConnectApi.searchAndNotify({
+        bloodGroup: searchGroup,
+        bloodComponent: component,
+        latitude: searchCenter?.latitude ?? coords?.latitude ?? null,
+        longitude: searchCenter?.longitude ?? coords?.longitude ?? null,
+        radiusKm,
+        cityOrPincode: cityOrPincode.trim() || undefined,
+        useGps: Boolean(useGps),
+        maxDonors: 5,
+        shareRequesterContact,
+        requesterName: donorName.trim() || prefill?.name || undefined,
+        patientLocation: cityOrPincode.trim() || searchCenter?.label || undefined,
+        urgency,
+        message: effectiveMsg,
+      });
+      const sent = Array.isArray(res?.notifiedDonors) ? res.notifiedDonors : [];
+      setNotifiedList(sent);
+      if (sent.length > 0) {
+        setNotice(`WhatsApp alert sent to ${sent.length} nearby donor(s). Replies with phone numbers will appear live below.`);
+      } else {
+        setNotice(`No new registered people matched within ${radiusKm} km. Try expanding distance or check Blood Banks.`);
+      }
+      await refreshRequests();
+    } catch (err) {
+      setError(err.message || 'Could not send request message.');
+    } finally {
+      setNotifying(false);
+    }
+  };
+
+  const sendDirectToPerson = async (donorId) => {
+    setActionId(donorId);
+    setError('');
+    setNotice('');
+    const effectiveMsg =
+      requestMessage.trim() ||
+      `Need ${searchGroup} (${component}) within ${radiusKm} km${searchCenter?.label ? ` of ${searchCenter.label}` : ''}.`;
+    try {
+      const res = await bloodConnectApi.createRequest({
+        donorId,
+        bloodComponent: component,
+        shareRequesterContact,
+        requesterName: donorName.trim() || prefill?.name || undefined,
+        patientLocation: cityOrPincode.trim() || searchCenter?.label || undefined,
+        requesterLat: searchCenter?.latitude ?? coords?.latitude,
+        requesterLon: searchCenter?.longitude ?? coords?.longitude,
+        urgency,
+        message: effectiveMsg,
+      });
+      setNotice(`Sent ${res?.requestCode || ''} on WhatsApp with your message and "I accept" button.`);
+      await refreshRequests();
+    } catch (err) {
+      setError(err.message || 'Could not send request.');
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const registerDonor = async (e) => {
+    e.preventDefault();
     if (!profile && (!allowRequests || !allowLocation)) {
-      setError('Both consent checkboxes are required before donor registration.');
+      setError('Please confirm both consent checkboxes.');
       return;
     }
     setSaving(true);
@@ -302,8 +485,8 @@ export default function BloodConnect() {
     try {
       const saved = await bloodConnectApi.register({
         bloodGroup: donorGroup,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
+        latitude: useGps ? (coords?.latitude ?? null) : null,
+        longitude: useGps ? (coords?.longitude ?? null) : null,
         notificationConsent: profile ? true : allowRequests,
         locationConsent: profile ? true : allowLocation,
         donorName: donorName.trim() || undefined,
@@ -311,10 +494,10 @@ export default function BloodConnect() {
         source: 'WEB',
       });
       setProfile(saved);
-      setNotice(`Donor profile active (${saved?.donorCode || 'Registered'}). You will now receive automatic WhatsApp requests when someone nearby needs ${donorGroup}.`);
+      setNotice(`Donor profile active (${saved?.donorCode || 'Registered'}). You will receive WhatsApp requests automatically.`);
       await refreshRequests();
     } catch (err) {
-      setError(err.message || 'Could not save your donor profile.');
+      setError(err.message || 'Could not save donor registration.');
     } finally {
       setSaving(false);
     }
@@ -323,12 +506,11 @@ export default function BloodConnect() {
   const changeAvailability = async () => {
     if (!profile) return;
     setSaving(true);
-    setError('');
     try {
       const next = profile.availabilityStatus === 'AVAILABLE' ? 'UNAVAILABLE' : 'AVAILABLE';
       const updated = await bloodConnectApi.setAvailability(next);
       setProfile(updated);
-      setNotice(next === 'AVAILABLE' ? 'You are visible in nearby donor searches.' : 'You are paused from nearby donor searches.');
+      setNotice(`Status updated to ${next}.`);
     } catch (err) {
       setError(err.message || 'Could not update availability.');
     } finally {
@@ -336,127 +518,18 @@ export default function BloodConnect() {
     }
   };
 
-  const withdrawRegistration = async () => {
-    if (!window.confirm('Withdraw your donor registration and remove your donor profile?')) return;
+  const withdrawDonor = async () => {
+    if (!window.confirm('Remove your donor profile from Blood Connect?')) return;
     setSaving(true);
-    setError('');
     try {
       await bloodConnectApi.withdraw();
       setProfile(null);
-      setNotice('Your donor registration has been withdrawn.');
+      setNotice('Donor registration withdrawn.');
       await refreshRequests();
     } catch (err) {
-      setError(err.message || 'Could not withdraw donor registration.');
+      setError(err.message || 'Could not withdraw registration.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const search = async (event) => {
-    event.preventDefault();
-    if (!coords) {
-      setError('Select your current location before searching nearby donors and blood banks.');
-      return;
-    }
-    setSearching(true);
-    setError('');
-    setNotice('');
-    setLocalDonors([]);
-    setNotifiedList([]);
-    setUhi(null);
-    try {
-      const result = await bloodConnectApi.search({
-        bloodGroup: searchGroup,
-        bloodComponent: component,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        radiusKm: Number(radiusKm),
-      });
-      setLocalDonors(Array.isArray(result?.localDonors) ? result.localDonors : []);
-      setUhi(result?.ekaCare || null);
-    } catch (err) {
-      setError(err.message || 'Blood search failed.');
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const handleSearchAndNotifyNearest = async () => {
-    if (!coords) {
-      setError('Select your current location before notifying nearby donors.');
-      return;
-    }
-    setNotifyingNearest(true);
-    setError('');
-    setNotice('');
-    setNotifiedList([]);
-    try {
-      const result = await bloodConnectApi.searchAndNotify({
-        bloodGroup: searchGroup,
-        bloodComponent: component,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        radiusKm: Number(radiusKm),
-        maxDonors: 3,
-        shareRequesterContact,
-        requesterName: donorName.trim() || prefill?.name || undefined,
-        patientLocation: patientLocation.trim() || donorCity.trim() || undefined,
-        urgency,
-        message: requestMessage.trim() || `Urgent need for ${searchGroup} (${component})`,
-      });
-      const notified = Array.isArray(result?.notifiedDonors) ? result.notifiedDonors : [];
-      setNotifiedList(notified);
-      setUhi(result?.ekaCare || null);
-      if (notified.length > 0) {
-        setNotice(`Sent automatic WhatsApp request with requirement link & "I accept" button to ${notified.length} nearest donor(s).`);
-      } else {
-        setNotice('No new nearby donors available within this radius right now.');
-      }
-      await refreshRequests();
-    } catch (err) {
-      setError(err.message || 'Could not notify nearby donors.');
-    } finally {
-      setNotifyingNearest(false);
-    }
-  };
-
-  const refreshUhi = async () => {
-    if (!uhi?.requestId) return;
-    setSearching(true);
-    try {
-      const next = await bloodConnectApi.refreshUhi(uhi.requestId);
-      setUhi(next);
-    } catch (err) {
-      setError(err.message || 'Could not refresh EkaCare results.');
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const requestDonor = async (donorId) => {
-    setActionId(donorId);
-    setError('');
-    setNotice('');
-    try {
-      const res = await bloodConnectApi.createRequest({
-        donorId,
-        bloodComponent: component,
-        shareRequesterContact,
-        requesterName: donorName.trim() || prefill?.name || undefined,
-        patientLocation: patientLocation.trim() || donorCity.trim() || undefined,
-        requesterLat: coords?.latitude,
-        requesterLon: coords?.longitude,
-        urgency,
-        message: requestMessage.trim() || undefined,
-      });
-      setNotice(
-        `Request ${res?.requestCode || ''} sent${res?.whatsappDispatched ? ' & WhatsApp alert dispatched to donor with portal link' : ''}.`
-      );
-      await refreshRequests();
-    } catch (err) {
-      setError(err.message || 'Could not send the donor request.');
-    } finally {
-      setActionId(null);
     }
   };
 
@@ -466,117 +539,181 @@ export default function BloodConnect() {
     try {
       const res = await bloodConnectApi.respond(requestId, status, shareContact);
       const handoff = res?.handoff;
-      if (status === 'ACCEPTED') {
-        setNotice(
-          `Accepted (${handoff?.requestCode || `BC-REQ-${requestId}`})! Both you and the requester received WhatsApp confirmations${handoff?.requesterWhatsappUrl ? ' and contact numbers' : ''}.`
-        );
-      } else {
-        setNotice('Request declined.');
-      }
+      setNotice(
+        status === 'ACCEPTED'
+          ? `Confirmed ${handoff?.requestCode || ''}! WhatsApp contact details shared cleanly.`
+          : 'Request declined.'
+      );
       await refreshRequests();
     } catch (err) {
-      setError(err.message || 'Could not update this request.');
+      setError(err.message || 'Could not update request.');
     } finally {
       setActionId(null);
     }
   };
 
-  const bankCards = useMemo(() => extractBankCards(uhi?.catalog), [uhi]);
+  const filteredBanks = useMemo(() => {
+    return bloodBanks.filter((b) => {
+      if (bankFilter === '24x7') return /24/i.test(b.serviceTime || '');
+      if (bankFilter === 'govt') return /government/i.test(b.category || '');
+      if (bankFilter === 'components') return Boolean(b.componentAvailable);
+      return true;
+    });
+  }, [bloodBanks, bankFilter]);
+
+  const pendingIncomingCount = incoming.filter((r) => r.status === 'PENDING').length;
 
   if (!authenticated) return null;
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#F8FAFC' }}>
-      <AppHeader title="Blood Connect" subtitle="Universal Web & WhatsApp donor network" activeNav="blood-connect" />
-      <main style={{ width: '100%', maxWidth: 1180, margin: '0 auto', padding: '28px 18px 48px', flex: 1 }}>
-        <section style={{ borderRadius: 22, padding: '26px', marginBottom: 22, color: '#fff', background: 'linear-gradient(120deg, #064E3B, #0F766E)' }}>
-          <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ width: 54, height: 54, borderRadius: 16, background: 'rgba(255,255,255,.14)', display: 'grid', placeItems: 'center' }}>
-              <Droplet size={30} />
-            </span>
-            <div style={{ flex: 1, minWidth: 220 }}>
-              <h1 style={{ color: '#fff', margin: 0, fontSize: 'clamp(24px, 4vw, 34px)' }}>Blood Connect</h1>
-              <p style={{ color: '#D1FAE5', margin: '6px 0 0' }}>
-                Universal across Web Portal &amp; WhatsApp. Auto-notify nearest donors with WhatsApp alerts and exchange numbers once they reply <strong>I accept</strong>.
-              </p>
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#FAF9F6', color: '#0F172A' }}>
+      <style>{`
+        @keyframes bcSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .bc-spin { animation: bcSpin 0.9s linear infinite; }
+        .bc-tile { transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease; }
+        .bc-tile:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06); }
+        .bc-btn { transition: transform 110ms ease, opacity 110ms ease, background-color 120ms ease; }
+        .bc-btn:active { transform: scale(0.985); }
+      `}</style>
+
+      <AppHeader title="Blood Connect" subtitle="Blood Banks & Community Donors" activeNav="blood-connect" />
+
+      <main style={{ width: '100%', maxWidth: 1020, margin: '0 auto', padding: '24px 16px 64px', flex: 1 }}>
+        {/* Crisp Editorial Banner */}
+        <section
+          style={{
+            background: '#FFFFFF',
+            border: '1px solid #E2E8F0',
+            borderTop: '4px solid #B91C1C',
+            borderRadius: 20,
+            padding: '20px 22px',
+            marginBottom: 18,
+            boxShadow: '0 4px 18px rgba(15, 23, 42, 0.04)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: '1 1 320px' }}>
+              <div
+                style={{
+                  width: 50,
+                  height: 50,
+                  borderRadius: 15,
+                  background: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  color: '#B91C1C',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Droplet size={26} strokeWidth={2.3} />
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h1 style={{ margin: 0, fontSize: 'clamp(22px, 3.2vw, 27px)', fontWeight: 900, letterSpacing: '-0.02em', color: '#0F172A' }}>
+                    Blood Connect
+                  </h1>
+                  <span style={{ fontSize: 11.5, fontWeight: 800, color: '#065F46', background: '#ECFDF5', border: '1px solid #A7F3D0', padding: '3px 9px', borderRadius: 999 }}>
+                    {totalDirectoryBanks.toLocaleString()} Blood Banks
+                  </span>
+                </div>
+                <p style={{ margin: '3px 0 0', fontSize: 13.5, color: '#475569' }}>
+                  Instant nearby search ({searchCenter?.label || (useGps ? 'Current GPS' : 'Detecting area…')}) across 1 km, 10 km &amp; 100 km.
+                </p>
+              </div>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              <button type="button" onClick={getLocation} disabled={locating} style={{ ...secondaryButton, borderColor: '#A7F3D0', color: '#065F46' }}>
-                {locating ? <Loader2 size={16} /> : <MapPin size={16} />}
-                {locating ? 'Locating…' : 'Use current location'}
-              </button>
-              <a href={WHATSAPP_BLOOD_URL} target="_blank" rel="noopener noreferrer" style={whatsappButton}>
-                <WhatsAppIcon size={17} color="#ffffff" />
-                Open in WhatsApp
-              </a>
-            </div>
+
+            <a
+              href={WHATSAPP_BLOOD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bc-btn"
+              style={{
+                background: '#16A34A',
+                color: '#fff',
+                textDecoration: 'none',
+                borderRadius: 12,
+                padding: '10px 16px',
+                fontWeight: 800,
+                fontSize: 13.5,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                boxShadow: '0 2px 10px rgba(22, 163, 74, 0.22)',
+              }}
+            >
+              <WhatsAppIcon size={16} color="#ffffff" />
+              <span>Use on WhatsApp</span>
+            </a>
           </div>
-          {locationMessage && <p style={{ color: '#D1FAE5', fontSize: 12, margin: '12px 0 0' }}>{locationMessage}</p>}
         </section>
 
-        {error && (
-          <div role="alert" style={{ padding: 12, borderRadius: 10, background: '#FEF2F2', color: '#991B1B', border: '1px solid #FECACA', marginBottom: 16, display: 'flex', gap: 8 }}>
-            <AlertCircle size={18} /> <span>{error}</span>
-          </div>
-        )}
-        {notice && (
-          <div role="status" style={{ padding: 12, borderRadius: 10, background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0', marginBottom: 16, display: 'flex', gap: 8 }}>
-            <CheckCircle2 size={18} /> <span>{notice}</span>
-          </div>
-        )}
-
+        {/* Highlighted WhatsApp Deep-Link Request Card */}
         {selectedRequest && (
-          <section style={{ ...cardStyle, border: '2px solid #0F766E', marginBottom: 22, background: 'linear-gradient(135deg, #F0FDF4 0%, #FFFFFF 100%)' }}>
+          <section
+            style={{
+              background: '#FFFFFF',
+              border: '2px solid #0F766E',
+              borderRadius: 18,
+              padding: 20,
+              marginBottom: 18,
+              boxShadow: '0 10px 26px rgba(15, 118, 110, 0.10)',
+            }}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span style={{ fontWeight: 900, fontSize: 18, color: '#0F172A' }}>
-                  {selectedRequest.requestCode} · {selectedRequest.bloodGroup} ({selectedRequest.bloodComponent})
+                <span style={{ fontSize: 18, fontWeight: 900, color: '#0F172A' }}>{selectedRequest.requestCode}</span>
+                <span style={{ background: '#FEF2F2', color: '#991B1B', border: '1px solid #FECACA', borderRadius: 8, padding: '3px 10px', fontSize: 13, fontWeight: 800 }}>
+                  {selectedRequest.bloodGroup} · {selectedRequest.bloodComponent}
                 </span>
-                <span style={{ ...statusPillStyle(selectedRequest.status), padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800 }}>
-                  {selectedRequest.status}
+                <span style={{ ...statusMeta(selectedRequest.status), borderWidth: 1, borderStyle: 'solid', padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800 }}>
+                  {statusMeta(selectedRequest.status).label}
                 </span>
               </div>
-              <span style={{ fontSize: 12, color: '#475569', fontWeight: 700 }}>
-                Donor ID: {selectedRequest.donorCode} · Role: {selectedRequest.role}
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#64748B' }}>
+                Donor ID: {selectedRequest.donorCode}
               </span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, fontSize: 13, color: '#334155', marginBottom: 12 }}>
-              {selectedRequest.requesterName && <div><strong>Requester:</strong> {selectedRequest.requesterName}</div>}
-              {selectedRequest.patientLocation && <div><strong>Hospital / Area:</strong> {selectedRequest.patientLocation}</div>}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8, fontSize: 13.5, color: '#334155', marginBottom: 12 }}>
+              {selectedRequest.patientLocation && <div><strong>Location:</strong> {selectedRequest.patientLocation}</div>}
               {selectedRequest.urgency && <div><strong>Urgency:</strong> {selectedRequest.urgency}</div>}
               {selectedRequest.distanceKm != null && <div><strong>Distance:</strong> ~{selectedRequest.distanceKm} km</div>}
             </div>
+
             {selectedRequest.message && (
-              <div style={{ padding: '10px 12px', borderRadius: 10, background: '#fff', border: '1px solid #CBD5E1', marginBottom: 12, fontSize: 13.5, display: 'flex', gap: 8 }}>
-                <MessageSquare size={16} style={{ flexShrink: 0, marginTop: 2, color: '#0F766E' }} />
-                <span><strong>Requirement message:</strong> {selectedRequest.message}</span>
+              <div style={{ padding: '10px 13px', borderRadius: 10, background: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: 13.5, marginBottom: 12 }}>
+                <strong>Message:</strong> {selectedRequest.message}
               </div>
             )}
+
             {selectedRequest.status === 'ACCEPTED' && (
-              <div style={{ padding: 12, borderRadius: 10, background: '#DCFCE7', border: '1px solid #86EFAC', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <div style={{ fontSize: 13.5, color: '#14532D' }}>
-                  <strong>Match Confirmed!</strong>{' '}
-                  {selectedRequest.role === 'DONOR' && selectedRequest.requesterPhone && (
-                    <>Requester Phone: <strong>{selectedRequest.requesterPhone}</strong></>
-                  )}
-                  {selectedRequest.role === 'REQUESTER' && selectedRequest.donorPhone && (
-                    <>Donor Phone: <strong>{selectedRequest.donorPhone}</strong></>
-                  )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: 12, borderRadius: 12, background: '#ECFDF5', border: '1px solid #A7F3D0' }}>
+                <div style={{ fontSize: 14, color: '#065F46', fontWeight: 700 }}>
+                  Match Ready · Contact: {selectedRequest.role === 'DONOR' ? selectedRequest.requesterPhone : selectedRequest.donorPhone}
                 </div>
                 {selectedRequest.counterpartyWhatsappUrl && (
-                  <a href={selectedRequest.counterpartyWhatsappUrl} target="_blank" rel="noopener noreferrer" style={whatsappButton}>
-                    <WhatsAppIcon size={16} color="#ffffff" /> Chat on WhatsApp <ExternalLink size={14} />
+                  <a
+                    href={selectedRequest.counterpartyWhatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="bc-btn"
+                    style={{ background: '#16A34A', color: '#fff', textDecoration: 'none', borderRadius: 10, padding: '9px 15px', fontWeight: 800, fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 7 }}
+                  >
+                    <WhatsAppIcon size={15} color="#fff" /> Chat on WhatsApp <ExternalLink size={13} />
                   </a>
                 )}
               </div>
             )}
+
             {selectedRequest.status === 'PENDING' && selectedRequest.role === 'DONOR' && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   disabled={actionId === selectedRequest.requestId}
                   onClick={() => respondToRequest(selectedRequest.requestId, 'ACCEPTED', true)}
-                  style={primaryButton}
+                  className="bc-btn"
+                  style={{ border: 0, background: '#0F766E', color: '#fff', borderRadius: 10, padding: '10px 18px', fontWeight: 800, fontSize: 14, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 7 }}
                 >
                   <CheckCircle2 size={16} /> I accept &amp; share number
                 </button>
@@ -584,7 +721,8 @@ export default function BloodConnect() {
                   type="button"
                   disabled={actionId === selectedRequest.requestId}
                   onClick={() => respondToRequest(selectedRequest.requestId, 'DECLINED', false)}
-                  style={secondaryButton}
+                  className="bc-btn"
+                  style={{ border: '1px solid #CBD5E1', background: '#fff', color: '#334155', borderRadius: 10, padding: '10px 15px', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}
                 >
                   Decline
                 </button>
@@ -593,311 +731,969 @@ export default function BloodConnect() {
           </section>
         )}
 
+        {error && (
+          <div role="alert" style={{ padding: '11px 14px', borderRadius: 12, background: '#FEF2F2', color: '#991B1B', border: '1px solid #FECACA', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+            <AlertCircle size={17} style={{ flexShrink: 0 }} /> <span>{error}</span>
+          </div>
+        )}
+        {notice && (
+          <div role="status" style={{ padding: '11px 14px', borderRadius: 12, background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+            <CheckCircle2 size={17} style={{ flexShrink: 0 }} /> <span>{notice}</span>
+          </div>
+        )}
+
+        {/* Segmented Workspace Navigation */}
+        <div
+          role="tablist"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 6,
+            padding: 6,
+            background: '#E2E8F0',
+            borderRadius: 16,
+            marginBottom: 18,
+          }}
+        >
+          {[
+            { id: 'search', label: 'Find Blood', icon: Search },
+            { id: 'donor', label: profile ? `Donor · ${profile.bloodGroup}` : 'Be a Donor', icon: HeartHandshake },
+            { id: 'requests', label: `Requests (${pendingIncomingCount + outgoing.length})`, icon: Clock3 },
+          ].map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={active}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className="bc-btn"
+                style={{
+                  border: 0,
+                  background: active ? '#FFFFFF' : 'transparent',
+                  color: active ? '#0F172A' : '#475569',
+                  borderRadius: 12,
+                  padding: '11px 10px',
+                  fontWeight: 800,
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  boxShadow: active ? '0 2px 8px rgba(15, 23, 42, 0.08)' : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                }}
+              >
+                <Icon size={16} style={{ color: active ? '#B91C1C' : '#64748B' }} />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {loading ? (
-          <div style={{ ...cardStyle, textAlign: 'center', padding: 44 }}>
-            <Loader2 className="blood-connect-spin" size={26} />
-            <p style={{ margin: '10px 0 0' }}>Loading Blood Connect…</p>
+          <div style={{ background: '#fff', border: '1px solid #E2E8F0', borderRadius: 18, padding: 48, textAlign: 'center' }}>
+            <Loader2 size={28} className="bc-spin" style={{ color: '#0F766E' }} />
+            <p style={{ margin: '10px 0 0', color: '#475569', fontSize: 14 }}>Detecting location &amp; nearby blood…</p>
           </div>
         ) : (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 18, alignItems: 'start' }}>
-              <section style={cardStyle}>
-                <SectionTitle icon={HeartHandshake} title="Become a donor" subtitle="Uses your OTP health account + approximate location." />
-                {profile ? (
-                  <div>
-                    <div style={{ border: '1px solid #A7F3D0', background: '#F0FDF4', borderRadius: 12, padding: 14, marginBottom: 14 }}>
-                      <div style={{ fontWeight: 800, color: '#065F46', display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <CheckCircle2 size={18} /> Donor profile active · {profile.donorCode || `BC-DON-${profile.donorId}`}
-                      </div>
-                      <div style={{ color: '#0F172A', marginTop: 8 }}>Blood group: <strong>{profile.bloodGroup}</strong> {profile.donorName ? `· ${profile.donorName}` : ''}</div>
-                      {profile.city && <div style={{ fontSize: 12, color: '#475569', marginTop: 3 }}>Area: {profile.city}</div>}
-                      <div style={{ fontSize: 12, color: '#64748B', marginTop: 4 }}>Group status: {profile.verificationStatus?.replaceAll('_', ' ') || 'SELF REPORTED'}</div>
-                      <div style={{ fontSize: 12, color: '#64748B', marginTop: 3 }}>Last confirmed: {dateLabel(profile.lastConfirmedAt)}</div>
-                      <div style={{ fontSize: 12, color: '#64748B', marginTop: 3 }}>Availability: <strong>{profile.availabilityStatus}</strong></div>
-                    </div>
-                    <button type="button" disabled={saving} onClick={changeAvailability} style={primaryButton}>
-                      <Activity size={16} /> {profile.availabilityStatus === 'AVAILABLE' ? 'Pause donor availability' : 'Make me available'}
-                    </button>
-                    <button type="button" disabled={saving} onClick={withdrawRegistration} style={{ ...secondaryButton, marginLeft: 8, marginTop: 8, color: '#991B1B' }}>
-                      Withdraw registration
-                    </button>
-                    <form onSubmit={registerDonor} style={{ marginTop: 18, borderTop: '1px solid #E2E8F0', paddingTop: 16, display: 'grid', gap: 10 }}>
-                      <label style={{ display: 'block', fontSize: 13, fontWeight: 700 }}>Update donor profile</label>
-                      <select value={donorGroup} onChange={(e) => setDonorGroup(e.target.value)} style={fieldStyle}>
-                        {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
-                      </select>
-                      <input type="text" placeholder="Your name" value={donorName} onChange={(e) => setDonorName(e.target.value)} style={fieldStyle} />
-                      <input type="text" placeholder="City / Area" value={donorCity} onChange={(e) => setDonorCity(e.target.value)} style={fieldStyle} />
-                      <button type="submit" disabled={saving || !coords} style={secondaryButton}>
-                        Update profile and location
-                      </button>
-                    </form>
-                  </div>
-                ) : (
-                  <form onSubmit={registerDonor} style={{ display: 'grid', gap: 12 }}>
-                    <div>
-                      <label htmlFor="donor-blood-group" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Your blood group</label>
-                      <select id="donor-blood-group" value={donorGroup} onChange={(e) => setDonorGroup(e.target.value)} style={fieldStyle}>
-                        {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label htmlFor="donor-name" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Name (from your account, editable)</label>
-                      <input id="donor-name" type="text" placeholder="Full Name" value={donorName} onChange={(e) => setDonorName(e.target.value)} style={fieldStyle} />
-                    </div>
-                    <div>
-                      <label htmlFor="donor-city" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>City / Locality</label>
-                      <input id="donor-city" type="text" placeholder="e.g. Thane, Mumbai, Civil Hospital Road" value={donorCity} onChange={(e) => setDonorCity(e.target.value)} style={fieldStyle} />
-                    </div>
-                    <p style={{ fontSize: 12, margin: 0, color: '#475569' }}>Verified account phone: <strong>{prefill?.phone || patient?.subject}</strong></p>
-                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12, color: '#334155' }}>
-                      <input type="checkbox" checked={allowRequests} onChange={(e) => setAllowRequests(e.target.checked)} style={{ marginTop: 3 }} />
-                      <span>I agree to receive blood request alerts on WhatsApp and my inbox. My phone is shared only after I reply I accept.</span>
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12, color: '#334155' }}>
-                      <input type="checkbox" checked={allowLocation} onChange={(e) => setAllowLocation(e.target.checked)} style={{ marginTop: 3 }} />
-                      <span>I consent to storing approximate location (~100m rounded) for nearby matching.</span>
-                    </label>
-                    <button type="submit" disabled={saving || !coords || !allowRequests || !allowLocation} style={primaryButton}>
-                      {saving ? <Loader2 size={16} /> : <ShieldCheck size={16} />} Register as donor
-                    </button>
-                  </form>
-                )}
-              </section>
-
-              <section style={cardStyle}>
-                <SectionTitle icon={Droplet} title="Find blood & notify nearest donors" subtitle="Search local donors + EkaCare UHI and send automatic WhatsApp alerts." />
-                <form onSubmit={search} style={{ display: 'grid', gap: 11 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                    <div>
-                      <label htmlFor="search-blood-group" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Blood group</label>
-                      <select id="search-blood-group" value={searchGroup} onChange={(e) => setSearchGroup(e.target.value)} style={fieldStyle}>
-                        {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label htmlFor="blood-radius" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Radius</label>
-                      <select id="blood-radius" value={radiusKm} onChange={(e) => setRadiusKm(e.target.value)} style={fieldStyle}>
-                        {[5, 10, 15, 25, 50, 100].map((radius) => <option key={radius} value={radius}>{radius} km</option>)}
-                      </select>
-                    </div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                    <div>
-                      <label htmlFor="blood-component" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Component</label>
-                      <select id="blood-component" value={component} onChange={(e) => setComponent(e.target.value)} style={fieldStyle}>
-                        {COMPONENTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label htmlFor="blood-urgency" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Urgency</label>
-                      <select id="blood-urgency" value={urgency} onChange={(e) => setUrgency(e.target.value)} style={fieldStyle}>
-                        {URGENCY_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                      </select>
-                    </div>
-                  </div>
-                  <div>
-                    <label htmlFor="patient-location" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Hospital / Patient location</label>
-                    <input
-                      id="patient-location"
-                      type="text"
-                      placeholder="e.g. District Civil Hospital, Ward 3"
-                      value={patientLocation}
-                      onChange={(e) => setPatientLocation(e.target.value)}
-                      style={fieldStyle}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="request-message" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Message / Requirement details for donors</label>
-                    <textarea
-                      id="request-message"
-                      rows={2}
-                      placeholder="e.g. Need 2 units by 6 PM for surgery"
-                      value={requestMessage}
-                      onChange={(e) => setRequestMessage(e.target.value)}
-                      style={fieldStyle}
-                    />
-                  </div>
-                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12, color: '#334155' }}>
-                    <input type="checkbox" checked={shareRequesterContact} onChange={(e) => setShareRequesterContact(e.target.checked)} style={{ marginTop: 3 }} />
-                    <span>Share my verified phone number when a donor replies <strong>I accept</strong> so we can chat directly on WhatsApp.</span>
-                  </label>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                    <button type="submit" disabled={searching || !coords} style={primaryButton}>
-                      {searching ? <Loader2 size={16} /> : <MapPin size={16} />} Search donors &amp; banks
-                    </button>
-                    <button type="button" disabled={notifyingNearest || !coords} onClick={handleSearchAndNotifyNearest} style={urgentButton}>
-                      {notifyingNearest ? <Loader2 size={16} /> : <Send size={16} />} Notify nearest on WhatsApp
-                    </button>
-                  </div>
-                </form>
-                <p style={{ margin: '12px 0 0', fontSize: 11, color: '#64748B' }}>Auto-notify sends nearest matching donors a WhatsApp message with your requirement hyperlink and an &ldquo;I accept&rdquo; button.</p>
-              </section>
-            </div>
-
-            {notifiedList.length > 0 && (
-              <section style={{ ...cardStyle, marginTop: 22, borderColor: '#FCA5A5', background: '#FFF1F2' }}>
-                <SectionTitle icon={Send} title="WhatsApp alerts sent to nearest donors" subtitle="Donors received a direct link to view your requirements and tap I accept." />
-                <div style={{ display: 'grid', gap: 10 }}>
-                  {notifiedList.map((n) => (
-                    <div key={n.requestId} style={{ background: '#fff', border: '1px solid #FECACA', borderRadius: 12, padding: 12, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                      <div>
-                        <strong>{n.requestCode}</strong> · Donor <strong>{n.donorCode}</strong> {n.donorName ? `(${n.donorName})` : ''}
-                        <div style={{ fontSize: 12, color: '#64748B' }}>{n.donorCity ? `${n.donorCity} · ` : ''}~{n.distanceKm} km away</div>
-                      </div>
-                      <span style={{ ...statusPillStyle(n.status), padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800 }}>
-                        {n.whatsappDispatched ? 'WhatsApp Sent · ' : ''}{n.status}
+            {/* ============================================================== */}
+            {/* TAB 1: SEARCH BLOOD                                            */}
+            {/* ============================================================== */}
+            {activeTab === 'search' && (
+              <div style={{ display: 'grid', gap: 18 }}>
+                <section
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: 20,
+                    padding: '20px 22px 22px',
+                    boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)',
+                  }}
+                >
+                  {/* STEP 1: Blood Group */}
+                  <div style={{ marginBottom: 18 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 9 }}>
+                      <span style={{ fontSize: 13, fontWeight: 800, color: '#0F172A' }}>
+                        1. Select Blood Group
                       </span>
+                      {GROUP_HINTS[searchGroup] && (
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: '#991B1B', background: '#FEF2F2', padding: '2px 8px', borderRadius: 999 }}>
+                          {GROUP_HINTS[searchGroup]}
+                        </span>
+                      )}
                     </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {(localDonors.length > 0 || uhi) && (
-              <section style={{ marginTop: 22, display: 'grid', gap: 18 }}>
-                <div style={cardStyle}>
-                  <SectionTitle icon={Users} title="Nearby registered donors" subtitle="Send a WhatsApp + portal request to any matched donor below." />
-                  {localDonors.length === 0 ? (
-                    <p style={{ margin: 0 }}>No available registered donors matched within {radiusKm} km.</p>
-                  ) : (
-                    <div style={{ display: 'grid', gap: 10 }}>
-                      {localDonors.map((donor) => (
-                        <div key={donor.donorId} style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 13, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                          <span style={{ width: 38, height: 38, background: '#FEF2F2', color: '#B91C1C', borderRadius: 11, display: 'grid', placeItems: 'center' }}><Droplet size={19} /></span>
-                          <div style={{ flex: 1, minWidth: 150 }}>
-                            <div style={{ fontWeight: 800, color: '#0F172A' }}>
-                              {donor.donorCode || `BC-DON-${donor.donorId}`} · {donor.bloodGroup} · {donor.distanceKm} km away
-                            </div>
-                            <div style={{ color: '#64748B', fontSize: 12 }}>
-                              {donor.donorName ? `${donor.donorName} · ` : ''}{donor.city ? `${donor.city} · ` : ''}{donor.verificationStatus?.replaceAll('_', ' ')} · confirmed {dateLabel(donor.lastConfirmedAt)}
-                            </div>
-                          </div>
-                          <button type="button" disabled={actionId === donor.donorId} onClick={() => requestDonor(donor.donorId)} style={secondaryButton}>
-                            {actionId === donor.donorId ? <Loader2 size={15} /> : <Send size={15} />} Send WhatsApp Request
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                      {BLOOD_GROUPS.map((g) => {
+                        const selected = searchGroup === g;
+                        return (
+                          <button
+                            key={g}
+                            type="button"
+                            onClick={() => pickBloodGroup(g)}
+                            className="bc-tile"
+                            style={{
+                              padding: '11px 6px',
+                              borderRadius: 12,
+                              border: selected ? '2px solid #B91C1C' : '1px solid #E2E8F0',
+                              background: selected ? '#FEF2F2' : '#F8FAFC',
+                              color: selected ? '#991B1B' : '#0F172A',
+                              fontWeight: 900,
+                              fontSize: 16.5,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 5,
+                            }}
+                          >
+                            <Droplet size={13} fill={selected ? '#B91C1C' : 'none'} style={{ color: selected ? '#B91C1C' : '#94A3B8' }} />
+                            <span>{g}</span>
                           </button>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
-                  )}
+                  </div>
+
+                  {/* STEP 2: 1km, 10km, 100km — 0ms instant toggle */}
+                  <div style={{ marginBottom: 18 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 9 }}>
+                      <span style={{ fontSize: 13, fontWeight: 800, color: '#0F172A' }}>
+                        2. Instant Radius Filter
+                      </span>
+                      {searching && (
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: '#0F766E', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Loader2 size={12} className="bc-spin" /> Syncing…
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                      {DISTANCES.map((d) => {
+                        const selected = radiusKm === d.km;
+                        const count = hasSearched ? distanceCounts[d.km] : null;
+                        return (
+                          <button
+                            key={d.km}
+                            type="button"
+                            onClick={() => pickDistance(d.km)}
+                            className="bc-tile"
+                            style={{
+                              padding: '11px 10px',
+                              borderRadius: 14,
+                              border: selected ? '2px solid #0F766E' : '1px solid #E2E8F0',
+                              background: selected ? '#0F766E' : '#F8FAFC',
+                              color: selected ? '#fff' : '#0F172A',
+                              cursor: 'pointer',
+                              textAlign: 'center',
+                            }}
+                          >
+                            <div style={{ fontSize: 17, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>{d.label}</div>
+                            <div style={{ fontSize: 11, opacity: selected ? 0.92 : 0.72, marginTop: 2, fontWeight: 700 }}>
+                              {count !== null ? `${count} matches` : d.sub}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* STEP 3: City/PIN + GPS + Component */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginBottom: 18 }}>
+                    <div>
+                      <label htmlFor="bc-city-pin" style={{ display: 'block', fontSize: 13, fontWeight: 800, color: '#0F172A', marginBottom: 7 }}>
+                        3. Location (GPS or City / PIN)
+                      </label>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          runSearch();
+                        }}
+                        style={{ display: 'flex', gap: 8 }}
+                      >
+                        <input
+                          id="bc-city-pin"
+                          type="text"
+                          placeholder="e.g. Mumbai, Pune, 400001"
+                          value={cityOrPincode}
+                          onChange={(e) => {
+                            setCityOrPincode(e.target.value);
+                            setUseGps(false);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: '10px 12px',
+                            borderRadius: 11,
+                            border: '1px solid #CBD5E1',
+                            fontSize: 14,
+                            background: '#fff',
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleUseGps}
+                          disabled={locating}
+                          className="bc-btn"
+                          style={{
+                            border: useGps ? '2px solid #0F766E' : '1px solid #CBD5E1',
+                            background: useGps ? '#ECFDF5' : '#fff',
+                            color: '#0F766E',
+                            borderRadius: 11,
+                            padding: '0 13px',
+                            fontWeight: 800,
+                            fontSize: 13,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {locating ? <Loader2 size={14} className="bc-spin" /> : <MapPin size={14} />}
+                          <span>GPS</span>
+                        </button>
+                      </form>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                        {QUICK_CITIES.map((city) => {
+                          const active = cityOrPincode.toLowerCase() === city.toLowerCase();
+                          return (
+                            <button
+                              key={city}
+                              type="button"
+                              onClick={() => pickCityPreset(city)}
+                              style={{
+                                border: active ? '1px solid #0F766E' : '1px solid #E2E8F0',
+                                background: active ? '#ECFDF5' : '#F8FAFC',
+                                color: active ? '#065F46' : '#475569',
+                                borderRadius: 999,
+                                padding: '4px 10px',
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {city}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 800, color: '#0F172A', marginBottom: 7 }}>
+                        Blood Component
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 7 }}>
+                        {COMPONENTS.map((comp) => {
+                          const active = component === comp;
+                          return (
+                            <button
+                              key={comp}
+                              type="button"
+                              onClick={() => pickComponent(comp)}
+                              style={{
+                                border: active ? '2px solid #0F766E' : '1px solid #E2E8F0',
+                                background: active ? '#ECFDF5' : '#F8FAFC',
+                                color: active ? '#065F46' : '#334155',
+                                borderRadius: 10,
+                                padding: '9px 10px',
+                                fontSize: 13,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {comp}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Primary Action Pair */}
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      disabled={searching}
+                      onClick={async () => {
+                        setResultMode('banks');
+                        await runSearch();
+                      }}
+                      className="bc-btn"
+                      style={{
+                        flex: '1 1 220px',
+                        border: 0,
+                        borderRadius: 13,
+                        background: '#0F766E',
+                        color: '#fff',
+                        padding: '13px 18px',
+                        fontWeight: 800,
+                        fontSize: 15,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                        boxShadow: '0 4px 14px rgba(15, 118, 110, 0.22)',
+                      }}
+                    >
+                      <Search size={17} />
+                      <span>Show Blood Banks ({bloodBanks.length})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={searching}
+                      onClick={() => {
+                        setResultMode('people');
+                        if (!hasSearched || (!useGps && cityOrPincode.trim() !== fetchedCityRef.current)) {
+                          runSearch();
+                        }
+                      }}
+                      className="bc-btn"
+                      style={{
+                        flex: '1 1 220px',
+                        border: '2px solid #B91C1C',
+                        borderRadius: 13,
+                        background: '#FEF2F2',
+                        color: '#991B1B',
+                        padding: '13px 18px',
+                        fontWeight: 800,
+                        fontSize: 15,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <Users size={17} />
+                      <span>Search Blood by People ({localDonors.length})</span>
+                    </button>
+                  </div>
+                </section>
+
+                {/* RESULTS PANEL */}
+                {hasSearched && (
+                  <section
+                    style={{
+                      background: '#FFFFFF',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: 20,
+                      padding: 20,
+                      boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingBottom: 14, borderBottom: '1px solid #F1F5F9', marginBottom: 16 }}>
+                      <div>
+                        <div style={{ fontSize: 15.5, fontWeight: 800, color: '#0F172A' }}>
+                          {searchGroup} ({component}) · Nearest within {radiusKm} km
+                        </div>
+                        <div style={{ fontSize: 12.5, color: '#64748B', marginTop: 2 }}>
+                          Location: <strong>{searchCenter?.label || 'Selected Location'}</strong>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'inline-flex', padding: 4, background: '#F1F5F9', borderRadius: 12, gap: 4 }}>
+                        <button
+                          type="button"
+                          onClick={() => setResultMode('banks')}
+                          style={{
+                            border: 0,
+                            background: resultMode === 'banks' ? '#0F766E' : 'transparent',
+                            color: resultMode === 'banks' ? '#fff' : '#334155',
+                            borderRadius: 9,
+                            padding: '8px 13px',
+                            fontWeight: 800,
+                            fontSize: 13,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                          }}
+                        >
+                          <Building2 size={14} /> Blood Banks ({bloodBanks.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setResultMode('people')}
+                          style={{
+                            border: 0,
+                            background: resultMode === 'people' ? '#B91C1C' : 'transparent',
+                            color: resultMode === 'people' ? '#fff' : '#334155',
+                            borderRadius: 9,
+                            padding: '8px 13px',
+                            fontWeight: 800,
+                            fontSize: 13,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                          }}
+                        >
+                          <Users size={14} /> People ({localDonors.length})
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* BLOOD BANKS TAB */}
+                    {resultMode === 'banks' && (
+                      <div style={{ display: 'grid', gap: 12 }}>
+                        {bloodBanks.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 2 }}>
+                            {[
+                              { id: 'all', label: `All (${bloodBanks.length})` },
+                              { id: '24x7', label: '24×7 Open' },
+                              { id: 'govt', label: 'Government' },
+                              { id: 'components', label: 'Components Ready' },
+                            ].map((f) => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => setBankFilter(f.id)}
+                                style={{
+                                  border: bankFilter === f.id ? '1px solid #0F766E' : '1px solid #E2E8F0',
+                                  background: bankFilter === f.id ? '#ECFDF5' : '#fff',
+                                  color: bankFilter === f.id ? '#065F46' : '#475569',
+                                  borderRadius: 999,
+                                  padding: '5px 12px',
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {f.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {filteredBanks.length === 0 ? (
+                          <div style={{ padding: 24, borderRadius: 14, background: '#F8FAFC', border: '1px dashed #CBD5E1', textAlign: 'center' }}>
+                            <p style={{ margin: '0 0 12px', fontSize: 14, color: '#475569' }}>
+                              {bloodBanks.length === 0
+                                ? `No blood banks found within ${radiusKm} km of ${searchCenter?.label || 'this location'}.`
+                                : 'No blood banks match the selected filter.'}
+                            </p>
+                            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                              {bankFilter !== 'all' && (
+                                <button type="button" onClick={() => setBankFilter('all')} style={{ border: '1px solid #CBD5E1', background: '#fff', borderRadius: 10, padding: '8px 14px', fontWeight: 700, cursor: 'pointer' }}>
+                                  Show All ({bloodBanks.length})
+                                </button>
+                              )}
+                              {radiusKm < 10 && (
+                                <button type="button" onClick={() => pickDistance(10)} style={{ border: 0, background: '#0F766E', color: '#fff', borderRadius: 10, padding: '9px 16px', fontWeight: 800, cursor: 'pointer' }}>
+                                  Instant 10 km ({distanceCounts[10] ?? 0})
+                                </button>
+                              )}
+                              {radiusKm < 100 && (
+                                <button type="button" onClick={() => pickDistance(100)} style={{ border: 0, background: '#0F766E', color: '#fff', borderRadius: 10, padding: '9px 16px', fontWeight: 800, cursor: 'pointer' }}>
+                                  Instant 100 km ({distanceCounts[100] ?? 0})
+                                </button>
+                              )}
+                              <button type="button" onClick={() => setResultMode('people')} style={{ border: '1px solid #B91C1C', background: '#FEF2F2', color: '#991B1B', borderRadius: 10, padding: '9px 16px', fontWeight: 800, cursor: 'pointer' }}>
+                                Ask People Instead
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          filteredBanks.map((bank) => {
+                            const callLink = telHref(bank.phone || bank.helpline);
+                            return (
+                              <div
+                                key={bank.id}
+                                className="bc-tile"
+                                style={{
+                                  border: '1px solid #E2E8F0',
+                                  borderRadius: 15,
+                                  padding: 15,
+                                  background: '#fff',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  flexWrap: 'wrap',
+                                  gap: 14,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, flex: '1 1 280px' }}>
+                                  <div
+                                    style={{
+                                      minWidth: 64,
+                                      padding: '8px 6px',
+                                      borderRadius: 12,
+                                      background: '#ECFDF5',
+                                      border: '1px solid #A7F3D0',
+                                      textAlign: 'center',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <div style={{ fontSize: 16, fontWeight: 900, color: '#065F46', fontVariantNumeric: 'tabular-nums' }}>
+                                      {bank.distanceKm != null ? bank.distanceKm : '—'}
+                                    </div>
+                                    <div style={{ fontSize: 10.5, fontWeight: 700, color: '#047857' }}>km</div>
+                                  </div>
+
+                                  <div>
+                                    <div style={{ fontWeight: 800, fontSize: 15.5, color: '#0F172A' }}>{bank.name}</div>
+                                    <div style={{ fontSize: 12.5, color: '#475569', marginTop: 2 }}>
+                                      {[bank.city, bank.district, bank.pincode].filter(Boolean).join(', ')}
+                                    </div>
+                                    {bank.address && (
+                                      <div style={{ fontSize: 12, color: '#64748B', marginTop: 3, lineHeight: 1.4 }}>
+                                        {bank.address}
+                                      </div>
+                                    )}
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                                      <span style={{ fontSize: 11, fontWeight: 700, background: '#F1F5F9', color: '#334155', padding: '3px 8px', borderRadius: 999 }}>
+                                        {bank.category}
+                                      </span>
+                                      {bank.serviceTime && (
+                                        <span style={{ fontSize: 11, fontWeight: 700, background: '#EFF6FF', color: '#1D4ED8', padding: '3px 8px', borderRadius: 999 }}>
+                                          {bank.serviceTime}
+                                        </span>
+                                      )}
+                                      {bank.componentAvailable && (
+                                        <span style={{ fontSize: 11, fontWeight: 700, background: '#FFFBEB', color: '#92400E', padding: '3px 8px', borderRadius: 999 }}>
+                                          Components Ready
+                                        </span>
+                                      )}
+                                      {bank.apheresis && (
+                                        <span style={{ fontSize: 11, fontWeight: 700, background: '#F5F3FF', color: '#5B21B6', padding: '3px 8px', borderRadius: 999 }}>
+                                          Apheresis
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                  {callLink && (
+                                    <a
+                                      href={callLink}
+                                      className="bc-btn"
+                                      style={{ background: '#0F766E', color: '#fff', textDecoration: 'none', borderRadius: 10, padding: '9px 14px', fontWeight: 800, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                    >
+                                      <Phone size={14} /> Call
+                                    </a>
+                                  )}
+                                  <a
+                                    href={mapsHref(bank)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="bc-btn"
+                                    style={{ border: '1px solid #CBD5E1', background: '#fff', color: '#0F172A', textDecoration: 'none', borderRadius: 10, padding: '9px 13px', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                  >
+                                    <Navigation size={14} /> Map
+                                  </a>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+
+                    {/* PEOPLE / COMMUNITY DONORS TAB */}
+                    {resultMode === 'people' && (
+                      <div style={{ display: 'grid', gap: 16 }}>
+                        <div style={{ border: '1px solid #FECACA', background: 'linear-gradient(180deg, #FFF5F5 0%, #FFFFFF 100%)', borderRadius: 16, padding: 16 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                            <span style={{ fontWeight: 800, fontSize: 15, color: '#991B1B', display: 'flex', alignItems: 'center', gap: 7 }}>
+                              <MessageSquare size={17} /> Send Request Message on WhatsApp
+                            </span>
+                            <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
+                              {localDonors.length} registered {searchGroup} {localDonors.length === 1 ? 'person' : 'people'} within {radiusKm} km
+                            </span>
+                          </div>
+
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                            {QUICK_MESSAGES.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setRequestMessage(preset)}
+                                style={{
+                                  border: '1px solid #FECACA',
+                                  background: requestMessage === preset ? '#FEE2E2' : '#fff',
+                                  color: '#991B1B',
+                                  borderRadius: 999,
+                                  padding: '4px 10px',
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                + {preset}
+                              </button>
+                            ))}
+                          </div>
+
+                          <textarea
+                            rows={2}
+                            placeholder={`Need ${searchGroup} (${component}) near ${searchCenter?.label || 'hospital'}. Tap "I accept" on WhatsApp if available.`}
+                            value={requestMessage}
+                            onChange={(e) => setRequestMessage(e.target.value)}
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid #CBD5E1', fontSize: 13.5, boxSizing: 'border-box', marginBottom: 10 }}
+                          />
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                              <select
+                                value={urgency}
+                                onChange={(e) => setUrgency(e.target.value)}
+                                style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid #CBD5E1', fontSize: 13, fontWeight: 700, background: '#fff' }}
+                              >
+                                <option value="URGENT">Urgent</option>
+                                <option value="CRITICAL">Critical</option>
+                                <option value="NORMAL">Standard</option>
+                              </select>
+                              <label style={{ fontSize: 12.5, color: '#334155', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <input type="checkbox" checked={shareRequesterContact} onChange={(e) => setShareRequesterContact(e.target.checked)} />
+                                Auto-share my number when accepted
+                              </label>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={notifying || localDonors.length === 0}
+                              onClick={handleNotifyPeople}
+                              className="bc-btn"
+                              style={{
+                                border: 0,
+                                borderRadius: 11,
+                                background: localDonors.length === 0 ? '#CBD5E1' : '#B91C1C',
+                                color: '#fff',
+                                padding: '10px 18px',
+                                fontWeight: 800,
+                                fontSize: 14,
+                                cursor: localDonors.length === 0 ? 'not-allowed' : 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 7,
+                              }}
+                            >
+                              {notifying ? <Loader2 size={15} className="bc-spin" /> : <Send size={15} />}
+                              Send Request Message ({localDonors.length})
+                            </button>
+                          </div>
+                        </div>
+
+                        {localDonors.length === 0 ? (
+                          <div style={{ padding: 22, borderRadius: 14, background: '#F8FAFC', border: '1px dashed #CBD5E1', textAlign: 'center' }}>
+                            <p style={{ margin: '0 0 12px', color: '#475569', fontSize: 14 }}>
+                              No registered people with <strong>{searchGroup}</strong> active within <strong>{radiusKm} km</strong>.
+                            </p>
+                            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                              {radiusKm < 10 && (
+                                <button type="button" onClick={() => pickDistance(10)} style={{ border: 0, background: '#B91C1C', color: '#fff', borderRadius: 10, padding: '9px 15px', fontWeight: 800, cursor: 'pointer' }}>
+                                  Instant 10 km
+                                </button>
+                              )}
+                              {radiusKm < 100 && (
+                                <button type="button" onClick={() => pickDistance(100)} style={{ border: 0, background: '#B91C1C', color: '#fff', borderRadius: 10, padding: '9px 15px', fontWeight: 800, cursor: 'pointer' }}>
+                                  Instant 100 km
+                                </button>
+                              )}
+                              <button type="button" onClick={() => setResultMode('banks')} style={{ border: '1px solid #0F766E', background: '#ECFDF5', color: '#065F46', borderRadius: 10, padding: '9px 15px', fontWeight: 800, cursor: 'pointer' }}>
+                                View Blood Banks ({bloodBanks.length})
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'grid', gap: 10 }}>
+                            {localDonors.map((d) => (
+                              <div key={d.donorId} className="bc-tile" style={{ border: '1px solid #E2E8F0', borderRadius: 14, padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                  <div style={{ minWidth: 56, padding: '7px 6px', borderRadius: 10, background: '#FEF2F2', border: '1px solid #FECACA', textAlign: 'center' }}>
+                                    <div style={{ fontSize: 15, fontWeight: 900, color: '#991B1B', fontVariantNumeric: 'tabular-nums' }}>{d.distanceKm}</div>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#B91C1C' }}>km</div>
+                                  </div>
+                                  <div>
+                                    <div style={{ fontWeight: 800, color: '#0F172A', fontSize: 14.5 }}>
+                                      {d.donorCode || `BC-DON-${d.donorId}`} · {d.bloodGroup}
+                                    </div>
+                                    <div style={{ fontSize: 12, color: '#64748B', marginTop: 2 }}>
+                                      {d.donorName ? `${d.donorName} · ` : ''}{d.city ? `${d.city} · ` : ''}Active {dateLabel(d.lastConfirmedAt)}
+                                    </div>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={actionId === d.donorId}
+                                  onClick={() => sendDirectToPerson(d.donorId)}
+                                  className="bc-btn"
+                                  style={{ border: '1px solid #B91C1C', background: '#fff', color: '#B91C1C', borderRadius: 10, padding: '8px 14px', fontWeight: 800, fontSize: 13, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                >
+                                  {actionId === d.donorId ? <Loader2 size={14} className="bc-spin" /> : <Send size={14} />}
+                                  <span>Ask This Person</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Live Replies & Progress Tracker */}
+                        {(notifiedList.length > 0 || outgoing.length > 0) && (
+                          <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: 16 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <strong style={{ fontSize: 15, color: '#0F172A' }}>Live Replies &amp; Contacts</strong>
+                                {outgoing.some((r) => r.status === 'PENDING') && (
+                                  <span style={{ fontSize: 11, fontWeight: 700, color: '#0F766E', background: '#ECFDF5', padding: '2px 8px', borderRadius: 999 }}>
+                                    Auto-updating
+                                  </span>
+                                )}
+                              </div>
+                              <button type="button" onClick={refreshRequests} style={{ border: '1px solid #CBD5E1', background: '#fff', borderRadius: 9, padding: '6px 11px', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                <RefreshCw size={12} /> Refresh
+                              </button>
+                            </div>
+
+                            <div style={{ display: 'grid', gap: 10 }}>
+                              {outgoing.slice(0, 8).map((req) => {
+                                const meta = statusMeta(req.status);
+                                const isAccepted = req.status === 'ACCEPTED';
+                                return (
+                                  <div key={req.requestId} style={{ border: isAccepted ? '1.5px solid #86EFAC' : '1px solid #E2E8F0', background: isAccepted ? '#F0FDF4' : '#fff', borderRadius: 13, padding: 13 }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                                      <div>
+                                        <span style={{ fontWeight: 800, fontSize: 14, color: '#0F172A' }}>{req.requestCode}</span>
+                                        <span style={{ fontSize: 12.5, color: '#64748B', marginLeft: 8 }}>
+                                          {req.donorCode}{req.donorName ? ` (${req.donorName})` : ''}
+                                        </span>
+                                      </div>
+                                      <span style={{ background: meta.bg, color: meta.color, border: `1px solid ${meta.border}`, padding: '2px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 800 }}>
+                                        {meta.label}
+                                      </span>
+                                    </div>
+
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, color: '#64748B', marginTop: 8, flexWrap: 'wrap' }}>
+                                      <span style={{ color: '#065F46' }}><Check size={12} style={{ verticalAlign: 'middle' }} /> Alert Sent</span>
+                                      <ArrowRight size={11} />
+                                      <span style={{ color: req.status === 'PENDING' ? '#D97706' : (isAccepted ? '#065F46' : '#991B1B') }}>
+                                        {req.status === 'PENDING' ? 'Donor Reading Link…' : (isAccepted ? 'Replied I accept' : 'Declined')}
+                                      </span>
+                                      {isAccepted && (
+                                        <>
+                                          <ArrowRight size={11} />
+                                          <span style={{ color: '#065F46' }}>Contact Connected</span>
+                                        </>
+                                      )}
+                                    </div>
+
+                                    {req.donorPhone && (
+                                      <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, background: '#fff', border: '1px solid #A7F3D0', padding: '8px 11px', borderRadius: 10 }}>
+                                        <span style={{ fontSize: 13.5, fontWeight: 800, color: '#065F46' }}>
+                                          <Phone size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} /> {req.donorPhone}
+                                        </span>
+                                        {req.whatsappUrl && (
+                                          <a href={req.whatsappUrl} target="_blank" rel="noopener noreferrer" style={{ background: '#16A34A', color: '#fff', textDecoration: 'none', padding: '6px 12px', borderRadius: 8, fontWeight: 800, fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                            <WhatsAppIcon size={14} color="#fff" /> Chat on WhatsApp
+                                          </a>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* TAB 2: BE A DONOR                                              */}
+            {/* ============================================================== */}
+            {activeTab === 'donor' && (
+              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 20, padding: 22, boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)' }}>
+                <div style={{ marginBottom: 16 }}>
+                  <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900, color: '#0F172A' }}>Be a Blood Donor</h2>
+                  <p style={{ margin: '4px 0 0', fontSize: 13.5, color: '#64748B' }}>
+                    One-time setup using your OTP account. When someone nearby needs your group, reply <strong>I accept</strong> on WhatsApp to connect.
+                  </p>
                 </div>
 
-                {uhi && (
-                  <div style={cardStyle}>
-                    <SectionTitle icon={Activity} title="EkaCare UHI blood banks" subtitle="A separate network search for blood-bank listings and inventory." />
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-                      <span style={{ fontSize: 12, fontWeight: 800, borderRadius: 999, padding: '5px 10px', background: uhi.status === 'SUCCESS' ? '#DCFCE7' : '#F1F5F9', color: uhi.status === 'SUCCESS' ? '#166534' : '#334155' }}>
-                        {uhi.status}
-                      </span>
-                      <span style={{ fontSize: 12, color: '#64748B' }}>{uhi.message}</span>
-                      {uhi.requestId && <button type="button" disabled={searching} onClick={refreshUhi} style={secondaryButton}><RefreshCw size={14} /> Refresh UHI results</button>}
-                    </div>
-                    {bankCards.length > 0 ? (
-                      <div style={{ display: 'grid', gap: 10 }}>
-                        {bankCards.map((bank) => (
-                          <div key={bank.id} style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 13 }}>
-                            <div style={{ fontWeight: 800, color: '#0F172A' }}>{bank.name}</div>
-                            {bank.address && <div style={{ fontSize: 12, color: '#64748B', marginTop: 3 }}>{bank.address}</div>}
-                            {bank.components.length > 0 && <div style={{ fontSize: 12, color: '#334155', marginTop: 5 }}>Listed components: {bank.components.join(', ')}</div>}
-                          </div>
-                        ))}
+                {profile && (
+                  <div style={{ border: '1px solid #A7F3D0', background: 'linear-gradient(135deg, #ECFDF5 0%, #FFFFFF 100%)', borderRadius: 16, padding: 18, marginBottom: 20 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                      <div>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, color: '#065F46', marginBottom: 4 }}>
+                          <Sparkles size={14} /> REGISTERED DONOR CARD
+                        </div>
+                        <div style={{ fontSize: 20, fontWeight: 900, color: '#0F172A' }}>
+                          {profile.donorCode} · {profile.bloodGroup}
+                        </div>
+                        <div style={{ fontSize: 13, color: '#475569', marginTop: 2 }}>
+                          {profile.donorName || 'Verified Member'}{profile.city ? ` · ${profile.city}` : ''} · <strong>{profile.availabilityStatus}</strong>
+                        </div>
                       </div>
-                    ) : (
-                      <p style={{ margin: 0, fontSize: 13 }}>{uhi.status === 'SUCCESS' ? 'EkaCare returned a successful response. The catalogue did not contain a provider list in the expected shape.' : 'Blood-bank results may take a moment. Use Refresh UHI results to check again.'}</p>
-                    )}
-                    {uhi.errorCode && <p style={{ fontSize: 11, color: '#64748B', margin: '10px 0 0' }}>UHI response code: {uhi.errorCode}</p>}
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button type="button" disabled={saving} onClick={changeAvailability} className="bc-btn" style={{ border: 0, background: '#0F766E', color: '#fff', borderRadius: 10, padding: '10px 15px', fontWeight: 800, fontSize: 13.5, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <Activity size={15} /> {profile.availabilityStatus === 'AVAILABLE' ? 'Pause availability' : 'Make available'}
+                        </button>
+                        <button type="button" disabled={saving} onClick={withdrawDonor} style={{ border: '1px solid #FECACA', background: '#fff', color: '#991B1B', borderRadius: 10, padding: '10px 13px', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
+                          Withdraw
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
+
+                <form onSubmit={registerDonor} style={{ display: 'grid', gap: 14 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 13, fontWeight: 800, marginBottom: 8 }}>Blood Group</label>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                      {BLOOD_GROUPS.map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setDonorGroup(g)}
+                          className="bc-tile"
+                          style={{
+                            padding: '10px 6px',
+                            borderRadius: 11,
+                            border: donorGroup === g ? '2px solid #0F766E' : '1px solid #E2E8F0',
+                            background: donorGroup === g ? '#ECFDF5' : '#F8FAFC',
+                            color: donorGroup === g ? '#065F46' : '#0F172A',
+                            fontWeight: 800,
+                            fontSize: 15,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {g}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12.5, fontWeight: 800, marginBottom: 5 }}>Your Name</label>
+                      <input type="text" placeholder="Full Name" value={donorName} onChange={(e) => setDonorName(e.target.value)} style={{ width: '100%', padding: '11px 12px', borderRadius: 10, border: '1px solid #CBD5E1', fontSize: 14, boxSizing: 'border-box' }} />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12.5, fontWeight: 800, marginBottom: 5 }}>City / Locality</label>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <input type="text" placeholder="e.g. Thane, Pune" value={donorCity} onChange={(e) => setDonorCity(e.target.value)} style={{ flex: 1, padding: '11px 12px', borderRadius: 10, border: '1px solid #CBD5E1', fontSize: 14, boxSizing: 'border-box' }} />
+                        <button type="button" onClick={handleUseGps} style={{ border: '1px solid #CBD5E1', background: '#fff', color: '#0F766E', borderRadius: 10, padding: '0 13px', fontWeight: 800, cursor: 'pointer' }}>GPS</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {!profile && (
+                    <div style={{ display: 'grid', gap: 8, background: '#F8FAFC', padding: 13, borderRadius: 12, border: '1px solid #E2E8F0' }}>
+                      <label style={{ display: 'flex', gap: 8, fontSize: 12.5, color: '#334155' }}>
+                        <input type="checkbox" checked={allowRequests} onChange={(e) => setAllowRequests(e.target.checked)} />
+                        <span>Send me nearby blood alerts on WhatsApp &amp; portal. My number is shared only if I reply <strong>I accept</strong>.</span>
+                      </label>
+                      <label style={{ display: 'flex', gap: 8, fontSize: 12.5, color: '#334155' }}>
+                        <input type="checkbox" checked={allowLocation} onChange={(e) => setAllowLocation(e.target.checked)} />
+                        <span>Store my approximate city/area (~100m rounded) for nearby matching.</span>
+                      </label>
+                    </div>
+                  )}
+
+                  <button type="submit" disabled={saving} className="bc-btn" style={{ border: 0, background: '#0F766E', color: '#fff', borderRadius: 12, padding: '13px 18px', fontWeight: 800, fontSize: 15, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                    {saving ? <Loader2 size={16} className="bc-spin" /> : <ShieldCheck size={16} />}
+                    <span>{profile ? 'Save Donor Profile' : 'Register as Blood Donor'}</span>
+                  </button>
+                </form>
               </section>
             )}
 
-            <section style={{ ...cardStyle, marginTop: 22 }}>
-              <SectionTitle icon={Clock3} title="Requests & Confirmed Matches" subtitle="Accepted matches show the Match ID, Donor ID, phone numbers, and WhatsApp chat links." />
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 20 }}>
-                <div>
-                  <h3 style={{ fontSize: 15, marginBottom: 10, color: '#0F172A' }}>Requests sent to me (Donor Inbox)</h3>
-                  {incoming.length === 0 ? <p style={{ fontSize: 13 }}>No incoming donor requests yet.</p> : (
-                    <div style={{ display: 'grid', gap: 10 }}>
-                      {incoming.map((request) => (
-                        <div key={request.requestId} style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 12 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontWeight: 800 }}>{request.requestCode || `BC-REQ-${request.requestId}`} · {request.bloodGroup} · {request.bloodComponent}</span>
-                            <span style={{ ...statusPillStyle(request.status), padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800 }}>{request.status}</span>
-                          </div>
-                          <div style={{ fontSize: 12, color: '#64748B', margin: '4px 0 6px' }}>{dateLabel(request.createdAt)}{request.distanceKm != null ? ` · ~${request.distanceKm} km` : ''}</div>
-                          {request.patientLocation && <div style={{ fontSize: 12, color: '#334155', marginBottom: 4 }}>Location: {request.patientLocation}</div>}
-                          {request.message && <div style={{ fontSize: 12, color: '#334155', marginBottom: 6 }}>Message: {request.message}</div>}
-                          {request.requesterPhone && (
-                            <div style={{ fontSize: 12.5, marginBottom: 8, color: '#065F46', display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <Phone size={13} /> Requester{request.requesterName ? ` (${request.requesterName})` : ''}: <strong>{request.requesterPhone}</strong>
-                            </div>
-                          )}
-                          {request.status === 'PENDING' ? (
-                            <>
-                              <label style={{ display: 'flex', gap: 8, fontSize: 11, marginBottom: 10, color: '#475569' }}>
-                                <input type="checkbox" defaultChecked id={'share-donor-' + request.requestId} /> Share my number when I accept
-                              </label>
-                              <div style={{ display: 'flex', gap: 8 }}>
-                                <button type="button" disabled={actionId === request.requestId} onClick={() => {
-                                  const input = document.getElementById('share-donor-' + request.requestId);
-                                  respondToRequest(request.requestId, 'ACCEPTED', Boolean(input?.checked));
-                                }} style={primaryButton}>I accept</button>
-                                <button type="button" disabled={actionId === request.requestId} onClick={() => respondToRequest(request.requestId, 'DECLINED', false)} style={secondaryButton}>Decline</button>
-                              </div>
-                            </>
-                          ) : request.whatsappUrl && (
-                            <a href={request.whatsappUrl} target="_blank" rel="noopener noreferrer" style={{ ...whatsappButton, padding: '8px 12px', fontSize: 12 }}>
-                              <WhatsAppIcon size={14} color="#ffffff" /> Chat on WhatsApp
-                            </a>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+            {/* ============================================================== */}
+            {/* TAB 3: REQUESTS INBOX                                          */}
+            {/* ============================================================== */}
+            {activeTab === 'requests' && (
+              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 20, padding: 22, boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)', display: 'grid', gap: 18 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <h2 style={{ margin: 0, fontSize: 19, fontWeight: 900, color: '#0F172A' }}>Requests &amp; Confirmed Contacts</h2>
+                  <button type="button" onClick={refreshRequests} style={{ border: '1px solid #CBD5E1', background: '#fff', borderRadius: 9, padding: '7px 12px', fontWeight: 700, fontSize: 12.5, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <RefreshCw size={13} /> Refresh
+                  </button>
                 </div>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <h3 style={{ fontSize: 15, marginBottom: 10, color: '#0F172A' }}>Requests I sent</h3>
-                    <button type="button" onClick={refreshRequests} style={{ ...secondaryButton, padding: '6px 9px', fontSize: 11 }}><RefreshCw size={13} /> Refresh</button>
-                  </div>
-                  {outgoing.length === 0 ? <p style={{ fontSize: 13 }}>You have not sent any requests yet.</p> : (
-                    <div style={{ display: 'grid', gap: 10 }}>
-                      {outgoing.map((request) => (
-                        <div key={request.requestId} style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 12 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontWeight: 800 }}>{request.requestCode || `BC-REQ-${request.requestId}`} · {request.bloodGroup} · {request.bloodComponent}</span>
-                            <span style={{ ...statusPillStyle(request.status), padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800 }}>{request.status}</span>
-                          </div>
-                          <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
-                            Donor ID: <strong>{request.donorCode || `BC-DON-${request.donorId}`}</strong>
-                            {request.donorName ? ` · ${request.donorName}` : ''}
-                            {request.donorCity ? ` · ${request.donorCity}` : ''}
-                          </div>
-                          {request.message && <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>Message: {request.message}</div>}
-                          {request.donorPhone && (
-                            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, background: '#F0FDF4', padding: '8px 10px', borderRadius: 8 }}>
-                              <span style={{ fontSize: 12.5, color: '#065F46' }}>
-                                <Phone size={13} style={{ verticalAlign: 'middle' }} /> Donor Phone: <strong>{request.donorPhone}</strong>
-                              </span>
-                              {request.whatsappUrl && (
-                                <a href={request.whatsappUrl} target="_blank" rel="noopener noreferrer" style={{ ...whatsappButton, padding: '6px 10px', fontSize: 12 }}>
-                                  <WhatsAppIcon size={14} color="#ffffff" /> Chat on WhatsApp
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 16 }}>
+                  <div>
+                    <h3 style={{ fontSize: 14.5, margin: '0 0 10px', color: '#0F172A' }}>Incoming (Sent to me)</h3>
+                    {incoming.length === 0 ? (
+                      <div style={{ padding: 18, borderRadius: 12, background: '#F8FAFC', color: '#64748B', fontSize: 13 }}>No incoming blood requests yet.</div>
+                    ) : (
+                      <div style={{ display: 'grid', gap: 10 }}>
+                        {incoming.map((req) => {
+                          const meta = statusMeta(req.status);
+                          return (
+                            <div key={req.requestId} style={{ border: '1px solid #E2E8F0', borderRadius: 13, padding: 13 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <strong style={{ fontSize: 14 }}>{req.requestCode} · {req.bloodGroup}</strong>
+                                <span style={{ background: meta.bg, color: meta.color, border: `1px solid ${meta.border}`, padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800 }}>
+                                  {meta.label}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 3 }}>{dateLabel(req.createdAt)}{req.distanceKm != null ? ` · ~${req.distanceKm} km` : ''}</div>
+                              {req.message && <div style={{ fontSize: 12.5, color: '#334155', marginTop: 6 }}>{req.message}</div>}
+                              {req.requesterPhone && <div style={{ fontSize: 13, color: '#065F46', fontWeight: 800, marginTop: 6 }}>Phone: {req.requesterPhone}</div>}
+                              {req.status === 'PENDING' ? (
+                                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                                  <button type="button" disabled={actionId === req.requestId} onClick={() => respondToRequest(req.requestId, 'ACCEPTED', true)} style={{ border: 0, background: '#0F766E', color: '#fff', borderRadius: 9, padding: '8px 13px', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>I accept</button>
+                                  <button type="button" disabled={actionId === req.requestId} onClick={() => respondToRequest(req.requestId, 'DECLINED', false)} style={{ border: '1px solid #CBD5E1', background: '#fff', borderRadius: 9, padding: '8px 13px', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>Decline</button>
+                                </div>
+                              ) : req.whatsappUrl && (
+                                <a href={req.whatsappUrl} target="_blank" rel="noopener noreferrer" style={{ marginTop: 9, background: '#16A34A', color: '#fff', textDecoration: 'none', borderRadius: 9, padding: '7px 12px', fontSize: 12.5, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                  <WhatsAppIcon size={13} color="#fff" /> Chat on WhatsApp
                                 </a>
                               )}
                             </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
 
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, padding: 14, marginTop: 18, borderRadius: 12, background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E' }}>
-              <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
-              <p style={{ margin: 0, fontSize: 12, color: '#92400E' }}>Blood groups entered by donors are self-reported until clinically verified. Donor availability is not medical clearance. A blood bank must screen the donor and confirm component eligibility, cross-match and stock before any transfusion.</p>
-            </div>
+                  <div>
+                    <h3 style={{ fontSize: 14.5, margin: '0 0 10px', color: '#0F172A' }}>Outgoing (Sent by me)</h3>
+                    {outgoing.length === 0 ? (
+                      <div style={{ padding: 18, borderRadius: 12, background: '#F8FAFC', color: '#64748B', fontSize: 13 }}>You haven&apos;t sent any blood requests yet.</div>
+                    ) : (
+                      <div style={{ display: 'grid', gap: 10 }}>
+                        {outgoing.map((req) => {
+                          const meta = statusMeta(req.status);
+                          return (
+                            <div key={req.requestId} style={{ border: '1px solid #E2E8F0', borderRadius: 13, padding: 13 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <strong style={{ fontSize: 14 }}>{req.requestCode} · {req.donorCode}</strong>
+                                <span style={{ background: meta.bg, color: meta.color, border: `1px solid ${meta.border}`, padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800 }}>
+                                  {meta.label}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 3 }}>{req.bloodGroup} · {req.bloodComponent}</div>
+                              {req.message && <div style={{ fontSize: 12.5, color: '#334155', marginTop: 6 }}>{req.message}</div>}
+                              {req.donorPhone && (
+                                <div style={{ marginTop: 9, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ECFDF5', border: '1px solid #A7F3D0', padding: '8px 10px', borderRadius: 10 }}>
+                                  <strong style={{ fontSize: 13, color: '#065F46' }}>{req.donorPhone}</strong>
+                                  {req.whatsappUrl && (
+                                    <a href={req.whatsappUrl} target="_blank" rel="noopener noreferrer" style={{ background: '#16A34A', color: '#fff', textDecoration: 'none', borderRadius: 8, padding: '6px 10px', fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                      <WhatsAppIcon size={13} color="#fff" /> Chat
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
           </>
         )}
       </main>

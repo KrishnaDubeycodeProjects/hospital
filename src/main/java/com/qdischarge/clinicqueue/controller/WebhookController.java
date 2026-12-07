@@ -18,8 +18,8 @@ import com.qdischarge.clinicqueue.dto.WaListRow;
 import com.qdischarge.clinicqueue.dto.WaListSection;
 import com.qdischarge.clinicqueue.geo.GeoDistanceService;
 import com.qdischarge.clinicqueue.service.AccessService;
+import com.qdischarge.clinicqueue.service.BloodBankDirectoryService;
 import com.qdischarge.clinicqueue.service.BloodConnectService;
-import com.qdischarge.clinicqueue.service.EkaCareBloodBankService;
 import com.qdischarge.clinicqueue.service.HospitalService;
 import com.qdischarge.clinicqueue.service.QueueManagerService;
 import com.qdischarge.clinicqueue.service.WhatsAppService;
@@ -60,7 +60,7 @@ public class WebhookController {
     private final com.qdischarge.clinicqueue.service.WebhookDeduplicationService webhookDeduplicationService;
     private final com.qdischarge.clinicqueue.service.TestEnvironmentService testEnvironmentService;
     private final BloodConnectService bloodConnectService;
-    private final EkaCareBloodBankService ekaCareBloodBankService;
+    private final BloodBankDirectoryService bloodBankDirectoryService;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
     public WebhookController(
@@ -98,7 +98,7 @@ public class WebhookController {
             com.qdischarge.clinicqueue.service.WebhookDeduplicationService webhookDeduplicationService,
             com.qdischarge.clinicqueue.service.TestEnvironmentService testEnvironmentService,
             BloodConnectService bloodConnectService,
-            EkaCareBloodBankService ekaCareBloodBankService) {
+            BloodBankDirectoryService bloodBankDirectoryService) {
         this.queueManagerService = queueManagerService;
         this.hospitalService = hospitalService;
         this.geoDistanceService = geoDistanceService;
@@ -113,7 +113,7 @@ public class WebhookController {
         this.webhookDeduplicationService = webhookDeduplicationService;
         this.testEnvironmentService = testEnvironmentService;
         this.bloodConnectService = bloodConnectService;
-        this.ekaCareBloodBankService = ekaCareBloodBankService;
+        this.bloodBankDirectoryService = bloodBankDirectoryService;
     }
 
     private static final Pattern REVOKE_COMMAND = Pattern.compile("^revoke\\s+(\\d+)$", Pattern.CASE_INSENSITIVE);
@@ -2018,6 +2018,8 @@ public class WebhookController {
             String component = ctxString(ctx, "component");
             Double lat = ctxDouble(ctx, "lat");
             Double lon = ctxDouble(ctx, "lon");
+            Double rad = ctxDouble(ctx, "radiusKm");
+            double effectiveRadius = rad != null ? rad : 10.0;
             String locLabel = ctxString(ctx, "locationLabel");
             if (bloodGroup == null || component == null || lat == null || lon == null) {
                 sendBloodConnectHome(fromPhone, lang);
@@ -2025,7 +2027,7 @@ public class WebhookController {
             }
             BloodConnectService.AccountPrefill prefill = bloodConnectService.getAccountPrefill(fromPhone);
             List<BloodConnectService.NotifySummary> notified = bloodConnectService.searchAndNotifyNearest(
-                    fromPhone, bloodGroup, component, lat, lon, 25.0, 3, true,
+                    fromPhone, bloodGroup, component, lat, lon, effectiveRadius, 3, true,
                     prefill.name(), locLabel != null ? locLabel : prefill.city(),
                     "URGENT", "Urgent " + bloodGroup + " (" + component + ") needed near " + (locLabel != null ? locLabel : "patient location"));
             waSessionService.clearBloodContext(fromPhone);
@@ -2145,14 +2147,26 @@ public class WebhookController {
                 whatsAppService.sendWhatsAppMessage(fromPhone, "📍 Please share a WhatsApp Location pin, 6-digit PIN code, or city name (e.g. Mumbai, Pune, Delhi), or type *here*.");
                 return true;
             }
-            executeBloodSearchAndReply(fromPhone, lang, coords);
+            executeBloodSearchAndReply(fromPhone, lang, coords, 10.0);
             return true;
+        }
+
+        if (buttonId != null && (buttonId.equals("btn_bc_radius_1") || buttonId.equals("btn_bc_radius_10") || buttonId.equals("btn_bc_radius_100"))) {
+            Map<String, Object> ctx = readBloodContextMap(fromPhone);
+            Double lat = ctxDouble(ctx, "lat");
+            Double lon = ctxDouble(ctx, "lon");
+            String locLabel = ctxString(ctx, "locationLabel");
+            double nextRadius = buttonId.endsWith("_100") ? 100.0 : (buttonId.endsWith("_1") ? 1.0 : 10.0);
+            if (lat != null && lon != null) {
+                executeBloodSearchAndReply(fromPhone, lang, new BloodCoords(lat, lon, locLabel != null ? locLabel : "Selected Area"), nextRadius);
+                return true;
+            }
         }
 
         return false;
     }
 
-    private void executeBloodSearchAndReply(String fromPhone, Lang lang, BloodCoords coords) {
+    private void executeBloodSearchAndReply(String fromPhone, Lang lang, BloodCoords coords, double radiusKm) {
         Map<String, Object> ctx = new LinkedHashMap<>(readBloodContextMap(fromPhone));
         String bloodGroup = ctxString(ctx, "bloodGroup");
         String component = ctxString(ctx, "component");
@@ -2162,29 +2176,33 @@ public class WebhookController {
         ctx.put("lat", coords.lat());
         ctx.put("lon", coords.lon());
         ctx.put("locationLabel", coords.label());
+        ctx.put("radiusKm", radiusKm);
         saveBloodContextMap(fromPhone, ctx);
         waSessionService.setStage(fromPhone, "bc_search_results");
 
         List<BloodConnectService.DonorMatch> matches = bloodConnectService.findNearbyDonors(
-                fromPhone, bloodGroup, coords.lat(), coords.lon(), 25.0);
-        EkaCareBloodBankService.UhiSearchResult uhi = ekaCareBloodBankService != null
-                ? ekaCareBloodBankService.startLocationSearch(bloodGroup, component, coords.lat(), coords.lon(), 25.0)
-                : null;
+                fromPhone, bloodGroup, coords.lat(), coords.lon(), radiusKm);
+        List<BloodBankDirectoryService.BloodBankMatch> banks = bloodBankDirectoryService != null
+                ? bloodBankDirectoryService.findNearby(coords.lat(), coords.lon(), radiusKm, component, coords.label())
+                : List.of();
 
         String portalUrl = buildAuthWebviewUrl("/blood-connect", fromPhone, Map.of(
                 "bloodGroup", bloodGroup,
                 "component", component,
                 "lat", String.valueOf(coords.lat()),
-                "lon", String.valueOf(coords.lon())
+                "lon", String.valueOf(coords.lon()),
+                "radiusKm", String.valueOf((int) radiusKm)
         ));
 
         StringBuilder sb = new StringBuilder();
-        sb.append("🩸 *").append(bloodGroup).append(" (").append(component).append(") near ").append(coords.label()).append("*\n\n");
+        sb.append("🩸 *").append(bloodGroup).append(" (").append(component).append(") · Within ").append((int) radiusKm).append(" km of ").append(coords.label()).append("*\n\n");
+
+        sb.append("👥 *Nearby People (Donors):* ");
         if (matches.isEmpty()) {
-            sb.append("• Local Community Donors: None active within 25 km right now.\n");
+            sb.append("None active within ").append((int) radiusKm).append(" km.\n");
         } else {
-            sb.append("• *Nearest Verified/Registered Donors (").append(matches.size()).append("):*\n");
-            int limit = Math.min(matches.size(), 5);
+            sb.append(matches.size()).append(" found\n");
+            int limit = Math.min(matches.size(), 4);
             for (int i = 0; i < limit; i++) {
                 BloodConnectService.DonorMatch m = matches.get(i);
                 sb.append("  ").append(i + 1).append(". *").append(m.donorCode()).append("* (~").append(m.distanceKm()).append(" km)");
@@ -2193,32 +2211,48 @@ public class WebhookController {
             }
         }
 
-        if (uhi != null) {
-            sb.append("\n🏥 *UHI / eka.care Blood Banks:* ").append(uhi.status());
-            if (uhi.catalog() != null && uhi.catalog().path("providers").isArray() && !uhi.catalog().path("providers").isEmpty()) {
-                int count = Math.min(uhi.catalog().path("providers").size(), 3);
-                for (int i = 0; i < count; i++) {
-                    String name = uhi.catalog().path("providers").get(i).path("descriptor").path("name").asText("Blood Bank");
-                    sb.append("\n  • ").append(name);
-                }
+        sb.append("\n🏥 *Verified Blood Banks:* ");
+        if (banks.isEmpty()) {
+            sb.append("None within ").append((int) radiusKm).append(" km.\n");
+        } else {
+            sb.append(banks.size()).append(" found\n");
+            int bLimit = Math.min(banks.size(), 4);
+            for (int i = 0; i < bLimit; i++) {
+                BloodBankDirectoryService.BloodBankMatch b = banks.get(i);
+                sb.append("  • *").append(b.name()).append("*");
+                if (b.distanceKm() != null) sb.append(" (").append(b.distanceKm()).append(" km)");
+                if (b.phone() != null && !b.phone().isBlank()) sb.append(" · 📞 ").append(b.phone());
+                sb.append("\n");
             }
-            sb.append("\n");
         }
 
-        sb.append("\n🔗 *Open Web Portal:*\n").append(portalUrl);
+        sb.append("\n🔗 *Simple Search & Request Portal:*\n").append(portalUrl);
         if (!matches.isEmpty()) {
-            sb.append("\n\nTap *🚨 Notify Nearest* to send immediate WhatsApp requests with an *I accept* button & portal link to the nearest ").append(Math.min(matches.size(), 3)).append(" donor(s).");
+            sb.append("\n\nTap *🚨 Notify People* to send immediate WhatsApp requests with an *I accept* button.");
         }
 
-        List<WaButton> buttons = !matches.isEmpty()
-                ? List.of(
-                        new WaButton("btn_bc_notify_nearest", "🚨 Notify Nearest"),
-                        new WaButton("btn_bc_menu", "🩸 Blood Connect"),
-                        new WaButton("btn_main_menu", "🏠 Main Menu"))
-                : List.of(
-                        new WaButton("btn_bc_register_start", "🩸 Register Donor"),
-                        new WaButton("btn_bc_search_start", "🔍 Retry Search"),
-                        new WaButton("btn_main_menu", "🏠 Main Menu"));
+        List<WaButton> buttons;
+        if (!matches.isEmpty()) {
+            buttons = radiusKm < 100.0
+                    ? List.of(
+                            new WaButton("btn_bc_notify_nearest", "🚨 Notify People"),
+                            new WaButton("btn_bc_radius_100", "📏 Search 100 km"),
+                            new WaButton("btn_main_menu", "🏠 Main Menu"))
+                    : List.of(
+                            new WaButton("btn_bc_notify_nearest", "🚨 Notify People"),
+                            new WaButton("btn_bc_menu", "🩸 Blood Connect"),
+                            new WaButton("btn_main_menu", "🏠 Main Menu"));
+        } else {
+            buttons = radiusKm < 100.0
+                    ? List.of(
+                            new WaButton("btn_bc_radius_100", "📏 Try 100 km"),
+                            new WaButton("btn_bc_register_start", "🩸 Register Donor"),
+                            new WaButton("btn_main_menu", "🏠 Main Menu"))
+                    : List.of(
+                            new WaButton("btn_bc_register_start", "🩸 Register Donor"),
+                            new WaButton("btn_bc_search_start", "🔍 Retry Search"),
+                            new WaButton("btn_main_menu", "🏠 Main Menu"));
+        }
         whatsAppService.sendButtonsMessage(fromPhone, "🩸 BLOOD CONNECT RESULTS", sb.toString(), buttons, appProperties.getClinicName());
     }
 
@@ -2293,6 +2327,12 @@ public class WebhookController {
     private BloodCoords resolveBloodCoordinates(String fromPhone, Double lat, Double lon, String cleanMessage, String rawMessage) {
         if (lat != null && lon != null) {
             return new BloodCoords(lat, lon, "Shared GPS Location");
+        }
+        if (bloodBankDirectoryService != null && rawMessage != null && !rawMessage.isBlank()) {
+            var area = bloodBankDirectoryService.resolveAreaCoordinates(rawMessage);
+            if (area.isPresent()) {
+                return new BloodCoords(area.get().latitude(), area.get().longitude(), area.get().label());
+            }
         }
         SetLocationRequest base = resolveIncomingLocation(lat, lon, cleanMessage);
         if (base != null && base.latitude() != null && base.longitude() != null) {

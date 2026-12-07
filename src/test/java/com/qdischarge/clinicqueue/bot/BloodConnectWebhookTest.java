@@ -25,7 +25,7 @@ class BloodConnectWebhookTest {
     private WaSessionService waSessionService;
     private FamilyUnitService familyUnitService;
     private BloodConnectService bloodConnectService;
-    private EkaCareBloodBankService ekaCareBloodBankService;
+    private BloodBankDirectoryService bloodBankDirectoryService;
     private WebhookController webhookController;
     private ObjectMapper objectMapper;
 
@@ -49,7 +49,7 @@ class BloodConnectWebhookTest {
         when(webhookDeduplicationService.isDuplicate(anyString())).thenReturn(false);
         var testEnvironmentService = mock(TestEnvironmentService.class);
         bloodConnectService = mock(BloodConnectService.class);
-        ekaCareBloodBankService = mock(EkaCareBloodBankService.class);
+        bloodBankDirectoryService = new BloodBankDirectoryService();
         objectMapper = new ObjectMapper();
 
         webhookController = new WebhookController(
@@ -57,7 +57,7 @@ class BloodConnectWebhookTest {
                 whatsAppService, appProperties, waSessionService, botMessages,
                 accessService, familyUnitService, jwtService, patientDocumentService,
                 webhookDeduplicationService, testEnvironmentService,
-                bloodConnectService, ekaCareBloodBankService
+                bloodConnectService, bloodBankDirectoryService
         );
     }
 
@@ -127,13 +127,11 @@ class BloodConnectWebhookTest {
         when(waSessionService.getBloodContext(phone)).thenAnswer(inv -> bloodCtx.get());
         when(bloodConnectService.getAccountPrefill(phone)).thenReturn(
                 new BloodConnectService.AccountPrefill(false, phone, "Anita", "Mumbai", 19.076, 72.877, null));
-        when(bloodConnectService.findNearbyDonors(phone, "O+", 19.076, 72.877, 25.0))
+        when(bloodConnectService.findNearbyDonors(phone, "O+", 19.076, 72.877, 10.0))
                 .thenReturn(List.of(new BloodConnectService.DonorMatch(
                         7L, "BC-DON-7", "O+", 1.4, "SELF_REPORTED", "2026-12-08T00:00:00Z", "Ramesh", "Thane")));
-        when(ekaCareBloodBankService.startLocationSearch("O+", "Whole Blood", 19.076, 72.877, 25.0))
-                .thenReturn(new EkaCareBloodBankService.UhiSearchResult("NOT_CONFIGURED", null, null, null, null));
         when(bloodConnectService.searchAndNotifyNearest(
-                eq(phone), eq("O+"), eq("Whole Blood"), eq(19.076), eq(72.877), eq(25.0),
+                eq(phone), eq("O+"), eq("Whole Blood"), eq(19.076), eq(72.877), eq(10.0),
                 eq(3), eq(true), eq("Anita"), anyString(), eq("URGENT"), anyString()))
                 .thenReturn(List.of(new BloodConnectService.NotifySummary(
                         33L, "BC-REQ-33", 7L, "BC-DON-7", "Ramesh", "Thane", 1.4, true, "PENDING")));
@@ -155,7 +153,7 @@ class BloodConnectWebhookTest {
 
         webhookController.receive(buttonWebhook(phone, "btn_bc_notify_nearest", "🚨 Notify Nearest"));
         verify(bloodConnectService).searchAndNotifyNearest(
-                eq(phone), eq("O+"), eq("Whole Blood"), eq(19.076), eq(72.877), eq(25.0),
+                eq(phone), eq("O+"), eq("Whole Blood"), eq(19.076), eq(72.877), eq(10.0),
                 eq(3), eq(true), eq("Anita"), anyString(), eq("URGENT"), anyString());
         verify(whatsAppService).sendWhatsAppMessage(eq(phone), contains("BC-REQ-33"));
     }

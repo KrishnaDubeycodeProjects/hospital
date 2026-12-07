@@ -1,5 +1,7 @@
 package com.qdischarge.clinicqueue.service;
 
+import com.qdischarge.clinicqueue.bot.Lang;
+import com.qdischarge.clinicqueue.bot.WaSessionService;
 import com.qdischarge.clinicqueue.config.AppProperties;
 import com.qdischarge.clinicqueue.dto.FamilyUnitDto;
 import com.qdischarge.clinicqueue.dto.WaButton;
@@ -36,6 +38,8 @@ public class BloodConnectService {
     private final AppProperties appProperties;
     private final JwtService jwtService;
     private final FamilyUnitService familyUnitService;
+    private final TwilioStudioCallService twilioStudioCallService;
+    private final WaSessionService waSessionService;
 
     @Autowired
     public BloodConnectService(
@@ -43,16 +47,29 @@ public class BloodConnectService {
             WhatsAppService whatsAppService,
             AppProperties appProperties,
             JwtService jwtService,
-            FamilyUnitService familyUnitService) {
+            FamilyUnitService familyUnitService,
+            TwilioStudioCallService twilioStudioCallService,
+            WaSessionService waSessionService) {
         this.jdbc = jdbc;
         this.whatsAppService = whatsAppService;
         this.appProperties = appProperties;
         this.jwtService = jwtService;
         this.familyUnitService = familyUnitService;
+        this.twilioStudioCallService = twilioStudioCallService;
+        this.waSessionService = waSessionService;
+    }
+
+    public BloodConnectService(
+            JdbcTemplate jdbc,
+            WhatsAppService whatsAppService,
+            AppProperties appProperties,
+            JwtService jwtService,
+            FamilyUnitService familyUnitService) {
+        this(jdbc, whatsAppService, appProperties, jwtService, familyUnitService, null, null);
     }
 
     public BloodConnectService(JdbcTemplate jdbc) {
-        this(jdbc, null, null, null, null);
+        this(jdbc, null, null, null, null, null, null);
     }
 
     public record DonorProfile(
@@ -310,7 +327,7 @@ public class BloodConnectService {
         String requesterPhone = normalizePhone(rawRequesterPhone);
         String bloodGroup = normalizeBloodGroup(rawBloodGroup);
         if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180
-                || radiusKm < 1 || radiusKm > 100) {
+                || radiusKm < 1 || radiusKm > 250) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Search location or radius is invalid.");
         }
 
@@ -710,6 +727,11 @@ public class BloodConnectService {
         String portalUrl = buildPortalUrl("/blood-connect", donorPhone, Map.of("requestId", String.valueOf(requestId)));
 
         if ("ACCEPTED".equals(normalizedStatus)) {
+            triggerDonorAcceptedCall(
+                    reqCode, bloodGroup, bloodComponent,
+                    requesterPhone, requesterName, donorName, patientLocation,
+                    consentToShare && shareReq
+            );
             sendAcceptanceHandoffMessages(
                     requestId, reqCode, donorCode, bloodGroup, bloodComponent,
                     requesterPhone, donorPhone, requesterName, donorName, patientLocation,
@@ -838,6 +860,36 @@ public class BloodConnectService {
             whatsAppService.sendWhatsAppMessage(donorPhone, donMsg.toString());
         } catch (Exception e) {
             log.warn("Failed to send Blood Connect acceptance handoff WhatsApp messages for {}: {}", requestCode, e.getMessage());
+        }
+    }
+
+    private void triggerDonorAcceptedCall(
+            String requestCode,
+            String bloodGroup,
+            String bloodComponent,
+            String requesterPhone,
+            String requesterName,
+            String donorName,
+            String patientLocation,
+            boolean donorSharedContact) {
+        if (twilioStudioCallService == null || requesterPhone == null || requesterPhone.isBlank()) {
+            return;
+        }
+        try {
+            Lang lang = Lang.EN;
+            if (waSessionService != null) {
+                WaSessionService.WaSession session = waSessionService.get(requesterPhone);
+                if (session != null && session.language() != null) {
+                    lang = session.language();
+                }
+            }
+            twilioStudioCallService.triggerBloodDonorAcceptedCall(
+                    requesterPhone, requesterName, donorName, bloodGroup, bloodComponent,
+                    requestCode, donorSharedContact, patientLocation, lang);
+            log.info("📞 Blood Connect donor-accepted Twilio voice call triggered for requester {} (request {})",
+                    requesterPhone, requestCode);
+        } catch (Exception e) {
+            log.warn("Failed to trigger Blood Connect Twilio voice call for {}: {}", requestCode, e.getMessage());
         }
     }
 

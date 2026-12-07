@@ -1,5 +1,7 @@
 package com.qdischarge.clinicqueue.service;
 
+import com.qdischarge.clinicqueue.bot.Lang;
+import com.qdischarge.clinicqueue.bot.WaSessionService;
 import com.qdischarge.clinicqueue.config.AppProperties;
 import com.qdischarge.clinicqueue.dto.FamilyUnitDto;
 import com.qdischarge.clinicqueue.dto.WaButton;
@@ -28,6 +30,8 @@ class BloodConnectServiceTest {
     private AppProperties appProperties;
     private JwtService jwtService;
     private FamilyUnitService familyUnitService;
+    private TwilioStudioCallService twilioStudioCallService;
+    private WaSessionService waSessionService;
     private BloodConnectService service;
 
     @BeforeEach
@@ -40,7 +44,11 @@ class BloodConnectServiceTest {
         jwtService = mock(JwtService.class);
         when(jwtService.generatePatientToken(anyString())).thenAnswer(inv -> "jwt-" + inv.getArgument(0));
         familyUnitService = mock(FamilyUnitService.class);
-        service = new BloodConnectService(jdbc, whatsAppService, appProperties, jwtService, familyUnitService);
+        twilioStudioCallService = mock(TwilioStudioCallService.class);
+        waSessionService = mock(WaSessionService.class);
+        service = new BloodConnectService(
+                jdbc, whatsAppService, appProperties, jwtService, familyUnitService,
+                twilioStudioCallService, waSessionService);
     }
 
     @Test
@@ -147,6 +155,43 @@ class BloodConnectServiceTest {
         verify(whatsAppService).sendWhatsAppMessage(eq("+919111111111"), argThat(msg ->
                 msg.contains("BC-REQ-15") && msg.contains("+919222222222")
                         && msg.contains("https://wa.me/919222222222")));
+        verify(twilioStudioCallService).triggerBloodDonorAcceptedCall(
+                eq("+919222222222"),
+                eq("Anita"),
+                eq("Ramesh"),
+                eq("B+"),
+                eq("Whole Blood"),
+                eq("BC-REQ-15"),
+                eq(true),
+                eq("Ward 4, District Hospital"),
+                eq(Lang.EN));
+    }
+
+    @Test
+    void respondToRequestDeclinedDoesNotTriggerTwilioCall() {
+        when(jdbc.update(contains("UPDATE blood_donor_contact_requests r"), eq("DECLINED"), eq(false), eq("+919111111111"), eq(15L)))
+                .thenReturn(1);
+        when(jdbc.queryForList(contains("FROM blood_donor_contact_requests r"), eq(15L))).thenReturn(List.of(Map.ofEntries(
+                Map.entry("id", 15L),
+                Map.entry("request_code", "BC-REQ-15"),
+                Map.entry("donor_id", 7L),
+                Map.entry("requester_phone", "+919222222222"),
+                Map.entry("blood_component", "Whole Blood"),
+                Map.entry("share_requester_contact", true),
+                Map.entry("share_contact", false),
+                Map.entry("requester_name", "Anita"),
+                Map.entry("patient_location", "Ward 4, District Hospital"),
+                Map.entry("donor_code", "BC-DON-7"),
+                Map.entry("donor_phone", "+919111111111"),
+                Map.entry("blood_group", "B+"),
+                Map.entry("donor_name", "Ramesh"),
+                Map.entry("donor_city", "Thane")
+        )));
+
+        var handoff = service.respondToRequest("9111111111", 15L, "DECLINED", false);
+
+        assertEquals("DECLINED", handoff.status());
+        verifyNoInteractions(twilioStudioCallService);
     }
 
     @Test

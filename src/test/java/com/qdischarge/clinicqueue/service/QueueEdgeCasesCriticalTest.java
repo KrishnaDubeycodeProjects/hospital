@@ -79,7 +79,7 @@ class QueueEdgeCasesCriticalTest {
 
         counterAssignmentService = new CounterAssignmentService(
                 jdbc, queueManagerService, hospitalDepartmentService,
-                whatsAppService, botMessages, waSessionService);
+                whatsAppService, botMessages, waSessionService, twilioStudioCallService, hospitalService);
     }
 
     /**
@@ -289,6 +289,10 @@ class QueueEdgeCasesCriticalTest {
         assertTrue(message.contains("NOW SERVING - IT'S YOUR TURN"));
         assertTrue(message.contains("Counter 1"));
         assertTrue(message.contains("AF-CA02"));
+
+        verify(twilioStudioCallService).triggerNowServingCall(
+                eq("+919876500042"), eq("Meera Sen"), eq("AF-CA02"),
+                eq(1), eq("Cardiology"), eq("City Care Hospital"), eq(Lang.EN));
     }
 
     /**
@@ -471,6 +475,10 @@ class QueueEdgeCasesCriticalTest {
         System.out.println("CAPTURED BUFFER MSG:\n" + msg);
         assertTrue(msg.contains("YOUR TURN HAS ARRIVED — BUFFER ACTIVE"));
         assertTrue(msg.contains("AF-DM01"));
+
+        verify(twilioStudioCallService).triggerTurnArrivedCall(
+                eq("+919876543221"), eq("Rahul Sen"), eq("AF-DM01"),
+                eq("Dermatology"), eq("City Care Hospital"), anyInt(), eq(Lang.EN));
 
         // Candidate 2 served
         assertNotNull(claimed);
