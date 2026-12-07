@@ -29,10 +29,10 @@ function readSavedLanguage() {
 }
 
 /**
- * Home page. Written for first-time, low-literacy patients:
- *  - three big actions first (book · check my token · WhatsApp), each with a Hindi line
- *  - a 3-step "how it works" so the token idea is clear without reading paragraphs
- *  - staff / health-worker tools kept small and separate at the bottom
+ * Home page for first-time patients:
+ *  - English and Hindi copy for the primary patient actions
+ *  - a language choice that is saved on the device
+ *  - a short three-step guide and separate staff / health-worker tools
  */
 export default function Landing() {
   const navigate = useNavigate();
