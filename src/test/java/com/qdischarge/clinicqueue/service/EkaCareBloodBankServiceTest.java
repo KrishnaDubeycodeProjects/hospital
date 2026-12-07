@@ -82,12 +82,13 @@ class EkaCareBloodBankServiceTest {
         JsonNode startBody = mapper.readTree("{\"request_id\":\"req-pending\"}");
         when(ekaCare.sendRequest(eq(HttpMethod.POST), eq("/abdm/uhi/v1/blood-bank/search"), any(), isNull()))
                 .thenReturn(new EkaCareAbdmService.AbdmResult(true, 202, startBody, null));
+        JsonNode pendingBody = mapper.readTree("{\"status\":\"PENDING\"}");
         when(ekaCare.sendRequest(eq(HttpMethod.GET), eq("/abdm/uhi/v1/blood-bank/search/req-pending"), isNull(), isNull()))
-                .thenReturn(new EkaCareAbdmService.AbdmResult(false, 404, null, "not ready"));
+                .thenReturn(new EkaCareAbdmService.AbdmResult(true, 200, pendingBody, null));
 
         var result = service.startLocationSearch("A+", "PRBC", 19.076, 72.877, 5);
 
-        assertEquals("PROCESSING", result.status());
+        assertEquals("PENDING", result.status());
         assertEquals("req-pending", result.requestId());
         assertNull(result.catalog());
     }

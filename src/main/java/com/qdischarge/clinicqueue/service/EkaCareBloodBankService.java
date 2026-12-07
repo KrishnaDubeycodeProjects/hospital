@@ -48,7 +48,7 @@ public class EkaCareBloodBankService {
 
         EkaCareAbdmService.AbdmResult started = ekaCare.sendRequest(HttpMethod.POST, SEARCH_PATH, payload, null);
         if (!started.success()) {
-            return new UhiSearchResult("UNAVAILABLE", null, null, null,
+            return new UhiSearchResult("UNAVAILABLE", null, null, extractErrorCode(started.error()),
                     "EkaCare blood-bank discovery is temporarily unavailable.");
         }
 
@@ -75,8 +75,8 @@ public class EkaCareBloodBankService {
                 HttpMethod.GET, SEARCH_PATH + "/" + encodedId, null, null);
 
         if (!fetched.success()) {
-            return new UhiSearchResult("PROCESSING", requestId, null, null,
-                    "EkaCare has not returned the blood-bank results yet. Try refreshing the results.");
+            return new UhiSearchResult("UNAVAILABLE", requestId, null, extractErrorCode(fetched.error()),
+                    "EkaCare could not return the blood-bank results. Please retry the search.");
         }
 
         JsonNode body = asJson(fetched.data());
@@ -95,6 +95,15 @@ public class EkaCareBloodBankService {
                 : "EkaCare search status: " + status + ".";
 
         return new UhiSearchResult(status.toUpperCase(), requestId, catalog, errorCode, message);
+    }
+
+    private String extractErrorCode(String errorBody) {
+        if (errorBody == null || errorBody.isBlank()) return null;
+        try {
+            return firstText(objectMapper.readTree(errorBody), "/code", "/error_code", "/data/error_code");
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private boolean isConfigured() {
