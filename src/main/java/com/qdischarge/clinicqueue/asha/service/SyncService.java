@@ -97,6 +97,25 @@ public class SyncService {
 
     public void ensureSyncSchema() {
         if (syncSchemaReady.get()) return;
+        try {
+            // Fast lock-free readiness check avoids 30+ redundant DDL locks on cold AWS Lambda containers.
+            Integer readyCount = jdbcTemplate.getJdbcTemplate().queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.columns " +
+                    "WHERE table_schema = 'clinicqueue' AND (" +
+                    "  (table_name = 'family_units' AND column_name IN ('client_uuid', 'flat_unit_number', 'toilet_type', 'water_source', 'ration_card_number')) OR " +
+                    "  (table_name = 'family_members' AND column_name IN ('client_uuid', 'lmp_date', 'is_hrp', 'pregnancy_care')) OR " +
+                    "  (table_name = 'follow_up_tasks' AND column_name = 'family_member_id' AND is_nullable = 'YES') OR " +
+                    "  (table_name = 'visit_logs' AND column_name = 'offline_id') OR " +
+                    "  (table_name = 'worker_attendance' AND column_name = 'attendance_date')" +
+                    ")",
+                    Integer.class);
+            if (readyCount != null && readyCount >= 12) {
+                syncSchemaReady.set(true);
+                return;
+            }
+        } catch (Exception ignored) {
+            // Mocked JdbcTemplate or embedded DB falls through to idempotent DDL below.
+        }
         String[] ddl = {
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS client_uuid VARCHAR(64)",
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_name VARCHAR(100)",

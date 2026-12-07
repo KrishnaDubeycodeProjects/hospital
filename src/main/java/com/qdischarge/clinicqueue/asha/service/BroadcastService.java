@@ -52,6 +52,22 @@ public class BroadcastService {
 
     public void ensureSchema() {
         if (schemaReady.get()) return;
+        try {
+            Integer readyCount = jdbc.getJdbcTemplate().queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.columns " +
+                    "WHERE table_schema = 'clinicqueue' AND (" +
+                    "  (table_name = 'nhm_broadcasts' AND column_name IN ('initiative_type', 'target_buildings', 'assigned_ashas', 'audio_duration_sec')) OR " +
+                    "  (table_name = 'nhm_broadcast_acks' AND column_name = 'done_at') OR " +
+                    "  (table_name = 'nhm_broadcast_audio' AND column_name = 'audio_data')" +
+                    ")",
+                    Integer.class);
+            if (readyCount != null && readyCount >= 6) {
+                schemaReady.set(true);
+                return;
+            }
+        } catch (Exception ignored) {
+            // Mocked JdbcTemplate or embedded DB falls through to idempotent DDL below.
+        }
         String[] ddl = {
             "CREATE TABLE IF NOT EXISTS clinicqueue.nhm_broadcasts (" +
                 "id SERIAL PRIMARY KEY, sender_phone VARCHAR(50) NOT NULL, sender_role VARCHAR(10) NOT NULL, " +
