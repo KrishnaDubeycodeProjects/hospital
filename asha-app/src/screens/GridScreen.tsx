@@ -37,7 +37,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
   // Sub-filter options per category
   const subFilterOptions: Record<MainCategory, { key: string; labelEn: string; labelMr: string }[]> = {
     All: [
-      { key: 'all', labelEn: 'All 24 Families', labelMr: 'सर्व 24 कुटुंबे' },
+      { key: 'all', labelEn: 'All Families', labelMr: 'सर्व कुटुंबे' },
       { key: 'due7', labelEn: 'Urgent (High Priority)', labelMr: 'तातडीचे (उच्च प्राधान्य)' },
       { key: 'due15', labelEn: 'Moderate (Review / ANC)', labelMr: 'मध्यम (आढावा / ANC)' },
       { key: 'due30', labelEn: 'Routine Check-up', labelMr: 'नियमित तपासणी' },
@@ -153,11 +153,11 @@ export const GridScreen: React.FC<GridScreenProps> = ({
     return true;
   };
 
-  // Map 24 households to interactive grid dots (strictly houses 1 to 24)
+  // Map all households to interactive hierarchical heatmap dots (no fixed 24-house cap)
   const gridDots: HouseholdDot[] = families
     .filter((fam) => {
       const num = Number(fam.houseNumber) || fam.sequentialNumber;
-      return num >= 1 && num <= 24;
+      return num >= 1;
     })
     .sort((a, b) => (Number(a.houseNumber) || a.sequentialNumber) - (Number(b.houseNumber) || b.sequentialNumber))
     .map((fam) => {
@@ -181,6 +181,10 @@ export const GridScreen: React.FC<GridScreenProps> = ({
         familyUnitId: fam.id,
         primaryPhone: fam.primaryPhone || '',
         villageName: fam.villageName || tr('Chandpur Village', 'चांदपूर गाव'),
+        buildingName: fam.buildingName,
+        wing: fam.wing,
+        floor: fam.floor,
+        flatUnitNumber: fam.flatUnitNumber,
         membersList: famMembers.map((m) => ({
           id: m.id,
           name: m.name,

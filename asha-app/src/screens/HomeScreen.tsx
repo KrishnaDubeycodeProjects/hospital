@@ -62,12 +62,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [otherCategory, setOtherCategory] = useState<'fp' | 'pnc' | 'adolescent'>('fp');
   const [allRegisterFilter, setAllRegisterFilter] = useState<'all' | 'pregnancy' | 'child' | 'other'>('all');
 
-  // Map local storage families to HouseholdDot items for the Suchi Grid
-  // Strictly constrain to the official 24-village houses (01 to 24)
+  // Map local storage families to HouseholdDot items for the hierarchical heatmap
   const dots: HouseholdDot[] = families
     .filter((fam) => {
       const num = Number(fam.houseNumber) || fam.sequentialNumber;
-      return num >= 1 && num <= 24;
+      return num >= 1;
     })
     .sort((a, b) => (Number(a.houseNumber) || a.sequentialNumber) - (Number(b.houseNumber) || b.sequentialNumber))
     .map((fam) => {
@@ -96,7 +95,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         id: Number(fam.houseNumber) || fam.sequentialNumber || 1,
         houseNo: Number(fam.houseNumber) || fam.sequentialNumber || 1,
         familyName: fam.headName,
-        totalMembers: famMembers.length || fam.totalMembers || 4,
+        totalMembers: famMembers.length || fam.totalMembers || 0,
         lastVisited: fam.lastVisitedAt || tr('5 days ago', '5 दिवसांपूर्वी'),
         nextVisit: fam.nextVisitDate || tr('2 days remaining', '2 दिवस बाकी'),
         status: matchesSection ? status : 'noData',
@@ -108,6 +107,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         familyUnitId: fam.id,
         primaryPhone: fam.primaryPhone || '',
         villageName: fam.villageName || tr('Chandpur Village', 'चांदपूर गाव'),
+        buildingName: fam.buildingName,
+        wing: fam.wing,
+        floor: fam.floor,
+        flatUnitNumber: fam.flatUnitNumber,
         membersList: famMembers.map((m) => ({
           id: m.id,
           name: m.name,

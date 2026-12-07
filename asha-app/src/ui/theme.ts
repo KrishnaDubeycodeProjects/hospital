@@ -10,7 +10,18 @@
  *  - Touch targets ≥ 48 dp. Devanagari line-height = 1.35 × font size.
  *  - Lucide icons only, strokeWidth 2. No emoji in UI.
  */
-import { TextStyle } from 'react-native';
+import { Platform, TextStyle } from 'react-native';
+
+export const monoFont = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' });
+
+export const tabularNum: TextStyle = {
+  fontVariant: ['tabular-nums'],
+};
+
+export const monoCode: TextStyle = {
+  fontFamily: monoFont,
+  fontVariant: ['tabular-nums'],
+};
 
 export const color = {
   // Accent (emerald) — primary actions, active tab, brand

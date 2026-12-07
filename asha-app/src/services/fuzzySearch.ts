@@ -5,7 +5,16 @@ export interface SearchMatchResult {
   family: FamilyUnit;
   score: number;
   matchedMember?: FamilyMember;
-  matchType: 'head_exact' | 'head_prefix' | 'head_fuzzy' | 'house_number' | 'member_exact' | 'member_prefix' | 'member_fuzzy';
+  matchType:
+    | 'head_exact'
+    | 'head_prefix'
+    | 'head_fuzzy'
+    | 'house_number'
+    | 'flat_number'
+    | 'building_location'
+    | 'member_exact'
+    | 'member_prefix'
+    | 'member_fuzzy';
 }
 
 /**
@@ -138,25 +147,33 @@ export function fuzzySearchFamilies(
     let matchType: SearchMatchResult['matchType'] = 'head_fuzzy';
     let matchedMember: FamilyMember | undefined = undefined;
 
-    // A. Check House Number & Structured Building/Unit Fields
+    // A. Check House Number & Flat / Unit Number
     if (family.houseNumber.toString().toLowerCase().includes(cleanQuery)) {
       bestScore = 90;
       matchType = 'house_number';
     }
-    const unitFields = [family.buildingName, family.wing, family.floor, family.flatUnitNumber].filter(Boolean) as string[];
-    if (unitFields.length > 0) {
-      const combinedUnit = unitFields.join(' ').toLowerCase();
-      if (combinedUnit.includes(cleanQuery)) {
-        bestScore = Math.max(bestScore, 88);
-        matchType = 'house_number';
-      } else {
-        for (const uf of unitFields) {
-          const ufMatch = calculateSimilarity(cleanQuery, uf);
-          if (ufMatch.score > bestScore) {
-            bestScore = ufMatch.score;
-            matchType = 'house_number';
-          }
-        }
+    if (family.flatUnitNumber) {
+      const flatMatch = calculateTextSimilarity(cleanQuery, family.flatUnitNumber);
+      if (flatMatch.score > bestScore) {
+        bestScore = flatMatch.score;
+        matchType = 'flat_number';
+      }
+    }
+
+    // A2. Check Building Name, Wing, Floor
+    const locationParts = [
+      family.buildingName,
+      family.wing ? `wing ${family.wing}` : undefined,
+      family.wing,
+      family.floor ? `floor ${family.floor}` : undefined,
+      family.floor,
+      [family.buildingName, family.wing, family.floor, family.flatUnitNumber].filter(Boolean).join(' '),
+    ].filter((v): v is string => Boolean(v && v.trim()));
+    for (const part of locationParts) {
+      const locMatch = calculateSimilarity(cleanQuery, part);
+      if (locMatch.score > bestScore) {
+        bestScore = locMatch.score;
+        matchType = 'building_location';
       }
     }
 

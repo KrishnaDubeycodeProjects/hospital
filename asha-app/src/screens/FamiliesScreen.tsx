@@ -24,6 +24,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { FamilyMember, FamilyUnit } from '../types/storage';
 import { fuzzySearchFamilies, SearchMatchResult } from '../services/fuzzySearch';
+import { formatLocationBreadcrumb, formatTileLabel } from '../services/locationHeatmap';
 import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
 import {
   Button,
@@ -35,8 +36,10 @@ import {
   SkeletonRows,
   StatusPill,
   color,
+  monoCode,
   radius,
   space,
+  tabularNum,
   text,
   tonePalette,
   touch,
@@ -196,15 +199,48 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
           style={({ pressed }) => [styles.familyCard, pressed && styles.pressed]}
         >
           <View style={[styles.houseNo, { backgroundColor: statusTone.bg }]}>
-            <Text style={[text.display, { color: statusTone.text }]}>{house < 10 ? `0${house}` : house}</Text>
+            {(() => {
+              const tileLabel = formatTileLabel({ flatUnitNumber: family.flatUnitNumber, houseNo: house });
+              return (
+                <Text
+                  style={[
+                    tileLabel.length > 3 ? styles.houseNoCompact : styles.houseNoDisplay,
+                    { color: statusTone.text },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {tileLabel}
+                </Text>
+              );
+            })()}
           </View>
           <View style={styles.familyText}>
             <Text style={text.heading} numberOfLines={1}>
               {family.headName}
             </Text>
+            {family.buildingName || family.flatUnitNumber ? (
+              <Text style={text.caption} numberOfLines={1}>
+                {formatLocationBreadcrumb(
+                  {
+                    buildingName: family.buildingName,
+                    wing: family.wing,
+                    floor: family.floor,
+                    flatUnitNumber: family.flatUnitNumber,
+                    houseNo: house,
+                    villageName: family.villageName,
+                  },
+                  {
+                    wingPrefix: tr('Wing', 'विंग'),
+                    floorPrefix: tr('Floor', 'मजला'),
+                    flatPrefix: tr('Flat', 'फ्लॅट'),
+                    housePrefix: tr('House', 'घर'),
+                  }
+                )}
+              </Text>
+            ) : null}
             <View style={styles.metaRow}>
               <Users size={14} color={color.muted} strokeWidth={2} />
-              <Text style={text.caption}>
+              <Text style={[text.caption, tabularNum]}>
                 {fm.length || family.totalMembers} {tr('Members', 'सदस्य')}
               </Text>
             </View>
@@ -272,7 +308,11 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             style={styles.searchInput}
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder={isListening ? tr('Listening…', 'ऐकत आहे…') : tr('Name or house number', 'नाव किंवा घर क्रमांक')}
+            placeholder={
+              isListening
+                ? tr('Listening…', 'ऐकत आहे…')
+                : tr('Name, building, flat, or house no.', 'नाव, इमारत, फ्लॅट किंवा घर क्रमांक')
+            }
             placeholderTextColor={color.faint}
             accessibilityLabel={tr('Search', 'शोधा')}
           />
@@ -447,7 +487,9 @@ const styles = StyleSheet.create({
     ...elevation.card,
   },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
-  houseNo: { width: 64, height: 64, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseNo: { width: 64, height: 64, paddingHorizontal: 4, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseNoDisplay: { ...monoCode, fontSize: 24, fontWeight: '800', textAlign: 'center' },
+  houseNoCompact: { ...monoCode, fontSize: 15, fontWeight: '800', textAlign: 'center' },
   familyText: { flex: 1, gap: 4 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   memberChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingLeft: space.sm },
