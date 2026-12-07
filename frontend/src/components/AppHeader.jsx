@@ -47,6 +47,7 @@ export default function AppHeader({
     { to: '/find-hospital', label: 'Book token', id: 'hospitals' },
     { to: '/track', label: 'My token', id: 'track' },
     { to: patient ? '/patient' : '/login/patient', label: 'My records', id: 'patient' },
+    { to: '/blood-connect', label: 'Blood Connect', id: 'blood-connect' },
   ];
 
   return (

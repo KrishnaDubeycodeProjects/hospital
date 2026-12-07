@@ -275,6 +275,24 @@ export const patientApi = {
   revokeAccess: (grantId) => postD(`/api/patients/access/${grantId}/revoke`, {}, authFor('PATIENT')),
 };
 
+// -------------------------------------------------------- Blood Connect ----
+
+export const bloodConnectApi = {
+  me: () => getD('/api/blood-connect/donor/me', authFor('PATIENT')),
+  register: (payload) => postD('/api/blood-connect/donor', payload, authFor('PATIENT')),
+  setAvailability: (availabilityStatus) =>
+    putD('/api/blood-connect/donor/me/availability', { availabilityStatus }, authFor('PATIENT')),
+  withdraw: () => postD('/api/blood-connect/donor/me/withdraw', {}, authFor('PATIENT')),
+  search: (payload) => postD('/api/blood-connect/search', payload, authFor('PATIENT')),
+  refreshUhi: (requestId) =>
+    getD('/api/blood-connect/search/uhi/' + encodeURIComponent(requestId), authFor('PATIENT')),
+  createRequest: (payload) => postD('/api/blood-connect/requests', payload, authFor('PATIENT')),
+  incoming: () => getD('/api/blood-connect/requests/incoming', authFor('PATIENT')),
+  outgoing: () => getD('/api/blood-connect/requests/outgoing', authFor('PATIENT')),
+  respond: (requestId, status, shareContact) =>
+    putD('/api/blood-connect/requests/' + requestId, { status, shareContact }, authFor('PATIENT')),
+};
+
 // ------------------------------------------------------------- Courses ----
 
 export const courseApi = {
