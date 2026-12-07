@@ -123,4 +123,28 @@ public class WaSessionService {
                 """,
                 Map.of("phone", phone));
     }
+
+    public String getBloodContext(String phone) {
+        List<String> rows = jdbc.queryForList(
+                "SELECT blood_context FROM wa_sessions WHERE phone = :phone",
+                Map.of("phone", phone),
+                String.class);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public void setBloodContext(String phone, String bloodContext) {
+        org.springframework.jdbc.core.namedparam.MapSqlParameterSource params =
+                new org.springframework.jdbc.core.namedparam.MapSqlParameterSource()
+                        .addValue("phone", phone)
+                        .addValue("ctx", bloodContext);
+        jdbc.update("""
+                INSERT INTO wa_sessions (phone, stage, blood_context, updated_at)
+                VALUES (:phone, 'ready', :ctx, NOW())
+                ON CONFLICT (phone) DO UPDATE SET blood_context = :ctx, updated_at = NOW()
+                """, params);
+    }
+
+    public void clearBloodContext(String phone) {
+        jdbc.update("UPDATE wa_sessions SET blood_context = NULL WHERE phone = :phone", Map.of("phone", phone));
+    }
 }

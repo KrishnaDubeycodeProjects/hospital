@@ -278,15 +278,19 @@ export const patientApi = {
 // -------------------------------------------------------- Blood Connect ----
 
 export const bloodConnectApi = {
+  prefill: () => getD('/api/blood-connect/account-prefill', authFor('PATIENT')),
   me: () => getD('/api/blood-connect/donor/me', authFor('PATIENT')),
   register: (payload) => postD('/api/blood-connect/donor', payload, authFor('PATIENT')),
   setAvailability: (availabilityStatus) =>
     putD('/api/blood-connect/donor/me/availability', { availabilityStatus }, authFor('PATIENT')),
   withdraw: () => postD('/api/blood-connect/donor/me/withdraw', {}, authFor('PATIENT')),
   search: (payload) => postD('/api/blood-connect/search', payload, authFor('PATIENT')),
+  searchAndNotify: (payload) => postD('/api/blood-connect/search-and-notify', payload, authFor('PATIENT')),
   refreshUhi: (requestId) =>
     getD('/api/blood-connect/search/uhi/' + encodeURIComponent(requestId), authFor('PATIENT')),
   createRequest: (payload) => postD('/api/blood-connect/requests', payload, authFor('PATIENT')),
+  getRequestDetail: (requestId) =>
+    getD('/api/blood-connect/requests/' + encodeURIComponent(requestId), authFor('PATIENT')),
   incoming: () => getD('/api/blood-connect/requests/incoming', authFor('PATIENT')),
   outgoing: () => getD('/api/blood-connect/requests/outgoing', authFor('PATIENT')),
   respond: (requestId, status, shareContact) =>

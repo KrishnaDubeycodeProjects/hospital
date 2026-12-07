@@ -34,6 +34,10 @@ public class BloodConnectSchemaRunner implements ApplicationRunner {
                   location_consent_at TIMESTAMP,
                   consent_version VARCHAR(30) NOT NULL DEFAULT 'blood-connect-v1',
                   group_verification_status VARCHAR(30) NOT NULL DEFAULT 'SELF_REPORTED',
+                  donor_name VARCHAR(120),
+                  city VARCHAR(120),
+                  donor_code VARCHAR(24),
+                  source VARCHAR(30) NOT NULL DEFAULT 'WEB',
                   last_confirmed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -41,6 +45,10 @@ public class BloodConnectSchemaRunner implements ApplicationRunner {
                   CONSTRAINT chk_blood_donor_availability CHECK (availability_status IN ('AVAILABLE', 'UNAVAILABLE'))
                 )
                 """);
+        jdbc.execute("ALTER TABLE blood_donors ADD COLUMN IF NOT EXISTS donor_name VARCHAR(120)");
+        jdbc.execute("ALTER TABLE blood_donors ADD COLUMN IF NOT EXISTS city VARCHAR(120)");
+        jdbc.execute("ALTER TABLE blood_donors ADD COLUMN IF NOT EXISTS donor_code VARCHAR(24)");
+        jdbc.execute("ALTER TABLE blood_donors ADD COLUMN IF NOT EXISTS source VARCHAR(30) NOT NULL DEFAULT 'WEB'");
         jdbc.execute("""
                 CREATE INDEX IF NOT EXISTS idx_blood_donors_search
                   ON blood_donors (blood_group, availability_status, notification_consent, location_consent)
@@ -54,11 +62,30 @@ public class BloodConnectSchemaRunner implements ApplicationRunner {
                   share_requester_contact BOOLEAN NOT NULL DEFAULT FALSE,
                   status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
                   share_contact BOOLEAN NOT NULL DEFAULT FALSE,
+                  request_code VARCHAR(24),
+                  requester_name VARCHAR(120),
+                  patient_location VARCHAR(160),
+                  requester_lat DOUBLE PRECISION,
+                  requester_lon DOUBLE PRECISION,
+                  urgency VARCHAR(30) NOT NULL DEFAULT 'NORMAL',
+                  message TEXT,
+                  distance_km DOUBLE PRECISION,
+                  whatsapp_sent_at TIMESTAMP,
                   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                   responded_at TIMESTAMP,
                   CONSTRAINT chk_blood_contact_status CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED'))
                 )
                 """);
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS request_code VARCHAR(24)");
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS requester_name VARCHAR(120)");
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS patient_location VARCHAR(160)");
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS requester_lat DOUBLE PRECISION");
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS requester_lon DOUBLE PRECISION");
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS urgency VARCHAR(30) NOT NULL DEFAULT 'NORMAL'");
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS message TEXT");
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS distance_km DOUBLE PRECISION");
+        jdbc.execute("ALTER TABLE blood_donor_contact_requests ADD COLUMN IF NOT EXISTS whatsapp_sent_at TIMESTAMP");
+        jdbc.execute("ALTER TABLE wa_sessions ADD COLUMN IF NOT EXISTS blood_context TEXT");
         jdbc.execute("""
                 CREATE INDEX IF NOT EXISTS idx_blood_contact_donor_status
                   ON blood_donor_contact_requests (donor_id, status, created_at DESC)

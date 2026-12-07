@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { courseApi, hospitalApi, patientApi, queueApi } from '../../api/client';
+import { bloodConnectApi, courseApi, hospitalApi, patientApi, queueApi } from '../../api/client';
 import TokenCard from '../../components/TokenCard';
 import { Spinner } from '../../components/ui';
 import TrainStationTimeline from '../../components/TrainStationTimeline';
+import { WhatsAppIcon } from '../../components/Icons';
 import { useAuth } from '../../context/AuthContext';
 import { cleanPhone } from '../../utils/helpers';
 import {
@@ -19,6 +20,7 @@ import {
   Stethoscope,
   History as HistoryIcon,
   ChevronRight,
+  Droplet,
 } from 'lucide-react';
 
 export default function PatientQueue() {
@@ -34,6 +36,17 @@ export default function PatientQueue() {
   const [hospitalsMap, setHospitalsMap] = useState({});
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [donorProfile, setDonorProfile] = useState(undefined);
+
+  useEffect(() => {
+    if (!phone) {
+      setDonorProfile(null);
+      return;
+    }
+    bloodConnectApi.me()
+      .then((res) => setDonorProfile(res || null))
+      .catch(() => setDonorProfile(null));
+  }, [phone]);
 
   // Load active token position
   const loadToken = useCallback(async () => {
@@ -386,6 +399,100 @@ export default function PatientQueue() {
             <Plus size={16} strokeWidth={2.6} />
             <span>Book a token</span>
           </button>
+        </div>
+      )}
+
+      {/* Blood Connect opt-in / status card for OTP health-record accounts */}
+      {donorProfile !== undefined && (
+        <div
+          style={{
+            background: donorProfile ? 'linear-gradient(135deg, #ECFDF5 0%, #FFFFFF 100%)' : 'linear-gradient(135deg, #FFF1F2 0%, #FFFFFF 100%)',
+            borderRadius: '16px',
+            border: donorProfile ? '1px solid #A7F3D0' : '1px solid #FECDD3',
+            padding: '16px 18px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: '1 1 240px' }}>
+            <div
+              style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '12px',
+                backgroundColor: donorProfile ? '#0F766E' : '#DC2626',
+                color: '#ffffff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Droplet size={20} />
+            </div>
+            <div>
+              {donorProfile ? (
+                <>
+                  <div style={{ fontSize: '14.5px', fontWeight: '800', color: '#065F46' }}>
+                    Blood Connect Active · {donorProfile.donorCode || 'Donor'} ({donorProfile.bloodGroup})
+                  </div>
+                  <div style={{ fontSize: '12.5px', color: '#475569', marginTop: 2 }}>
+                    Status: <strong>{donorProfile.availabilityStatus}</strong> — View requests or search nearby blood.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div style={{ fontSize: '14.5px', fontWeight: '800', color: '#991B1B' }}>
+                    Want to join Blood Connect with this Health Account?
+                  </div>
+                  <div style={{ fontSize: '12.5px', color: '#7F1D1D', marginTop: 2 }}>
+                    Your OTP-verified phone ({phone}) and location can auto-prefill donor registration or send instant WhatsApp blood requests.
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => navigate('/blood-connect')}
+              style={{
+                backgroundColor: donorProfile ? '#0F766E' : '#B91C1C',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '10px',
+                padding: '9px 14px',
+                fontSize: '13px',
+                fontWeight: '700',
+                cursor: 'pointer',
+              }}
+            >
+              {donorProfile ? 'Open Blood Connect' : 'Register for Blood Connect'}
+            </button>
+            <a
+              href="https://wa.me/919120123877?text=blood"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                backgroundColor: '#16A34A',
+                color: '#ffffff',
+                textDecoration: 'none',
+                borderRadius: '10px',
+                padding: '9px 14px',
+                fontSize: '13px',
+                fontWeight: '700',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
+              <WhatsAppIcon size={15} color="#ffffff" />
+              <span>WhatsApp</span>
+            </a>
+          </div>
         </div>
       )}
 

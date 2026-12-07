@@ -18,8 +18,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 @RestController
 @RequestMapping("/api/blood-connect")
@@ -35,7 +35,10 @@ public class BloodConnectController {
             @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
             @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
             @AssertTrue boolean notificationConsent,
-            @AssertTrue boolean locationConsent
+            @AssertTrue boolean locationConsent,
+            @Size(max = 120) String donorName,
+            @Size(max = 120) String city,
+            @Size(max = 30) String source
     ) {}
 
     public record AvailabilityRequest(
@@ -50,10 +53,30 @@ public class BloodConnectController {
             @NotNull @DecimalMin("1.0") @DecimalMax("100.0") Double radiusKm
     ) {}
 
+    public record SearchAndNotifyRequest(
+            @NotBlank @Pattern(regexp = "^(AB|A|B|O)[+-]$") String bloodGroup,
+            @NotBlank @Size(max = 80) String bloodComponent,
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
+            @NotNull @DecimalMin("1.0") @DecimalMax("100.0") Double radiusKm,
+            Integer maxDonors,
+            boolean shareRequesterContact,
+            @Size(max = 120) String requesterName,
+            @Size(max = 160) String patientLocation,
+            @Size(max = 30) String urgency,
+            @Size(max = 500) String message
+    ) {}
+
     public record ContactRequest(
             @NotNull @Positive Long donorId,
             @NotBlank @Size(max = 80) String bloodComponent,
-            boolean shareRequesterContact
+            boolean shareRequesterContact,
+            @Size(max = 120) String requesterName,
+            @Size(max = 160) String patientLocation,
+            @DecimalMin("-90.0") @DecimalMax("90.0") Double requesterLat,
+            @DecimalMin("-180.0") @DecimalMax("180.0") Double requesterLon,
+            @Size(max = 30) String urgency,
+            @Size(max = 500) String message
     ) {}
 
     public record ContactDecision(
@@ -61,19 +84,27 @@ public class BloodConnectController {
             boolean shareContact
     ) {}
 
+    @GetMapping("/account-prefill")
+    public Map<String, Object> getAccountPrefill() {
+        return ok(bloodConnectService.getAccountPrefill(currentUser.requirePatientPhone()));
+    }
+
     @GetMapping("/donor/me")
     public Map<String, Object> getMyDonorProfile() {
         return ok(bloodConnectService.findProfile(currentUser.requirePatientPhone()));
     }
 
-    @PostMapping("/donor")
+    @PostMapping({"/donor", "/donors/register"})
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> registerAsDonor(@Valid @RequestBody DonorRegistrationRequest request) {
         return ok(bloodConnectService.register(
                 currentUser.requirePatientPhone(),
                 request.bloodGroup(),
                 request.latitude(),
-                request.longitude()
+                request.longitude(),
+                request.donorName(),
+                request.city(),
+                request.source()
         ));
     }
 
@@ -113,6 +144,41 @@ public class BloodConnectController {
         return ok(data);
     }
 
+    @PostMapping("/search-and-notify")
+    public Map<String, Object> searchAndNotifyNearest(@Valid @RequestBody SearchAndNotifyRequest request) {
+        String requesterPhone = currentUser.requirePatientPhone();
+        CompletableFuture<List<BloodConnectService.NotifySummary>> notifyFuture =
+                CompletableFuture.supplyAsync(() -> bloodConnectService.searchAndNotifyNearest(
+                        requesterPhone,
+                        request.bloodGroup(),
+                        request.bloodComponent(),
+                        request.latitude(),
+                        request.longitude(),
+                        request.radiusKm(),
+                        request.maxDonors() != null ? request.maxDonors() : 3,
+                        request.shareRequesterContact(),
+                        request.requesterName(),
+                        request.patientLocation(),
+                        request.urgency(),
+                        request.message()
+                ));
+
+        CompletableFuture<EkaCareBloodBankService.UhiSearchResult> uhiFuture =
+                CompletableFuture.supplyAsync(() -> ekaCareBloodBankService.startLocationSearch(
+                        request.bloodGroup(), request.bloodComponent(),
+                        request.latitude(), request.longitude(), request.radiusKm()));
+
+        var notified = notifyFuture.join();
+        var uhi = uhiFuture.join();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("notifiedDonors", notified);
+        data.put("notifiedCount", notified.size());
+        data.put("ekaCare", uhi);
+        data.put("notice", "Matched nearby donors have been sent a WhatsApp request with a portal link to view your details and reply I accept.");
+        return ok(data);
+    }
+
     @GetMapping("/search/uhi/{requestId}")
     public Map<String, Object> refreshUhiSearch(@PathVariable @Size(max = 160) String requestId) {
         return ok(ekaCareBloodBankService.getSearchResults(requestId));
@@ -120,13 +186,28 @@ public class BloodConnectController {
 
     @PostMapping("/requests")
     public Map<String, Object> createContactRequest(@Valid @RequestBody ContactRequest request) {
-        long id = bloodConnectService.createContactRequest(
+        BloodConnectService.NotifySummary summary = bloodConnectService.createAndDispatchRequest(
                 currentUser.requirePatientPhone(),
                 request.donorId(),
                 request.bloodComponent(),
-                request.shareRequesterContact()
+                request.shareRequesterContact(),
+                request.requesterName(),
+                request.patientLocation(),
+                request.requesterLat(),
+                request.requesterLon(),
+                request.urgency(),
+                request.message(),
+                null,
+                false
         );
-        return ok(Map.of("requestId", id));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("requestId", summary.requestId());
+        data.put("requestCode", summary.requestCode());
+        data.put("donorId", summary.donorId());
+        data.put("donorCode", summary.donorCode());
+        data.put("whatsappDispatched", summary.whatsappDispatched());
+        data.put("status", summary.status());
+        return ok(data);
     }
 
     @GetMapping("/requests/incoming")
@@ -139,17 +220,25 @@ public class BloodConnectController {
         return ok(bloodConnectService.getOutgoingRequests(currentUser.requirePatientPhone()));
     }
 
+    @GetMapping("/requests/{requestId}")
+    public Map<String, Object> getRequestDetail(@PathVariable long requestId) {
+        return ok(bloodConnectService.getRequestDetail(currentUser.requirePatientPhone(), requestId));
+    }
+
     @PutMapping("/requests/{requestId}")
     public Map<String, Object> respondToRequest(
             @PathVariable long requestId,
             @Valid @RequestBody ContactDecision decision) {
-        bloodConnectService.respondToRequest(
+        BloodConnectService.MatchHandoff handoff = bloodConnectService.respondToRequest(
                 currentUser.requirePatientPhone(),
                 requestId,
                 decision.status(),
                 decision.shareContact()
         );
-        return ok(Map.of("updated", true));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("updated", true);
+        data.put("handoff", handoff);
+        return ok(data);
     }
 
     private Map<String, Object> ok(Object data) {

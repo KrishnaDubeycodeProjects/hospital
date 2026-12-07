@@ -18,11 +18,13 @@ import com.qdischarge.clinicqueue.dto.WaListRow;
 import com.qdischarge.clinicqueue.dto.WaListSection;
 import com.qdischarge.clinicqueue.geo.GeoDistanceService;
 import com.qdischarge.clinicqueue.service.AccessService;
+import com.qdischarge.clinicqueue.service.BloodConnectService;
+import com.qdischarge.clinicqueue.service.EkaCareBloodBankService;
 import com.qdischarge.clinicqueue.service.HospitalService;
 import com.qdischarge.clinicqueue.service.QueueManagerService;
 import com.qdischarge.clinicqueue.service.WhatsAppService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -31,7 +33,9 @@ import java.time.LocalTime;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -39,7 +43,6 @@ import com.qdischarge.clinicqueue.dto.FamilyMemberDto;
 
 @RestController
 @RequestMapping("/webhook")
-@RequiredArgsConstructor
 @Slf4j
 public class WebhookController {
 
@@ -56,9 +59,66 @@ public class WebhookController {
     private final com.qdischarge.clinicqueue.service.PatientDocumentService patientDocumentService;
     private final com.qdischarge.clinicqueue.service.WebhookDeduplicationService webhookDeduplicationService;
     private final com.qdischarge.clinicqueue.service.TestEnvironmentService testEnvironmentService;
+    private final BloodConnectService bloodConnectService;
+    private final EkaCareBloodBankService ekaCareBloodBankService;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
+    public WebhookController(
+            QueueManagerService queueManagerService,
+            HospitalService hospitalService,
+            GeoDistanceService geoDistanceService,
+            WhatsAppService whatsAppService,
+            AppProperties appProperties,
+            WaSessionService waSessionService,
+            BotMessages botMessages,
+            AccessService accessService,
+            com.qdischarge.clinicqueue.service.FamilyUnitService familyUnitService,
+            com.qdischarge.clinicqueue.security.JwtService jwtService,
+            com.qdischarge.clinicqueue.service.PatientDocumentService patientDocumentService,
+            com.qdischarge.clinicqueue.service.WebhookDeduplicationService webhookDeduplicationService,
+            com.qdischarge.clinicqueue.service.TestEnvironmentService testEnvironmentService) {
+        this(queueManagerService, hospitalService, geoDistanceService, whatsAppService, appProperties,
+                waSessionService, botMessages, accessService, familyUnitService, jwtService,
+                patientDocumentService, webhookDeduplicationService, testEnvironmentService, null, null);
+    }
+
+    @Autowired
+    public WebhookController(
+            QueueManagerService queueManagerService,
+            HospitalService hospitalService,
+            GeoDistanceService geoDistanceService,
+            WhatsAppService whatsAppService,
+            AppProperties appProperties,
+            WaSessionService waSessionService,
+            BotMessages botMessages,
+            AccessService accessService,
+            com.qdischarge.clinicqueue.service.FamilyUnitService familyUnitService,
+            com.qdischarge.clinicqueue.security.JwtService jwtService,
+            com.qdischarge.clinicqueue.service.PatientDocumentService patientDocumentService,
+            com.qdischarge.clinicqueue.service.WebhookDeduplicationService webhookDeduplicationService,
+            com.qdischarge.clinicqueue.service.TestEnvironmentService testEnvironmentService,
+            BloodConnectService bloodConnectService,
+            EkaCareBloodBankService ekaCareBloodBankService) {
+        this.queueManagerService = queueManagerService;
+        this.hospitalService = hospitalService;
+        this.geoDistanceService = geoDistanceService;
+        this.whatsAppService = whatsAppService;
+        this.appProperties = appProperties;
+        this.waSessionService = waSessionService;
+        this.botMessages = botMessages;
+        this.accessService = accessService;
+        this.familyUnitService = familyUnitService;
+        this.jwtService = jwtService;
+        this.patientDocumentService = patientDocumentService;
+        this.webhookDeduplicationService = webhookDeduplicationService;
+        this.testEnvironmentService = testEnvironmentService;
+        this.bloodConnectService = bloodConnectService;
+        this.ekaCareBloodBankService = ekaCareBloodBankService;
+    }
+
     private static final Pattern REVOKE_COMMAND = Pattern.compile("^revoke\\s+(\\d+)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BLOOD_GROUP_INPUT = Pattern.compile("^(AB|A|B|O)[+-]$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ACCEPT_DECLINE_ID_PATTERN = Pattern.compile("(?:bc-req-)?(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DIGIPIN_PATTERN = Pattern.compile("^[A-Z0-9]{10}$");
     private static final String SHOW_MORE_ROW_ID = "show_more";
     private static final String HOSPITAL_ROW_PREFIX = "hosp_";
@@ -254,8 +314,14 @@ public class WebhookController {
                 return ResponseEntity.ok("EVENT_RECEIVED");
             }
 
-            // STEP 1: Session & Language
+            // STEP 0: Blood Connect "I accept" / button actions must work immediately even without an active bot session
             WaSessionService.WaSession session = waSessionService.get(fromPhone);
+            Lang resolvedLang = (session != null && session.language() != null) ? session.language() : Lang.EN;
+            if (handleUniversalBloodAcceptDecline(fromPhone, resolvedLang, session, buttonId, cleanMessage)) {
+                return ResponseEntity.ok("EVENT_RECEIVED");
+            }
+
+            // STEP 1: Session & Language
             if (session == null) {
                 waSessionService.createAwaitingLanguage(fromPhone);
                 sendLanguagePrompt(fromPhone, true);
@@ -282,21 +348,27 @@ public class WebhookController {
                 return ResponseEntity.ok("EVENT_RECEIVED");
             }
 
+            if (handleBloodConnectBot(fromPhone, lang, session, buttonId, cleanMessage, incomingMessage, incomingLat, incomingLon)) {
+                return ResponseEntity.ok("EVENT_RECEIVED");
+            }
+
             List<FamilyMemberDto> members = familyUnitService.listMembersByCleanPhone(fromPhone);
             if (members == null || members.isEmpty()) {
                 if (incomingMessage.startsWith("#REGISTERED:")) {
                     String registeredName = incomingMessage.substring(12).trim();
                     whatsAppService.sendWhatsAppMessage(fromPhone, botMessages.registrationSuccessMessage(lang, registeredName));
+                    sendBloodConnectOptInPrompt(fromPhone, lang);
                     sendServicesMenu(fromPhone, lang);
                     return ResponseEntity.ok("EVENT_RECEIVED");
                 }
                 String regPrompt = switch(lang) {
-                    case EN -> "👋 *Welcome to " + appProperties.getClinicName() + "!*\n\nYou are not registered yet.\n\nChoose an option below:\n• *🧪 Try Demo Mode* to test all features instantly (pre-loaded ABHA, records, referrals)\n• *📝 Register Now* to create your own health profile";
-                    case HI -> "👋 *" + appProperties.getClinicName() + " में आपका स्वागत है!*\n\nआप अभी पंजीकृत नहीं हैं।\n\nनीचे एक विकल्प चुनें:\n• *🧪 डेमो मोड* सभी सुविधाओं का परीक्षण करने के लिए (आभा, रिकॉर्ड, रेफरल तैयार)\n• *📝 पंजीकरण करें* अपना नया खाता बनाने के लिए";
-                    case MR -> "👋 *" + appProperties.getClinicName() + " मध्ये स्वागत!*\n\nतुमची नोंदणी झालेली नाही.\n\nखालील पर्याय निवडा:\n• *🧪 डेमो मोड* सर्व वैशिष्ट्ये त्वरित तपासण्यासाठी\n• *📝 नोंदणी करा* नवीन खाते तयार करण्यासाठी";
+                    case EN -> "👋 *Welcome to " + appProperties.getClinicName() + "!*\n\nYou are not registered yet.\n\nChoose an option below:\n• *🧪 Try Demo Mode* to test all features instantly (pre-loaded ABHA, records, referrals)\n• *🩸 Blood Connect* to search blood or register as donor\n• *📝 Register Now* to create your own health profile";
+                    case HI -> "👋 *" + appProperties.getClinicName() + " में आपका स्वागत है!*\n\nआप अभी पंजीकृत नहीं हैं।\n\nनीचे एक विकल्प चुनें:\n• *🧪 डेमो मोड* सभी सुविधाओं का परीक्षण करने के लिए\n• *🩸 ब्लड कनेक्ट* रक्त खोजने या दानदाता बनने के लिए\n• *📝 पंजीकरण करें* अपना नया खाता बनाने के लिए";
+                    case MR -> "👋 *" + appProperties.getClinicName() + " मध्ये स्वागत!*\n\nतुमची नोंदणी झालेली नाही.\n\nखालील पर्याय निवडा:\n• *🧪 डेमो मोड* सर्व वैशिष्ट्ये त्वरित तपासण्यासाठी\n• *🩸 ब्लड कनेक्ट* रक्त शोधण्यासाठी किंवा दाता होण्यासाठी\n• *📝 नोंदणी करा* नवीन खाते तयार करण्यासाठी";
                 };
                 whatsAppService.sendButtonsMessage(fromPhone, "🏥 Patient Access", regPrompt, List.of(
                         new WaButton("btn_activate_test_mode", switch(lang) { case EN -> "🧪 Try Demo Mode"; case HI -> "🧪 डेमो मोड"; case MR -> "🧪 डेमो मोड"; }),
+                        new WaButton("btn_bc_menu", switch(lang) { case EN -> "🩸 Blood Connect"; case HI -> "🩸 ब्लड कनेक्ट"; case MR -> "🩸 ब्लड कनेक्ट"; }),
                         new WaButton("btn_register_prompt", switch(lang) { case EN -> "📝 Register Now"; case HI -> "📝 अभी पंजीकरण"; case MR -> "📝 नोंदणी करा"; })
                 ), appProperties.getClinicName());
                 return ResponseEntity.ok("EVENT_RECEIVED");
@@ -305,6 +377,7 @@ public class WebhookController {
             if (incomingMessage.startsWith("#REGISTERED:")) {
                 String registeredName = incomingMessage.substring(12).trim();
                 whatsAppService.sendWhatsAppMessage(fromPhone, botMessages.registrationSuccessMessage(lang, registeredName));
+                sendBloodConnectOptInPrompt(fromPhone, lang);
                 sendServicesMenu(fromPhone, lang);
                 return ResponseEntity.ok("EVENT_RECEIVED");
             }
@@ -392,6 +465,7 @@ public class WebhookController {
                     case "srv_family_abha", "family_abha" -> handleFamilyAbhaService(fromPhone, lang, members);
                     case "srv_health_records", "health_records", "rec_upload" -> handleHealthRecordsService(fromPhone, lang);
                     case "srv_referrals", "referrals" -> handleReferralsService(fromPhone, lang);
+                    case "srv_blood_connect", "blood_connect", "blood" -> sendBloodConnectHome(fromPhone, lang);
                     case "srv_lang_change", "lang_change" -> {
                         waSessionService.resetToLanguagePicker(fromPhone);
                         sendLanguagePrompt(fromPhone, false);
@@ -1017,6 +1091,10 @@ public class WebhookController {
             }
             if (intent == Intent.REFERRALS) {
                 handleReferralsService(fromPhone, lang);
+                return ResponseEntity.ok("EVENT_RECEIVED");
+            }
+            if (intent == Intent.BLOOD_CONNECT || "srv_blood_connect".equals(buttonId)) {
+                sendBloodConnectHome(fromPhone, lang);
                 return ResponseEntity.ok("EVENT_RECEIVED");
             }
             if (intent == Intent.WEB_PORTAL || "srv_web_portal".equals(buttonId)) {
@@ -1767,6 +1845,505 @@ public class WebhookController {
         }
 
         return null;
+    }
+
+    // -----------------------------------------------------------------
+    // Blood Connect universal WhatsApp workflows
+    // -----------------------------------------------------------------
+
+    private static final Map<String, double[]> BLOOD_CITY_COORDS = Map.ofEntries(
+            Map.entry("mumbai", new double[]{19.0760, 72.8777}),
+            Map.entry("thane", new double[]{19.2183, 72.9781}),
+            Map.entry("navi mumbai", new double[]{19.0330, 73.0297}),
+            Map.entry("pune", new double[]{18.5204, 73.8567}),
+            Map.entry("delhi", new double[]{28.6139, 77.2090}),
+            Map.entry("new delhi", new double[]{28.6139, 77.2090}),
+            Map.entry("bengaluru", new double[]{12.9716, 77.5946}),
+            Map.entry("bangalore", new double[]{12.9716, 77.5946}),
+            Map.entry("hyderabad", new double[]{17.3850, 78.4867}),
+            Map.entry("chennai", new double[]{13.0827, 80.2707}),
+            Map.entry("kolkata", new double[]{22.5726, 88.3639}),
+            Map.entry("ahmedabad", new double[]{23.0225, 72.5714}),
+            Map.entry("nagpur", new double[]{21.1458, 79.0882}),
+            Map.entry("nashik", new double[]{19.9975, 73.7898}),
+            Map.entry("lucknow", new double[]{26.8467, 80.9462}),
+            Map.entry("jaipur", new double[]{26.9124, 75.7873}),
+            Map.entry("surat", new double[]{21.1702, 72.8311}),
+            Map.entry("indore", new double[]{22.7196, 75.8577}),
+            Map.entry("bhopal", new double[]{23.2599, 77.4126})
+    );
+
+    private record BloodCoords(double lat, double lon, String label) {}
+
+    private boolean handleUniversalBloodAcceptDecline(
+            String fromPhone, Lang lang, WaSessionService.WaSession session,
+            String buttonId, String cleanMessage) {
+        if (bloodConnectService == null) {
+            return false;
+        }
+        boolean isButtonAccept = buttonId != null && buttonId.startsWith("blood_accept_");
+        boolean isButtonDecline = buttonId != null && buttonId.startsWith("blood_decline_");
+        boolean isExplicitTextAccept = "i accept".equals(cleanMessage)
+                || cleanMessage.startsWith("i accept ")
+                || cleanMessage.startsWith("accept bc-req-")
+                || "स्वीकार".equals(cleanMessage)
+                || "मैं स्वीकार करता हूं".equals(cleanMessage);
+        boolean isPlainAccept = "accept".equals(cleanMessage) || cleanMessage.matches("^accept\\s+\\d+$");
+        boolean isTextDecline = "i decline".equals(cleanMessage)
+                || cleanMessage.startsWith("decline bc-req-")
+                || cleanMessage.matches("^decline\\s+\\d+$");
+
+        if (!isButtonAccept && !isButtonDecline && !isExplicitTextAccept && !isPlainAccept && !isTextDecline) {
+            return false;
+        }
+
+        boolean accepted = isButtonAccept || isExplicitTextAccept || isPlainAccept;
+        Long reqId = null;
+        if (isButtonAccept) {
+            reqId = parseLong(buttonId.substring("blood_accept_".length()));
+        } else if (isButtonDecline) {
+            reqId = parseLong(buttonId.substring("blood_decline_".length()));
+        } else {
+            Matcher m = ACCEPT_DECLINE_ID_PATTERN.matcher(cleanMessage);
+            if (m.find()) {
+                reqId = parseLong(m.group(1));
+            }
+            if (reqId == null) {
+                reqId = bloodConnectService.findLatestPendingRequestIdForDonor(fromPhone);
+            }
+        }
+
+        if (reqId == null) {
+            if (isPlainAccept) {
+                return false;
+            }
+            String portalUrl = buildAuthWebviewUrl("/blood-connect", fromPhone, Map.of());
+            whatsAppService.sendWhatsAppMessage(fromPhone,
+                    "ℹ️ No pending Blood Connect request was found for your number right now.\n\n🔗 Portal: " + portalUrl);
+            return true;
+        }
+
+        if (session == null) {
+            waSessionService.createAwaitingLanguage(fromPhone);
+            waSessionService.setLanguage(fromPhone, Lang.EN);
+        }
+
+        try {
+            bloodConnectService.respondToRequest(fromPhone, reqId, accepted ? "ACCEPTED" : "DECLINED", accepted);
+            if (!accepted) {
+                whatsAppService.sendWhatsAppMessage(fromPhone, switch (lang) {
+                    case EN -> "✅ Recorded as *Declined* for request BC-REQ-" + reqId + ". Thank you for responding promptly.";
+                    case HI -> "✅ अनुरोध BC-REQ-" + reqId + " के लिए *अस्वीकार* दर्ज किया गया। उत्तर देने के लिए धन्यवाद।";
+                    case MR -> "✅ विनंती BC-REQ-" + reqId + " साठी *नाकारले* नोंदवले. प्रतिसाद दिल्याबद्दल धन्यवाद.";
+                });
+            }
+        } catch (Exception e) {
+            String portalUrl = buildAuthWebviewUrl("/blood-connect", fromPhone, Map.of("requestId", String.valueOf(reqId)));
+            whatsAppService.sendWhatsAppMessage(fromPhone,
+                    "⚠️ Unable to update request BC-REQ-" + reqId + " (" + e.getMessage() + "). View on portal:\n" + portalUrl);
+        }
+        return true;
+    }
+
+    private boolean handleBloodConnectBot(
+            String fromPhone, Lang lang, WaSessionService.WaSession session,
+            String buttonId, String cleanMessage, String incomingMessage,
+            Double incomingLat, Double incomingLon) {
+        if (bloodConnectService == null) {
+            return false;
+        }
+        String stage = session != null && session.stage() != null ? session.stage() : "";
+        boolean inBloodStage = stage.startsWith("bc_");
+
+        Intent navIntent = Intent.match(buttonId, cleanMessage);
+        if (navIntent == Intent.MAIN_MENU || Intent.GREETING_WORDS.contains(cleanMessage)) {
+            if (inBloodStage) {
+                waSessionService.clearBloodContext(fromPhone);
+                waSessionService.setStage(fromPhone, "ready");
+            }
+            return false;
+        }
+        if (navIntent == Intent.GO_BACK && inBloodStage) {
+            waSessionService.clearBloodContext(fromPhone);
+            waSessionService.setStage(fromPhone, "ready");
+            sendBloodConnectHome(fromPhone, lang);
+            return true;
+        }
+
+        if ("btn_bc_menu".equals(buttonId) || "srv_blood_connect".equals(buttonId)
+                || navIntent == Intent.BLOOD_CONNECT || "btn_blood_connect".equals(buttonId)) {
+            waSessionService.clearBloodContext(fromPhone);
+            waSessionService.setStage(fromPhone, "ready");
+            sendBloodConnectHome(fromPhone, lang);
+            return true;
+        }
+
+        if ("btn_bc_search_start".equals(buttonId)) {
+            saveBloodContextMap(fromPhone, Map.of("action", "SEARCH"));
+            waSessionService.setStage(fromPhone, "bc_choose_group");
+            sendBloodGroupPicker(fromPhone, lang, true);
+            return true;
+        }
+
+        if ("btn_bc_register_start".equals(buttonId)) {
+            saveBloodContextMap(fromPhone, Map.of("action", "REGISTER"));
+            waSessionService.setStage(fromPhone, "bc_choose_group");
+            sendBloodGroupPicker(fromPhone, lang, false);
+            return true;
+        }
+
+        if ("btn_bc_toggle_avail".equals(buttonId)) {
+            BloodConnectService.DonorProfile profile = bloodConnectService.findProfile(fromPhone);
+            if (profile == null) {
+                saveBloodContextMap(fromPhone, Map.of("action", "REGISTER"));
+                waSessionService.setStage(fromPhone, "bc_choose_group");
+                sendBloodGroupPicker(fromPhone, lang, false);
+                return true;
+            }
+            String nextStatus = "AVAILABLE".equalsIgnoreCase(profile.availabilityStatus()) ? "UNAVAILABLE" : "AVAILABLE";
+            BloodConnectService.DonorProfile updated = bloodConnectService.setAvailability(fromPhone, nextStatus);
+            whatsAppService.sendButtonsMessage(fromPhone, "🩸 Donor Status Updated",
+                    "Donor ID: *" + updated.donorCode() + "* (" + updated.bloodGroup() + ")\nAvailability is now *" + updated.availabilityStatus() + "*.",
+                    List.of(
+                            new WaButton("btn_bc_search_start", "🔍 Search Blood"),
+                            new WaButton("btn_bc_menu", "🩸 Blood Connect"),
+                            new WaButton("btn_main_menu", "🏠 Main Menu")
+                    ), appProperties.getClinicName());
+            return true;
+        }
+
+        if ("btn_bc_notify_nearest".equals(buttonId)) {
+            Map<String, Object> ctx = readBloodContextMap(fromPhone);
+            String bloodGroup = ctxString(ctx, "bloodGroup");
+            String component = ctxString(ctx, "component");
+            Double lat = ctxDouble(ctx, "lat");
+            Double lon = ctxDouble(ctx, "lon");
+            String locLabel = ctxString(ctx, "locationLabel");
+            if (bloodGroup == null || component == null || lat == null || lon == null) {
+                sendBloodConnectHome(fromPhone, lang);
+                return true;
+            }
+            BloodConnectService.AccountPrefill prefill = bloodConnectService.getAccountPrefill(fromPhone);
+            List<BloodConnectService.NotifySummary> notified = bloodConnectService.searchAndNotifyNearest(
+                    fromPhone, bloodGroup, component, lat, lon, 25.0, 3, true,
+                    prefill.name(), locLabel != null ? locLabel : prefill.city(),
+                    "URGENT", "Urgent " + bloodGroup + " (" + component + ") needed near " + (locLabel != null ? locLabel : "patient location"));
+            waSessionService.clearBloodContext(fromPhone);
+            waSessionService.setStage(fromPhone, "ready");
+            String portalUrl = buildAuthWebviewUrl("/blood-connect", fromPhone, Map.of("tab", "requests"));
+            if (notified.isEmpty()) {
+                whatsAppService.sendWhatsAppMessage(fromPhone,
+                        "ℹ️ All matching nearby donors already have a pending request or are unavailable. Check status on Portal:\n" + portalUrl);
+            } else {
+                StringBuilder sb = new StringBuilder("🚨 *WhatsApp Blood Requests Sent!*\n\n");
+                for (BloodConnectService.NotifySummary n : notified) {
+                    sb.append("• *").append(n.requestCode()).append("* -> Donor *").append(n.donorCode()).append("*");
+                    if (n.distanceKm() > 0) sb.append(" (~").append(n.distanceKm()).append(" km)");
+                    sb.append("\n");
+                }
+                sb.append("\nMatched donors have been sent a hyperlink and an *I accept* button. You will receive their number here and on the portal as soon as someone accepts.\n\n🔗 ").append(portalUrl);
+                whatsAppService.sendWhatsAppMessage(fromPhone, sb.toString());
+            }
+            return true;
+        }
+
+        if ("bc_choose_group".equals(stage) || (buttonId != null && buttonId.startsWith("bc_grp_"))) {
+            String pickedGroup = null;
+            if (buttonId != null && buttonId.startsWith("bc_grp_")) {
+                pickedGroup = buttonId.substring("bc_grp_".length()).trim().toUpperCase(Locale.ROOT);
+            } else if (BLOOD_GROUP_INPUT.matcher(cleanMessage.replace(" ", "")).matches()) {
+                pickedGroup = cleanMessage.replace(" ", "").toUpperCase(Locale.ROOT);
+            }
+            if (pickedGroup == null || !BLOOD_GROUP_INPUT.matcher(pickedGroup).matches()) {
+                sendBloodGroupPicker(fromPhone, lang, !"REGISTER".equals(ctxString(readBloodContextMap(fromPhone), "action")));
+                return true;
+            }
+            Map<String, Object> ctx = new LinkedHashMap<>(readBloodContextMap(fromPhone));
+            String action = ctxString(ctx, "action");
+            if (action == null) action = "SEARCH";
+            ctx.put("action", action);
+            ctx.put("bloodGroup", pickedGroup);
+            saveBloodContextMap(fromPhone, ctx);
+
+            if ("REGISTER".equals(action)) {
+                waSessionService.setStage(fromPhone, "bc_register_location");
+                String portalUrl = buildAuthWebviewUrl("/blood-connect", fromPhone, Map.of("bloodGroup", pickedGroup));
+                whatsAppService.sendWhatsAppMessage(fromPhone, switch (lang) {
+                    case EN -> "🩸 Blood Group selected: *" + pickedGroup + "*\n\n📍 Please share your *WhatsApp Location* (📎 -> Location) OR type your *City / 6-digit PIN* (e.g. Mumbai, Pune, 400001) to complete donor registration.\n\nOr finish on Web Portal:\n" + portalUrl;
+                    case HI -> "🩸 चुना गया ब्लड ग्रुप: *" + pickedGroup + "*\n\n📍 पंजीकरण पूरा करने के लिए कृपया अपनी *WhatsApp लोकेशन* भेजें या अपना *शहर / पिनकोड* टाइप करें।\n\nवेब पोर्टल लिंक:\n" + portalUrl;
+                    case MR -> "🩸 निवडलेला रक्तगट: *" + pickedGroup + "*\n\n📍 नोंदणी पूर्ण करण्यासाठी कृपया तुमचे *WhatsApp लोकेशन* पाठवा किंवा *शहर / पिनकोड* टाइप करा.\n\nवेब पोर्टल लिंक:\n" + portalUrl;
+                });
+            } else {
+                waSessionService.setStage(fromPhone, "bc_search_component");
+                sendBloodComponentPicker(fromPhone, lang, pickedGroup);
+            }
+            return true;
+        }
+
+        if ("bc_search_component".equals(stage) || (buttonId != null && buttonId.startsWith("bc_comp_"))) {
+            String component = null;
+            if (buttonId != null && buttonId.startsWith("bc_comp_")) {
+                component = buttonId.substring("bc_comp_".length());
+            } else if (!cleanMessage.isBlank()) {
+                if (cleanMessage.contains("platelet") || cleanMessage.contains("plt")) component = "Platelets";
+                else if (cleanMessage.contains("prbc") || cleanMessage.contains("red")) component = "PRBC";
+                else if (cleanMessage.contains("plasma") || cleanMessage.contains("ffp")) component = "Plasma";
+                else if (cleanMessage.contains("whole") || cleanMessage.contains("blood")) component = "Whole Blood";
+                else component = incomingMessage.trim();
+            }
+            if (component == null || component.isBlank()) {
+                sendBloodComponentPicker(fromPhone, lang, ctxString(readBloodContextMap(fromPhone), "bloodGroup"));
+                return true;
+            }
+            Map<String, Object> ctx = new LinkedHashMap<>(readBloodContextMap(fromPhone));
+            ctx.put("component", component);
+            saveBloodContextMap(fromPhone, ctx);
+            waSessionService.setStage(fromPhone, "bc_search_location");
+            String bg = ctxString(ctx, "bloodGroup");
+            String portalUrl = buildAuthWebviewUrl("/blood-connect", fromPhone, Map.of("bloodGroup", bg != null ? bg : "O+", "component", component));
+            whatsAppService.sendWhatsAppMessage(fromPhone, switch (lang) {
+                case EN -> "🔍 Searching *" + (bg != null ? bg : "") + " (" + component + ")*\n\n📍 Share your *WhatsApp Location* (📎 -> Location) OR type your *City / 6-digit PIN / \"here\"* to find nearest donors & UHI blood banks.\n\n🔗 Web Portal:\n" + portalUrl;
+                case HI -> "🔍 खोज: *" + (bg != null ? bg : "") + " (" + component + ")*\n\n📍 नज़दीकी दानदाता और ब्लड बैंक खोजने के लिए कृपया अपनी *WhatsApp लोकेशन* भेजें या *शहर / पिनकोड / \"here\"* टाइप करें।\n\n🔗 वेब पोर्टल:\n" + portalUrl;
+                case MR -> "🔍 शोध: *" + (bg != null ? bg : "") + " (" + component + ")*\n\n📍 जवळचे रक्तदाते व ब्लड बँक शोधण्यासाठी *WhatsApp लोकेशन* पाठवा किंवा *शहर / पिनकोड / \"here\"* टाइप करा.\n\n🔗 वेब पोर्टल:\n" + portalUrl;
+            });
+            return true;
+        }
+
+        if ("bc_register_location".equals(stage)) {
+            BloodCoords coords = resolveBloodCoordinates(fromPhone, incomingLat, incomingLon, cleanMessage, incomingMessage);
+            if (coords == null) {
+                whatsAppService.sendWhatsAppMessage(fromPhone, "📍 Please share a WhatsApp Location pin, 6-digit PIN code, or major city name (e.g. Mumbai, Thane, Pune, Delhi), or type *here* to use the clinic area.");
+                return true;
+            }
+            Map<String, Object> ctx = readBloodContextMap(fromPhone);
+            String bg = ctxString(ctx, "bloodGroup");
+            BloodConnectService.AccountPrefill prefill = bloodConnectService.getAccountPrefill(fromPhone);
+            BloodConnectService.DonorProfile saved = bloodConnectService.register(
+                    fromPhone, bg != null ? bg : "O+", coords.lat(), coords.lon(),
+                    prefill.name(), coords.label(), "WHATSAPP");
+            waSessionService.clearBloodContext(fromPhone);
+            waSessionService.setStage(fromPhone, "ready");
+            String portalUrl = buildAuthWebviewUrl("/blood-connect", fromPhone, Map.of());
+            whatsAppService.sendButtonsMessage(fromPhone, "✅ Registered on Blood Connect",
+                    "🩸 *Donor ID:* " + saved.donorCode()
+                            + "\n• Blood Group: *" + saved.bloodGroup() + "*"
+                            + "\n• Area: " + (saved.city() != null ? saved.city() : coords.label())
+                            + "\n• Status: *" + saved.availabilityStatus() + "*"
+                            + "\n\nYou will automatically receive WhatsApp alerts with a link & *I accept* button when someone nearby needs " + saved.bloodGroup() + "."
+                            + "\n\n🔗 Portal: " + portalUrl,
+                    List.of(
+                            new WaButton("btn_bc_search_start", "🔍 Search Blood"),
+                            new WaButton("btn_bc_toggle_avail", "🔄 Toggle Status"),
+                            new WaButton("btn_main_menu", "🏠 Main Menu")
+                    ), appProperties.getClinicName());
+            return true;
+        }
+
+        if ("bc_search_location".equals(stage)) {
+            BloodCoords coords = resolveBloodCoordinates(fromPhone, incomingLat, incomingLon, cleanMessage, incomingMessage);
+            if (coords == null) {
+                whatsAppService.sendWhatsAppMessage(fromPhone, "📍 Please share a WhatsApp Location pin, 6-digit PIN code, or city name (e.g. Mumbai, Pune, Delhi), or type *here*.");
+                return true;
+            }
+            executeBloodSearchAndReply(fromPhone, lang, coords);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void executeBloodSearchAndReply(String fromPhone, Lang lang, BloodCoords coords) {
+        Map<String, Object> ctx = new LinkedHashMap<>(readBloodContextMap(fromPhone));
+        String bloodGroup = ctxString(ctx, "bloodGroup");
+        String component = ctxString(ctx, "component");
+        if (bloodGroup == null) bloodGroup = "O+";
+        if (component == null) component = "Whole Blood";
+
+        ctx.put("lat", coords.lat());
+        ctx.put("lon", coords.lon());
+        ctx.put("locationLabel", coords.label());
+        saveBloodContextMap(fromPhone, ctx);
+        waSessionService.setStage(fromPhone, "bc_search_results");
+
+        List<BloodConnectService.DonorMatch> matches = bloodConnectService.findNearbyDonors(
+                fromPhone, bloodGroup, coords.lat(), coords.lon(), 25.0);
+        EkaCareBloodBankService.UhiSearchResult uhi = ekaCareBloodBankService != null
+                ? ekaCareBloodBankService.startLocationSearch(bloodGroup, component, coords.lat(), coords.lon(), 25.0)
+                : null;
+
+        String portalUrl = buildAuthWebviewUrl("/blood-connect", fromPhone, Map.of(
+                "bloodGroup", bloodGroup,
+                "component", component,
+                "lat", String.valueOf(coords.lat()),
+                "lon", String.valueOf(coords.lon())
+        ));
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("🩸 *").append(bloodGroup).append(" (").append(component).append(") near ").append(coords.label()).append("*\n\n");
+        if (matches.isEmpty()) {
+            sb.append("• Local Community Donors: None active within 25 km right now.\n");
+        } else {
+            sb.append("• *Nearest Verified/Registered Donors (").append(matches.size()).append("):*\n");
+            int limit = Math.min(matches.size(), 5);
+            for (int i = 0; i < limit; i++) {
+                BloodConnectService.DonorMatch m = matches.get(i);
+                sb.append("  ").append(i + 1).append(". *").append(m.donorCode()).append("* (~").append(m.distanceKm()).append(" km)");
+                if (m.city() != null && !m.city().isBlank()) sb.append(" · ").append(m.city());
+                sb.append("\n");
+            }
+        }
+
+        if (uhi != null) {
+            sb.append("\n🏥 *UHI / eka.care Blood Banks:* ").append(uhi.status());
+            if (uhi.catalog() != null && uhi.catalog().path("providers").isArray() && !uhi.catalog().path("providers").isEmpty()) {
+                int count = Math.min(uhi.catalog().path("providers").size(), 3);
+                for (int i = 0; i < count; i++) {
+                    String name = uhi.catalog().path("providers").get(i).path("descriptor").path("name").asText("Blood Bank");
+                    sb.append("\n  • ").append(name);
+                }
+            }
+            sb.append("\n");
+        }
+
+        sb.append("\n🔗 *Open Web Portal:*\n").append(portalUrl);
+        if (!matches.isEmpty()) {
+            sb.append("\n\nTap *🚨 Notify Nearest* to send immediate WhatsApp requests with an *I accept* button & portal link to the nearest ").append(Math.min(matches.size(), 3)).append(" donor(s).");
+        }
+
+        List<WaButton> buttons = !matches.isEmpty()
+                ? List.of(
+                        new WaButton("btn_bc_notify_nearest", "🚨 Notify Nearest"),
+                        new WaButton("btn_bc_menu", "🩸 Blood Connect"),
+                        new WaButton("btn_main_menu", "🏠 Main Menu"))
+                : List.of(
+                        new WaButton("btn_bc_register_start", "🩸 Register Donor"),
+                        new WaButton("btn_bc_search_start", "🔍 Retry Search"),
+                        new WaButton("btn_main_menu", "🏠 Main Menu"));
+        whatsAppService.sendButtonsMessage(fromPhone, "🩸 BLOOD CONNECT RESULTS", sb.toString(), buttons, appProperties.getClinicName());
+    }
+
+    private void sendBloodConnectHome(String phone, Lang lang) {
+        BloodConnectService.DonorProfile profile = bloodConnectService.findProfile(phone);
+        String portalUrl = buildAuthWebviewUrl("/blood-connect", phone, Map.of());
+        String statusLine = profile != null
+                ? ("✅ *Your Donor ID:* " + profile.donorCode() + " (" + profile.bloodGroup() + " · " + profile.availabilityStatus() + ")")
+                : "ℹ️ You are not registered as a donor yet.";
+
+        String body = switch (lang) {
+            case EN -> statusLine + "\n\nFind compatible local donors + UHI blood banks or register to get WhatsApp alerts.\n\n🔗 *Web Portal:*\n" + portalUrl;
+            case HI -> statusLine + "\n\nनज़दीकी रक्तदाता और UHI ब्लड बैंक खोजें या अलर्ट के लिए पंजीकरण करें।\n\n🔗 *वेब पोर्टल:*\n" + portalUrl;
+            case MR -> statusLine + "\n\nजवळचे रक्तदाते व UHI ब्लड बँक शोधा किंवा अलर्टसाठी नोंदणी करा.\n\n🔗 *वेब पोर्टल:*\n" + portalUrl;
+        };
+
+        List<WaButton> buttons = profile != null
+                ? List.of(
+                        new WaButton("btn_bc_search_start", switch (lang) { case EN -> "🔍 Search Blood"; case HI -> "🔍 रक्त खोजें"; case MR -> "🔍 रक्त शोधा"; }),
+                        new WaButton("btn_bc_toggle_avail", switch (lang) { case EN -> "🔄 Toggle Status"; case HI -> "🔄 स्थिति बदलें"; case MR -> "🔄 स्थिती बदला"; }),
+                        new WaButton("btn_bc_register_start", switch (lang) { case EN -> "✏️ Update Group"; case HI -> "✏️ ग्रुप बदलें"; case MR -> "✏️ गट बदला"; }))
+                : List.of(
+                        new WaButton("btn_bc_search_start", switch (lang) { case EN -> "🔍 Search Blood"; case HI -> "🔍 रक्त खोजें"; case MR -> "🔍 रक्त शोधा"; }),
+                        new WaButton("btn_bc_register_start", switch (lang) { case EN -> "🩸 Register Donor"; case HI -> "🩸 दानदाता बनें"; case MR -> "🩸 दाता व्हा"; }),
+                        new WaButton("btn_main_menu", switch (lang) { case EN -> "🏠 Main Menu"; case HI -> "🏠 मुख्य मेनू"; case MR -> "🏠 मुख्य मेनू"; }));
+
+        whatsAppService.sendButtonsMessage(phone, "🩸 BLOOD CONNECT", body, buttons, appProperties.getClinicName());
+    }
+
+    private void sendBloodGroupPicker(String phone, Lang lang, boolean forSearch) {
+        List<String> groups = List.of("O+", "A+", "B+", "AB+", "O-", "A-", "B-", "AB-");
+        List<WaListRow> rows = new ArrayList<>();
+        for (String g : groups) {
+            rows.add(new WaListRow("bc_grp_" + g, "🩸 " + g, forSearch ? "Search compatible donors" : "Register as " + g + " donor"));
+        }
+        String header = forSearch ? "🔍 SELECT BLOOD GROUP" : "🩸 YOUR BLOOD GROUP";
+        String body = forSearch
+                ? switch (lang) { case EN -> "Which blood group do you need?"; case HI -> "आपको कौन सा ब्लड ग्रुप चाहिए?"; case MR -> "तुम्हाला कोणता रक्तगट हवा आहे?"; }
+                : switch (lang) { case EN -> "Select your blood group to register on Blood Connect:"; case HI -> "रक्तदाता बनने के लिए अपना ब्लड ग्रुप चुनें:"; case MR -> "रक्तदाता होण्यासाठी तुमचा रक्तगट निवडा:"; };
+        String btn = switch (lang) { case EN -> "🩸 Choose Group"; case HI -> "🩸 ग्रुप चुनें"; case MR -> "🩸 गट निवडा"; };
+        whatsAppService.sendListMessage(phone, header, body, List.of(new WaListSection("Blood Groups", rows)), appProperties.getClinicName(), btn);
+    }
+
+    private void sendBloodComponentPicker(String phone, Lang lang, String bloodGroup) {
+        String body = switch (lang) {
+            case EN -> "Blood Group: *" + (bloodGroup != null ? bloodGroup : "") + "*\n\nChoose the blood component needed (or type Plasma / FFP):";
+            case HI -> "ब्लड ग्रुप: *" + (bloodGroup != null ? bloodGroup : "") + "*\n\nआवश्यक ब्लड कॉम्पोनेंट चुनें:";
+            case MR -> "रक्तगट: *" + (bloodGroup != null ? bloodGroup : "") + "*\n\nआवश्यक रक्त घटक निवडा:";
+        };
+        whatsAppService.sendButtonsMessage(phone, "🧪 BLOOD COMPONENT", body, List.of(
+                new WaButton("bc_comp_Whole Blood", "🩸 Whole Blood"),
+                new WaButton("bc_comp_PRBC", "🧪 PRBC / Red Cells"),
+                new WaButton("bc_comp_Platelets", "💛 Platelets")
+        ), appProperties.getClinicName());
+    }
+
+    private void sendBloodConnectOptInPrompt(String phone, Lang lang) {
+        if (bloodConnectService == null || bloodConnectService.findProfile(phone) != null) {
+            return;
+        }
+        String body = switch (lang) {
+            case EN -> "Optional: Would you also like to join *Blood Connect* using your account details so nearby patients can reach you during emergencies?";
+            case HI -> "वैकल्पिक: क्या आप अपने खाते की जानकारी से *ब्लड कनेक्ट* में रक्तदाता के रूप में जुड़ना चाहेंगे?";
+            case MR -> "पर्यायी: तुमचे खाते वापरून *ब्लड कनेक्ट* मध्ये रक्तदाता म्हणून सामील व्हायला आवडेल का?";
+        };
+        whatsAppService.sendButtonsMessage(phone, "🩸 Join Blood Connect?", body, List.of(
+                new WaButton("btn_bc_register_start", switch (lang) { case EN -> "🩸 Register Donor"; case HI -> "🩸 दानदाता बनें"; case MR -> "🩸 दाता व्हा"; }),
+                new WaButton("btn_bc_search_start", switch (lang) { case EN -> "🔍 Search Blood"; case HI -> "🔍 रक्त खोजें"; case MR -> "🔍 रक्त शोधा"; })
+        ), appProperties.getClinicName());
+    }
+
+    private BloodCoords resolveBloodCoordinates(String fromPhone, Double lat, Double lon, String cleanMessage, String rawMessage) {
+        if (lat != null && lon != null) {
+            return new BloodCoords(lat, lon, "Shared GPS Location");
+        }
+        SetLocationRequest base = resolveIncomingLocation(lat, lon, cleanMessage);
+        if (base != null && base.latitude() != null && base.longitude() != null) {
+            String label = (rawMessage != null && !rawMessage.isBlank()) ? rawMessage.trim() : "Detected Area";
+            return new BloodCoords(base.latitude(), base.longitude(), label);
+        }
+        if (cleanMessage != null && !cleanMessage.isBlank()) {
+            for (Map.Entry<String, double[]> entry : BLOOD_CITY_COORDS.entrySet()) {
+                if (cleanMessage.contains(entry.getKey())) {
+                    return new BloodCoords(entry.getValue()[0], entry.getValue()[1], rawMessage.trim());
+                }
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readBloodContextMap(String phone) {
+        try {
+            String json = waSessionService.getBloodContext(phone);
+            if (json != null && !json.isBlank()) {
+                return objectMapper.readValue(json, Map.class);
+            }
+        } catch (Exception ignored) {}
+        return Map.of();
+    }
+
+    private void saveBloodContextMap(String phone, Map<String, Object> ctx) {
+        try {
+            waSessionService.setBloodContext(phone, objectMapper.writeValueAsString(ctx));
+        } catch (Exception e) {
+            log.warn("Failed to serialize bloodContext for {}: {}", phone, e.getMessage());
+        }
+    }
+
+    private static String ctxString(Map<String, Object> ctx, String key) {
+        Object val = ctx.get(key);
+        return val == null ? null : String.valueOf(val);
+    }
+
+    private static Double ctxDouble(Map<String, Object> ctx, String key) {
+        Object val = ctx.get(key);
+        return (val instanceof Number n) ? n.doubleValue() : null;
+    }
+
+    private Long parseLong(String s) {
+        try {
+            return s == null ? null : Long.parseLong(s.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private String getOrdinal(Integer n) {

@@ -15,9 +15,11 @@ import {
   ChevronRight,
   Ticket,
   Footprints,
+  Droplet,
 } from 'lucide-react';
 
 const WHATSAPP_URL = 'https://wa.me/919120123877?text=Hi';
+const WHATSAPP_BLOOD_URL = 'https://wa.me/919120123877?text=blood';
 const LANGUAGE_STORAGE_KEY = 'aarogyaflow-home-language';
 
 function readSavedLanguage() {
@@ -116,6 +118,15 @@ export default function Landing() {
       border: '#FECDD3',
       iconColor: '#E11D48',
       route: patient ? '/patient/family' : '/login/patient',
+    },
+    {
+      id: 'blood-connect',
+      ...copy.services.bloodConnect,
+      icon: Droplet,
+      color: '#FEE2E2',
+      border: '#FECACA',
+      iconColor: '#B91C1C',
+      route: '/blood-connect',
     },
   ];
 
@@ -319,6 +330,94 @@ export default function Landing() {
                 </button>
               );
             })}
+          </div>
+        </section>
+
+        {/* Blood Connect banner: Web Portal + Universal WhatsApp */}
+        <section style={{ padding: '0 clamp(16px, 4vw, 20px) clamp(18px, 3vw, 24px)' }}>
+          <div
+            style={{
+              maxWidth: '1000px',
+              margin: '0 auto',
+              background: 'linear-gradient(135deg, #FFF1F2 0%, #FFFFFF 100%)',
+              border: '1px solid #FECDD3',
+              borderRadius: '16px',
+              padding: '20px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '16px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flex: '1 1 280px' }}>
+              <div
+                style={{
+                  width: '48px',
+                  height: '48px',
+                  borderRadius: '14px',
+                  backgroundColor: '#DC2626',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Droplet size={24} color="#ffffff" />
+              </div>
+              <div>
+                <h3 style={{ margin: '0 0 4px', fontSize: '17px', fontWeight: '800', color: '#991B1B' }}>
+                  {copy.bloodBanner.heading}
+                </h3>
+                <p style={{ margin: 0, fontSize: '14px', color: '#7F1D1D', lineHeight: 1.5 }}>
+                  {copy.bloodBanner.description}
+                </p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => navigate('/blood-connect')}
+                style={{
+                  backgroundColor: '#B91C1C',
+                  color: '#ffffff',
+                  border: 'none',
+                  padding: '11px 18px',
+                  borderRadius: '10px',
+                  fontWeight: '700',
+                  fontSize: '15px',
+                  minHeight: '46px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  cursor: 'pointer',
+                }}
+              >
+                <Droplet size={17} />
+                <span>{copy.bloodBanner.webAction}</span>
+              </button>
+              <a
+                href={WHATSAPP_BLOOD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  backgroundColor: '#16A34A',
+                  color: '#ffffff',
+                  textDecoration: 'none',
+                  padding: '11px 18px',
+                  borderRadius: '10px',
+                  fontWeight: '700',
+                  fontSize: '15px',
+                  minHeight: '46px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                <WhatsAppIcon size={17} color="#ffffff" />
+                <span>{copy.bloodBanner.waAction}</span>
+              </a>
+            </div>
           </div>
         </section>
 

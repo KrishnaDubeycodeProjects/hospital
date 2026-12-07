@@ -179,6 +179,7 @@ public class BotMessages {
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_family_abha", "👥 Family & ABHA", "Manage family members & ABHA"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_health_records", "💊 Health Records", "Upload & view medical records"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_referrals", "📋 Referrals", "Check doctor referrals"),
+                    new com.qdischarge.clinicqueue.dto.WaListRow("srv_blood_connect", "🩸 Blood Connect", "Find nearby blood or register"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_web_portal", "🌐 Online Web Portal", "Open full AarogyaFlow web portal")
                 )),
                 new com.qdischarge.clinicqueue.dto.WaListSection("Settings", List.of(
@@ -191,6 +192,7 @@ public class BotMessages {
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_family_abha", "👥 परिवार और आभा", "परिवार के सदस्य और आभा कार्ड"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_health_records", "💊 स्वास्थ्य रिकॉर्ड", "दस्तावेज़ अपलोड और देखें"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_referrals", "📋 डॉक्टर रेफरल", "डॉक्टर के रेफरल देखें"),
+                    new com.qdischarge.clinicqueue.dto.WaListRow("srv_blood_connect", "🩸 ब्लड कनेक्ट", "पास में रक्त खोजें या दानदाता बनें"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_web_portal", "🌐 ऑनलाइन वेब पोर्टल", "आरोग्यफ्लो वेब पोर्टल पर जाएं")
                 )),
                 new com.qdischarge.clinicqueue.dto.WaListSection("सेटिंग्स", List.of(
@@ -203,6 +205,7 @@ public class BotMessages {
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_family_abha", "👥 कुटुंब आणि आभा", "कुटुंबातील सदस्य आणि आभा कार्ड"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_health_records", "💊 आरोग्य नोंदी", "कागदपत्रे अपलोड आणि पहा"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_referrals", "📋 डॉक्टर रेफरल", "डॉक्टरांचे रेफरल तपासा"),
+                    new com.qdischarge.clinicqueue.dto.WaListRow("srv_blood_connect", "🩸 ब्लड कनेक्ट", "जवळ रक्त शोधा किंवा दाता व्हा"),
                     new com.qdischarge.clinicqueue.dto.WaListRow("srv_web_portal", "🌐 ऑनलाइन वेब पोर्टल", "आरोग्यफ्लो वेब पोर्टलवर जा")
                 )),
                 new com.qdischarge.clinicqueue.dto.WaListSection("सेटिंग्ज", List.of(

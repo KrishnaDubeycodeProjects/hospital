@@ -1,11 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Activity, AlertCircle, CheckCircle2, Clock3, Droplet, HeartHandshake, Loader2, MapPin, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  Clock3,
+  Droplet,
+  ExternalLink,
+  HeartHandshake,
+  Loader2,
+  MapPin,
+  MessageSquare,
+  Phone,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import AppHeader from '../components/AppHeader';
 import AyushmanFooter from '../components/AyushmanFooter';
+import { WhatsAppIcon } from '../components/Icons';
 import { bloodConnectApi } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, useLinkToken } from '../context/AuthContext';
 
+const WHATSAPP_BLOOD_URL = 'https://wa.me/919120123877?text=blood';
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const COMPONENTS = [
   { value: 'Whole Blood', label: 'Whole blood' },
@@ -14,6 +32,11 @@ const COMPONENTS = [
   { value: 'Plasma', label: 'Plasma' },
   { value: 'WBC', label: 'White blood cells (WBC)' },
   { value: 'Cryoprecipitate', label: 'Cryoprecipitate' },
+];
+const URGENCY_OPTIONS = [
+  { value: 'NORMAL', label: 'Standard / Scheduled' },
+  { value: 'URGENT', label: 'Urgent (Today)' },
+  { value: 'CRITICAL', label: 'Critical / Emergency' },
 ];
 
 const cardStyle = {
@@ -31,6 +54,7 @@ const fieldStyle = {
   background: '#fff',
   color: '#0F172A',
   fontSize: 14,
+  boxSizing: 'border-box',
 };
 const primaryButton = {
   border: 0,
@@ -44,6 +68,15 @@ const primaryButton = {
   alignItems: 'center',
   justifyContent: 'center',
   gap: 8,
+  textDecoration: 'none',
+};
+const whatsappButton = {
+  ...primaryButton,
+  background: '#16A34A',
+};
+const urgentButton = {
+  ...primaryButton,
+  background: '#B91C1C',
 };
 const secondaryButton = {
   border: '1px solid #CBD5E1',
@@ -57,12 +90,23 @@ const secondaryButton = {
   alignItems: 'center',
   justifyContent: 'center',
   gap: 8,
+  textDecoration: 'none',
 };
 
 function dateLabel(value) {
   if (!value) return 'Recently updated';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? 'Recently updated' : date.toLocaleString();
+}
+
+function statusPillStyle(status) {
+  if (status === 'ACCEPTED') {
+    return { background: '#DCFCE7', color: '#166534', border: '1px solid #86EFAC' };
+  }
+  if (status === 'DECLINED') {
+    return { background: '#FEE2E2', color: '#991B1B', border: '1px solid #FECACA' };
+  }
+  return { background: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A' };
 }
 
 function extractBankCards(catalog) {
@@ -108,26 +152,51 @@ function SectionTitle({ icon: Icon, title, subtitle }) {
 }
 
 export default function BloodConnect() {
+  useLinkToken();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { patient } = useAuth();
 
-  const [coords, setCoords] = useState(null);
+  const urlToken = searchParams.get('token');
+  const requestIdParam = searchParams.get('requestId');
+  const initialBloodGroup = searchParams.get('bloodGroup');
+  const initialComponent = searchParams.get('component');
+  const initialLat = searchParams.get('lat');
+  const initialLon = searchParams.get('lon');
+
+  const [coords, setCoords] = useState(() => {
+    const lat = Number(initialLat);
+    const lon = Number(initialLon);
+    if (initialLat && initialLon && Number.isFinite(lat) && Number.isFinite(lon)) {
+      return { latitude: Number(lat.toFixed(3)), longitude: Number(lon.toFixed(3)) };
+    }
+    return null;
+  });
   const [locating, setLocating] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
+  const [prefill, setPrefill] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [donorName, setDonorName] = useState('');
+  const [donorCity, setDonorCity] = useState('');
   const [incoming, setIncoming] = useState([]);
   const [outgoing, setOutgoing] = useState([]);
-  const [donorGroup, setDonorGroup] = useState('O+');
-  const [allowRequests, setAllowRequests] = useState(false);
-  const [allowLocation, setAllowLocation] = useState(false);
-  const [searchGroup, setSearchGroup] = useState('O+');
-  const [component, setComponent] = useState('Whole Blood');
-  const [radiusKm, setRadiusKm] = useState('10');
-  const [shareRequesterContact, setShareRequesterContact] = useState(false);
+  const [selectedRequest, setSelectedRequest] = useState(null);
+  const [donorGroup, setDonorGroup] = useState(BLOOD_GROUPS.includes(initialBloodGroup) ? initialBloodGroup : 'O+');
+  const [allowRequests, setAllowRequests] = useState(true);
+  const [allowLocation, setAllowLocation] = useState(true);
+  const [searchGroup, setSearchGroup] = useState(BLOOD_GROUPS.includes(initialBloodGroup) ? initialBloodGroup : 'O+');
+  const [component, setComponent] = useState(initialComponent || 'Whole Blood');
+  const [radiusKm, setRadiusKm] = useState('25');
+  const [urgency, setUrgency] = useState('URGENT');
+  const [patientLocation, setPatientLocation] = useState('');
+  const [requestMessage, setRequestMessage] = useState('');
+  const [shareRequesterContact, setShareRequesterContact] = useState(true);
   const [localDonors, setLocalDonors] = useState([]);
+  const [notifiedList, setNotifiedList] = useState([]);
   const [uhi, setUhi] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
+  const [notifyingNearest, setNotifyingNearest] = useState(false);
   const [saving, setSaving] = useState(false);
   const [actionId, setActionId] = useState(null);
   const [error, setError] = useState('');
@@ -142,38 +211,62 @@ export default function BloodConnect() {
     ]);
     setIncoming(Array.isArray(nextIncoming) ? nextIncoming : []);
     setOutgoing(Array.isArray(nextOutgoing) ? nextOutgoing : []);
-  }, []);
+    if (requestIdParam) {
+      const detail = await bloodConnectApi.getRequestDetail(requestIdParam).catch(() => null);
+      if (detail) setSelectedRequest(detail);
+    }
+  }, [requestIdParam]);
 
   const loadPage = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [donorProfile] = await Promise.all([
-        bloodConnectApi.me(),
+      const [prefillData, donorProfile] = await Promise.all([
+        bloodConnectApi.prefill().catch(() => null),
+        bloodConnectApi.me().catch(() => null),
         refreshRequests(),
       ]);
+      if (prefillData) {
+        setPrefill(prefillData);
+        setDonorName((prev) => prev || prefillData.name || '');
+        setDonorCity((prev) => prev || prefillData.city || '');
+        setPatientLocation((prev) => prev || prefillData.city || '');
+        if (!coords && prefillData.defaultLatitude != null && prefillData.defaultLongitude != null) {
+          setCoords({
+            latitude: Number(prefillData.defaultLatitude.toFixed(3)),
+            longitude: Number(prefillData.defaultLongitude.toFixed(3)),
+          });
+          setLocationMessage('Using your hospital/account area. Click "Use current location" for live GPS.');
+        }
+      }
       setProfile(donorProfile || null);
       if (donorProfile?.bloodGroup) setDonorGroup(donorProfile.bloodGroup);
+      if (donorProfile?.donorName) setDonorName(donorProfile.donorName);
+      if (donorProfile?.city) setDonorCity(donorProfile.city);
     } catch (err) {
       setError(err.message || 'Could not load Blood Connect.');
     } finally {
       setLoading(false);
     }
-  }, [refreshRequests]);
+  }, [coords, refreshRequests]);
 
   useEffect(() => {
     if (!authenticated) {
-      navigate('/login/patient?redirect=%2Fblood-connect', { replace: true });
+      if (urlToken) return;
+      const target = requestIdParam
+        ? `/blood-connect?requestId=${encodeURIComponent(requestIdParam)}`
+        : '/blood-connect';
+      navigate(`/login/patient?redirect=${encodeURIComponent(target)}`, { replace: true });
       return;
     }
     loadPage();
-  }, [authenticated, loadPage, navigate]);
+  }, [authenticated, urlToken, requestIdParam, loadPage, navigate]);
 
   const getLocation = useCallback(() => {
     setError('');
     setLocationMessage('');
     if (!navigator.geolocation) {
-      setError('Location is not supported by this browser. Please use a device with location services.');
+      setError('Location is not supported by this browser.');
       return;
     }
     setLocating(true);
@@ -182,11 +275,11 @@ export default function BloodConnect() {
         const latitude = Number(position.coords.latitude.toFixed(3));
         const longitude = Number(position.coords.longitude.toFixed(3));
         setCoords({ latitude, longitude });
-        setLocationMessage('Approximate location ready. AarogyaFlow rounds saved donor locations to protect privacy.');
+        setLocationMessage('GPS approximate location ready (rounded to ~100m for privacy).');
         setLocating(false);
       },
       () => {
-        setError('Could not access your location. Allow location permission and try again.');
+        setError('Could not access GPS location. You can continue using your account/hospital area or grant location permission.');
         setLocating(false);
       },
       { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }
@@ -213,9 +306,12 @@ export default function BloodConnect() {
         longitude: coords.longitude,
         notificationConsent: profile ? true : allowRequests,
         locationConsent: profile ? true : allowLocation,
+        donorName: donorName.trim() || undefined,
+        city: donorCity.trim() || undefined,
+        source: 'WEB',
       });
       setProfile(saved);
-      setNotice('Your donor profile is saved. Your blood group is marked as self-reported until a blood bank verifies it.');
+      setNotice(`Donor profile active (${saved?.donorCode || 'Registered'}). You will now receive automatic WhatsApp requests when someone nearby needs ${donorGroup}.`);
       await refreshRequests();
     } catch (err) {
       setError(err.message || 'Could not save your donor profile.');
@@ -232,7 +328,7 @@ export default function BloodConnect() {
       const next = profile.availabilityStatus === 'AVAILABLE' ? 'UNAVAILABLE' : 'AVAILABLE';
       const updated = await bloodConnectApi.setAvailability(next);
       setProfile(updated);
-      setNotice(next === 'AVAILABLE' ? 'You are visible in nearby donor searches.' : 'You are hidden from nearby donor searches.');
+      setNotice(next === 'AVAILABLE' ? 'You are visible in nearby donor searches.' : 'You are paused from nearby donor searches.');
     } catch (err) {
       setError(err.message || 'Could not update availability.');
     } finally {
@@ -247,8 +343,6 @@ export default function BloodConnect() {
     try {
       await bloodConnectApi.withdraw();
       setProfile(null);
-      setAllowRequests(false);
-      setAllowLocation(false);
       setNotice('Your donor registration has been withdrawn.');
       await refreshRequests();
     } catch (err) {
@@ -268,6 +362,7 @@ export default function BloodConnect() {
     setError('');
     setNotice('');
     setLocalDonors([]);
+    setNotifiedList([]);
     setUhi(null);
     try {
       const result = await bloodConnectApi.search({
@@ -283,6 +378,45 @@ export default function BloodConnect() {
       setError(err.message || 'Blood search failed.');
     } finally {
       setSearching(false);
+    }
+  };
+
+  const handleSearchAndNotifyNearest = async () => {
+    if (!coords) {
+      setError('Select your current location before notifying nearby donors.');
+      return;
+    }
+    setNotifyingNearest(true);
+    setError('');
+    setNotice('');
+    setNotifiedList([]);
+    try {
+      const result = await bloodConnectApi.searchAndNotify({
+        bloodGroup: searchGroup,
+        bloodComponent: component,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        radiusKm: Number(radiusKm),
+        maxDonors: 3,
+        shareRequesterContact,
+        requesterName: donorName.trim() || prefill?.name || undefined,
+        patientLocation: patientLocation.trim() || donorCity.trim() || undefined,
+        urgency,
+        message: requestMessage.trim() || `Urgent need for ${searchGroup} (${component})`,
+      });
+      const notified = Array.isArray(result?.notifiedDonors) ? result.notifiedDonors : [];
+      setNotifiedList(notified);
+      setUhi(result?.ekaCare || null);
+      if (notified.length > 0) {
+        setNotice(`Sent automatic WhatsApp request with requirement link & "I accept" button to ${notified.length} nearest donor(s).`);
+      } else {
+        setNotice('No new nearby donors available within this radius right now.');
+      }
+      await refreshRequests();
+    } catch (err) {
+      setError(err.message || 'Could not notify nearby donors.');
+    } finally {
+      setNotifyingNearest(false);
     }
   };
 
@@ -304,14 +438,20 @@ export default function BloodConnect() {
     setError('');
     setNotice('');
     try {
-      await bloodConnectApi.createRequest({
+      const res = await bloodConnectApi.createRequest({
         donorId,
         bloodComponent: component,
         shareRequesterContact,
+        requesterName: donorName.trim() || prefill?.name || undefined,
+        patientLocation: patientLocation.trim() || donorCity.trim() || undefined,
+        requesterLat: coords?.latitude,
+        requesterLon: coords?.longitude,
+        urgency,
+        message: requestMessage.trim() || undefined,
       });
-      setNotice(shareRequesterContact
-        ? 'Contact request sent. Your number is shared with the donor because you allowed it.'
-        : 'Contact request sent. Your number remains private unless you choose to share it.');
+      setNotice(
+        `Request ${res?.requestCode || ''} sent${res?.whatsappDispatched ? ' & WhatsApp alert dispatched to donor with portal link' : ''}.`
+      );
       await refreshRequests();
     } catch (err) {
       setError(err.message || 'Could not send the donor request.');
@@ -324,10 +464,15 @@ export default function BloodConnect() {
     setActionId(requestId);
     setError('');
     try {
-      await bloodConnectApi.respond(requestId, status, shareContact);
-      setNotice(status === 'ACCEPTED'
-        ? (shareContact ? 'Request accepted. The requester can now see your phone number.' : 'Request accepted without sharing your phone number.')
-        : 'Request declined.');
+      const res = await bloodConnectApi.respond(requestId, status, shareContact);
+      const handoff = res?.handoff;
+      if (status === 'ACCEPTED') {
+        setNotice(
+          `Accepted (${handoff?.requestCode || `BC-REQ-${requestId}`})! Both you and the requester received WhatsApp confirmations${handoff?.requesterWhatsappUrl ? ' and contact numbers' : ''}.`
+        );
+      } else {
+        setNotice('Request declined.');
+      }
       await refreshRequests();
     } catch (err) {
       setError(err.message || 'Could not update this request.');
@@ -342,21 +487,29 @@ export default function BloodConnect() {
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#F8FAFC' }}>
-      <AppHeader title="Blood Connect" subtitle="Find nearby donors and blood banks" activeNav="blood-connect" />
+      <AppHeader title="Blood Connect" subtitle="Universal Web & WhatsApp donor network" activeNav="blood-connect" />
       <main style={{ width: '100%', maxWidth: 1180, margin: '0 auto', padding: '28px 18px 48px', flex: 1 }}>
-        <section style={{ borderRadius: 22, padding: '28px 26px', marginBottom: 22, color: '#fff', background: 'linear-gradient(120deg, #064E3B, #0F766E)' }}>
+        <section style={{ borderRadius: 22, padding: '26px', marginBottom: 22, color: '#fff', background: 'linear-gradient(120deg, #064E3B, #0F766E)' }}>
           <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
             <span style={{ width: 54, height: 54, borderRadius: 16, background: 'rgba(255,255,255,.14)', display: 'grid', placeItems: 'center' }}>
               <Droplet size={30} />
             </span>
             <div style={{ flex: 1, minWidth: 220 }}>
               <h1 style={{ color: '#fff', margin: 0, fontSize: 'clamp(24px, 4vw, 34px)' }}>Blood Connect</h1>
-              <p style={{ color: '#D1FAE5', margin: '6px 0 0' }}>One search. Two separate sources: nearby registered donors and UHI-connected blood banks.</p>
+              <p style={{ color: '#D1FAE5', margin: '6px 0 0' }}>
+                Universal across Web Portal &amp; WhatsApp. Auto-notify nearest donors with WhatsApp alerts and exchange numbers once they reply <strong>I accept</strong>.
+              </p>
             </div>
-            <button type="button" onClick={getLocation} disabled={locating} style={{ ...secondaryButton, borderColor: '#A7F3D0', color: '#065F46' }}>
-              {locating ? <Loader2 size={16} /> : <MapPin size={16} />}
-              {locating ? 'Locating…' : 'Use current location'}
-            </button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              <button type="button" onClick={getLocation} disabled={locating} style={{ ...secondaryButton, borderColor: '#A7F3D0', color: '#065F46' }}>
+                {locating ? <Loader2 size={16} /> : <MapPin size={16} />}
+                {locating ? 'Locating…' : 'Use current location'}
+              </button>
+              <a href={WHATSAPP_BLOOD_URL} target="_blank" rel="noopener noreferrer" style={whatsappButton}>
+                <WhatsAppIcon size={17} color="#ffffff" />
+                Open in WhatsApp
+              </a>
+            </div>
           </div>
           {locationMessage && <p style={{ color: '#D1FAE5', fontSize: 12, margin: '12px 0 0' }}>{locationMessage}</p>}
         </section>
@@ -372,6 +525,74 @@ export default function BloodConnect() {
           </div>
         )}
 
+        {selectedRequest && (
+          <section style={{ ...cardStyle, border: '2px solid #0F766E', marginBottom: 22, background: 'linear-gradient(135deg, #F0FDF4 0%, #FFFFFF 100%)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 900, fontSize: 18, color: '#0F172A' }}>
+                  {selectedRequest.requestCode} · {selectedRequest.bloodGroup} ({selectedRequest.bloodComponent})
+                </span>
+                <span style={{ ...statusPillStyle(selectedRequest.status), padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800 }}>
+                  {selectedRequest.status}
+                </span>
+              </div>
+              <span style={{ fontSize: 12, color: '#475569', fontWeight: 700 }}>
+                Donor ID: {selectedRequest.donorCode} · Role: {selectedRequest.role}
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, fontSize: 13, color: '#334155', marginBottom: 12 }}>
+              {selectedRequest.requesterName && <div><strong>Requester:</strong> {selectedRequest.requesterName}</div>}
+              {selectedRequest.patientLocation && <div><strong>Hospital / Area:</strong> {selectedRequest.patientLocation}</div>}
+              {selectedRequest.urgency && <div><strong>Urgency:</strong> {selectedRequest.urgency}</div>}
+              {selectedRequest.distanceKm != null && <div><strong>Distance:</strong> ~{selectedRequest.distanceKm} km</div>}
+            </div>
+            {selectedRequest.message && (
+              <div style={{ padding: '10px 12px', borderRadius: 10, background: '#fff', border: '1px solid #CBD5E1', marginBottom: 12, fontSize: 13.5, display: 'flex', gap: 8 }}>
+                <MessageSquare size={16} style={{ flexShrink: 0, marginTop: 2, color: '#0F766E' }} />
+                <span><strong>Requirement message:</strong> {selectedRequest.message}</span>
+              </div>
+            )}
+            {selectedRequest.status === 'ACCEPTED' && (
+              <div style={{ padding: 12, borderRadius: 10, background: '#DCFCE7', border: '1px solid #86EFAC', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ fontSize: 13.5, color: '#14532D' }}>
+                  <strong>Match Confirmed!</strong>{' '}
+                  {selectedRequest.role === 'DONOR' && selectedRequest.requesterPhone && (
+                    <>Requester Phone: <strong>{selectedRequest.requesterPhone}</strong></>
+                  )}
+                  {selectedRequest.role === 'REQUESTER' && selectedRequest.donorPhone && (
+                    <>Donor Phone: <strong>{selectedRequest.donorPhone}</strong></>
+                  )}
+                </div>
+                {selectedRequest.counterpartyWhatsappUrl && (
+                  <a href={selectedRequest.counterpartyWhatsappUrl} target="_blank" rel="noopener noreferrer" style={whatsappButton}>
+                    <WhatsAppIcon size={16} color="#ffffff" /> Chat on WhatsApp <ExternalLink size={14} />
+                  </a>
+                )}
+              </div>
+            )}
+            {selectedRequest.status === 'PENDING' && selectedRequest.role === 'DONOR' && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  disabled={actionId === selectedRequest.requestId}
+                  onClick={() => respondToRequest(selectedRequest.requestId, 'ACCEPTED', true)}
+                  style={primaryButton}
+                >
+                  <CheckCircle2 size={16} /> I accept &amp; share number
+                </button>
+                <button
+                  type="button"
+                  disabled={actionId === selectedRequest.requestId}
+                  onClick={() => respondToRequest(selectedRequest.requestId, 'DECLINED', false)}
+                  style={secondaryButton}
+                >
+                  Decline
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {loading ? (
           <div style={{ ...cardStyle, textAlign: 'center', padding: 44 }}>
             <Loader2 className="blood-connect-spin" size={26} />
@@ -381,14 +602,15 @@ export default function BloodConnect() {
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 18, alignItems: 'start' }}>
               <section style={cardStyle}>
-                <SectionTitle icon={HeartHandshake} title="Become a donor" subtitle="Register with your blood group and approximate location." />
+                <SectionTitle icon={HeartHandshake} title="Become a donor" subtitle="Uses your OTP health account + approximate location." />
                 {profile ? (
                   <div>
                     <div style={{ border: '1px solid #A7F3D0', background: '#F0FDF4', borderRadius: 12, padding: 14, marginBottom: 14 }}>
                       <div style={{ fontWeight: 800, color: '#065F46', display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <CheckCircle2 size={18} /> Donor profile active
+                        <CheckCircle2 size={18} /> Donor profile active · {profile.donorCode || `BC-DON-${profile.donorId}`}
                       </div>
-                      <div style={{ color: '#0F172A', marginTop: 8 }}>Blood group: <strong>{profile.bloodGroup}</strong></div>
+                      <div style={{ color: '#0F172A', marginTop: 8 }}>Blood group: <strong>{profile.bloodGroup}</strong> {profile.donorName ? `· ${profile.donorName}` : ''}</div>
+                      {profile.city && <div style={{ fontSize: 12, color: '#475569', marginTop: 3 }}>Area: {profile.city}</div>}
                       <div style={{ fontSize: 12, color: '#64748B', marginTop: 4 }}>Group status: {profile.verificationStatus?.replaceAll('_', ' ') || 'SELF REPORTED'}</div>
                       <div style={{ fontSize: 12, color: '#64748B', marginTop: 3 }}>Last confirmed: {dateLabel(profile.lastConfirmedAt)}</div>
                       <div style={{ fontSize: 12, color: '#64748B', marginTop: 3 }}>Availability: <strong>{profile.availabilityStatus}</strong></div>
@@ -399,74 +621,143 @@ export default function BloodConnect() {
                     <button type="button" disabled={saving} onClick={withdrawRegistration} style={{ ...secondaryButton, marginLeft: 8, marginTop: 8, color: '#991B1B' }}>
                       Withdraw registration
                     </button>
-                    <form onSubmit={registerDonor} style={{ marginTop: 18, borderTop: '1px solid #E2E8F0', paddingTop: 16 }}>
-                      <label style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Update blood group</label>
+                    <form onSubmit={registerDonor} style={{ marginTop: 18, borderTop: '1px solid #E2E8F0', paddingTop: 16, display: 'grid', gap: 10 }}>
+                      <label style={{ display: 'block', fontSize: 13, fontWeight: 700 }}>Update donor profile</label>
                       <select value={donorGroup} onChange={(e) => setDonorGroup(e.target.value)} style={fieldStyle}>
                         {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
                       </select>
-                      <button type="submit" disabled={saving || !coords} style={{ ...secondaryButton, marginTop: 10 }}>
+                      <input type="text" placeholder="Your name" value={donorName} onChange={(e) => setDonorName(e.target.value)} style={fieldStyle} />
+                      <input type="text" placeholder="City / Area" value={donorCity} onChange={(e) => setDonorCity(e.target.value)} style={fieldStyle} />
+                      <button type="submit" disabled={saving || !coords} style={secondaryButton}>
                         Update profile and location
                       </button>
                     </form>
                   </div>
                 ) : (
-                  <form onSubmit={registerDonor} style={{ display: 'grid', gap: 13 }}>
+                  <form onSubmit={registerDonor} style={{ display: 'grid', gap: 12 }}>
                     <div>
                       <label htmlFor="donor-blood-group" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Your blood group</label>
                       <select id="donor-blood-group" value={donorGroup} onChange={(e) => setDonorGroup(e.target.value)} style={fieldStyle}>
                         {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
                       </select>
                     </div>
-                    <p style={{ fontSize: 12, margin: 0 }}>Your number is taken from your verified AarogyaFlow login. You do not need to enter it again.</p>
+                    <div>
+                      <label htmlFor="donor-name" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Name (from your account, editable)</label>
+                      <input id="donor-name" type="text" placeholder="Full Name" value={donorName} onChange={(e) => setDonorName(e.target.value)} style={fieldStyle} />
+                    </div>
+                    <div>
+                      <label htmlFor="donor-city" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>City / Locality</label>
+                      <input id="donor-city" type="text" placeholder="e.g. Thane, Mumbai, Civil Hospital Road" value={donorCity} onChange={(e) => setDonorCity(e.target.value)} style={fieldStyle} />
+                    </div>
+                    <p style={{ fontSize: 12, margin: 0, color: '#475569' }}>Verified account phone: <strong>{prefill?.phone || patient?.subject}</strong></p>
                     <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12, color: '#334155' }}>
                       <input type="checkbox" checked={allowRequests} onChange={(e) => setAllowRequests(e.target.checked)} style={{ marginTop: 3 }} />
-                      <span>I agree to receive donor contact requests in my in-app inbox. No phone number is shown to a requester unless I approve sharing it.</span>
+                      <span>I agree to receive blood request alerts on WhatsApp and my inbox. My phone is shared only after I reply I accept.</span>
                     </label>
                     <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12, color: '#334155' }}>
                       <input type="checkbox" checked={allowLocation} onChange={(e) => setAllowLocation(e.target.checked)} style={{ marginTop: 3 }} />
-                      <span>I consent to storing my approximate location (rounded to about 100 metres) for nearby matching. My address and coordinates are never shown to other users.</span>
+                      <span>I consent to storing approximate location (~100m rounded) for nearby matching.</span>
                     </label>
                     <button type="submit" disabled={saving || !coords || !allowRequests || !allowLocation} style={primaryButton}>
                       {saving ? <Loader2 size={16} /> : <ShieldCheck size={16} />} Register as donor
                     </button>
-                    <p style={{ margin: 0, fontSize: 11, color: '#64748B' }}>Your blood group is self-reported and unverified until a blood bank checks it. Registration is not medical clearance.</p>
                   </form>
                 )}
               </section>
 
               <section style={cardStyle}>
-                <SectionTitle icon={Droplet} title="Find blood nearby" subtitle="Search the local donor registry and EkaCare UHI independently." />
-                <form onSubmit={search} style={{ display: 'grid', gap: 12 }}>
-                  <div>
-                    <label htmlFor="search-blood-group" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Required blood group</label>
-                    <select id="search-blood-group" value={searchGroup} onChange={(e) => setSearchGroup(e.target.value)} style={fieldStyle}>
-                      {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
-                    </select>
+                <SectionTitle icon={Droplet} title="Find blood & notify nearest donors" subtitle="Search local donors + EkaCare UHI and send automatic WhatsApp alerts." />
+                <form onSubmit={search} style={{ display: 'grid', gap: 11 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label htmlFor="search-blood-group" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Blood group</label>
+                      <select id="search-blood-group" value={searchGroup} onChange={(e) => setSearchGroup(e.target.value)} style={fieldStyle}>
+                        {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="blood-radius" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Radius</label>
+                      <select id="blood-radius" value={radiusKm} onChange={(e) => setRadiusKm(e.target.value)} style={fieldStyle}>
+                        {[5, 10, 15, 25, 50, 100].map((radius) => <option key={radius} value={radius}>{radius} km</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label htmlFor="blood-component" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Component</label>
+                      <select id="blood-component" value={component} onChange={(e) => setComponent(e.target.value)} style={fieldStyle}>
+                        {COMPONENTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="blood-urgency" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Urgency</label>
+                      <select id="blood-urgency" value={urgency} onChange={(e) => setUrgency(e.target.value)} style={fieldStyle}>
+                        {URGENCY_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                      </select>
+                    </div>
                   </div>
                   <div>
-                    <label htmlFor="blood-component" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Blood component</label>
-                    <select id="blood-component" value={component} onChange={(e) => setComponent(e.target.value)} style={fieldStyle}>
-                      {COMPONENTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                    </select>
+                    <label htmlFor="patient-location" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Hospital / Patient location</label>
+                    <input
+                      id="patient-location"
+                      type="text"
+                      placeholder="e.g. District Civil Hospital, Ward 3"
+                      value={patientLocation}
+                      onChange={(e) => setPatientLocation(e.target.value)}
+                      style={fieldStyle}
+                    />
                   </div>
                   <div>
-                    <label htmlFor="blood-radius" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Search radius</label>
-                    <select id="blood-radius" value={radiusKm} onChange={(e) => setRadiusKm(e.target.value)} style={fieldStyle}>
-                      {[5, 10, 15, 25, 50, 100].map((radius) => <option key={radius} value={radius}>{radius} km</option>)}
-                    </select>
+                    <label htmlFor="request-message" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 5 }}>Message / Requirement details for donors</label>
+                    <textarea
+                      id="request-message"
+                      rows={2}
+                      placeholder="e.g. Need 2 units by 6 PM for surgery"
+                      value={requestMessage}
+                      onChange={(e) => setRequestMessage(e.target.value)}
+                      style={fieldStyle}
+                    />
                   </div>
-                  <button type="submit" disabled={searching || !coords} style={primaryButton}>
-                    {searching ? <Loader2 size={16} /> : <MapPin size={16} />} Search donors and blood banks
-                  </button>
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12, color: '#334155' }}>
+                    <input type="checkbox" checked={shareRequesterContact} onChange={(e) => setShareRequesterContact(e.target.checked)} style={{ marginTop: 3 }} />
+                    <span>Share my verified phone number when a donor replies <strong>I accept</strong> so we can chat directly on WhatsApp.</span>
+                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                    <button type="submit" disabled={searching || !coords} style={primaryButton}>
+                      {searching ? <Loader2 size={16} /> : <MapPin size={16} />} Search donors &amp; banks
+                    </button>
+                    <button type="button" disabled={notifyingNearest || !coords} onClick={handleSearchAndNotifyNearest} style={urgentButton}>
+                      {notifyingNearest ? <Loader2 size={16} /> : <Send size={16} />} Notify nearest on WhatsApp
+                    </button>
+                  </div>
                 </form>
-                <p style={{ margin: '12px 0 0', fontSize: 11, color: '#64748B' }}>Search results are discovery information only. Confirm current stock, donor eligibility and compatibility with the blood bank or treating clinician.</p>
+                <p style={{ margin: '12px 0 0', fontSize: 11, color: '#64748B' }}>Auto-notify sends nearest matching donors a WhatsApp message with your requirement hyperlink and an &ldquo;I accept&rdquo; button.</p>
               </section>
             </div>
+
+            {notifiedList.length > 0 && (
+              <section style={{ ...cardStyle, marginTop: 22, borderColor: '#FCA5A5', background: '#FFF1F2' }}>
+                <SectionTitle icon={Send} title="WhatsApp alerts sent to nearest donors" subtitle="Donors received a direct link to view your requirements and tap I accept." />
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {notifiedList.map((n) => (
+                    <div key={n.requestId} style={{ background: '#fff', border: '1px solid #FECACA', borderRadius: 12, padding: 12, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                      <div>
+                        <strong>{n.requestCode}</strong> · Donor <strong>{n.donorCode}</strong> {n.donorName ? `(${n.donorName})` : ''}
+                        <div style={{ fontSize: 12, color: '#64748B' }}>{n.donorCity ? `${n.donorCity} · ` : ''}~{n.distanceKm} km away</div>
+                      </div>
+                      <span style={{ ...statusPillStyle(n.status), padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800 }}>
+                        {n.whatsappDispatched ? 'WhatsApp Sent · ' : ''}{n.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {(localDonors.length > 0 || uhi) && (
               <section style={{ marginTop: 22, display: 'grid', gap: 18 }}>
                 <div style={cardStyle}>
-                  <SectionTitle icon={Users} title="Nearby registered donors" subtitle="Matches from AarogyaFlow's local donor registry. These are not blood-bank inventory results." />
+                  <SectionTitle icon={Users} title="Nearby registered donors" subtitle="Send a WhatsApp + portal request to any matched donor below." />
                   {localDonors.length === 0 ? (
                     <p style={{ margin: 0 }}>No available registered donors matched within {radiusKm} km.</p>
                   ) : (
@@ -475,20 +766,20 @@ export default function BloodConnect() {
                         <div key={donor.donorId} style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 13, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                           <span style={{ width: 38, height: 38, background: '#FEF2F2', color: '#B91C1C', borderRadius: 11, display: 'grid', placeItems: 'center' }}><Droplet size={19} /></span>
                           <div style={{ flex: 1, minWidth: 150 }}>
-                            <div style={{ fontWeight: 800, color: '#0F172A' }}>{donor.bloodGroup} donor · {donor.distanceKm} km away</div>
-                            <div style={{ color: '#64748B', fontSize: 11 }}>{donor.verificationStatus?.replaceAll('_', ' ')} · last confirmed {dateLabel(donor.lastConfirmedAt)}</div>
+                            <div style={{ fontWeight: 800, color: '#0F172A' }}>
+                              {donor.donorCode || `BC-DON-${donor.donorId}`} · {donor.bloodGroup} · {donor.distanceKm} km away
+                            </div>
+                            <div style={{ color: '#64748B', fontSize: 12 }}>
+                              {donor.donorName ? `${donor.donorName} · ` : ''}{donor.city ? `${donor.city} · ` : ''}{donor.verificationStatus?.replaceAll('_', ' ')} · confirmed {dateLabel(donor.lastConfirmedAt)}
+                            </div>
                           </div>
                           <button type="button" disabled={actionId === donor.donorId} onClick={() => requestDonor(donor.donorId)} style={secondaryButton}>
-                            {actionId === donor.donorId ? <Loader2 size={15} /> : <HeartHandshake size={15} />} Request contact
+                            {actionId === donor.donorId ? <Loader2 size={15} /> : <Send size={15} />} Send WhatsApp Request
                           </button>
                         </div>
                       ))}
                     </div>
                   )}
-                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12, marginTop: 14, color: '#334155' }}>
-                    <input type="checkbox" checked={shareRequesterContact} onChange={(e) => setShareRequesterContact(e.target.checked)} style={{ marginTop: 3 }} />
-                    <span>Allow the matched donor to see my verified phone number for this request. Leave unchecked to keep it private.</span>
-                  </label>
                 </div>
 
                 {uhi && (
@@ -521,27 +812,44 @@ export default function BloodConnect() {
             )}
 
             <section style={{ ...cardStyle, marginTop: 22 }}>
-              <SectionTitle icon={Clock3} title="Contact requests" subtitle="Each person's mobile number is shared only with that person's consent." />
+              <SectionTitle icon={Clock3} title="Requests & Confirmed Matches" subtitle="Accepted matches show the Match ID, Donor ID, phone numbers, and WhatsApp chat links." />
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 20 }}>
                 <div>
-                  <h3 style={{ fontSize: 15, marginBottom: 10, color: '#0F172A' }}>Requests sent to me</h3>
-                  {incoming.length === 0 ? <p style={{ fontSize: 13 }}>No pending donor requests.</p> : (
+                  <h3 style={{ fontSize: 15, marginBottom: 10, color: '#0F172A' }}>Requests sent to me (Donor Inbox)</h3>
+                  {incoming.length === 0 ? <p style={{ fontSize: 13 }}>No incoming donor requests yet.</p> : (
                     <div style={{ display: 'grid', gap: 10 }}>
                       {incoming.map((request) => (
                         <div key={request.requestId} style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 12 }}>
-                          <div style={{ fontWeight: 800 }}>{request.bloodGroup} · {request.bloodComponent}</div>
-                          <div style={{ fontSize: 12, color: '#64748B', margin: '4px 0 10px' }}>{dateLabel(request.createdAt)}</div>
-                          {request.requesterPhone && <div style={{ fontSize: 12, marginBottom: 8 }}>Requester phone (shared by requester): <strong>{request.requesterPhone}</strong></div>}
-                          <label style={{ display: 'flex', gap: 8, fontSize: 11, marginBottom: 10, color: '#475569' }}>
-                            <input type="checkbox" id={'share-donor-' + request.requestId} /> Share my number if I accept this request
-                          </label>
-                          <div style={{ display: 'flex', gap: 8 }}>
-                            <button type="button" disabled={actionId === request.requestId} onClick={() => {
-                              const input = document.getElementById('share-donor-' + request.requestId);
-                              respondToRequest(request.requestId, 'ACCEPTED', Boolean(input?.checked));
-                            }} style={primaryButton}>Accept</button>
-                            <button type="button" disabled={actionId === request.requestId} onClick={() => respondToRequest(request.requestId, 'DECLINED', false)} style={secondaryButton}>Decline</button>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontWeight: 800 }}>{request.requestCode || `BC-REQ-${request.requestId}`} · {request.bloodGroup} · {request.bloodComponent}</span>
+                            <span style={{ ...statusPillStyle(request.status), padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800 }}>{request.status}</span>
                           </div>
+                          <div style={{ fontSize: 12, color: '#64748B', margin: '4px 0 6px' }}>{dateLabel(request.createdAt)}{request.distanceKm != null ? ` · ~${request.distanceKm} km` : ''}</div>
+                          {request.patientLocation && <div style={{ fontSize: 12, color: '#334155', marginBottom: 4 }}>Location: {request.patientLocation}</div>}
+                          {request.message && <div style={{ fontSize: 12, color: '#334155', marginBottom: 6 }}>Message: {request.message}</div>}
+                          {request.requesterPhone && (
+                            <div style={{ fontSize: 12.5, marginBottom: 8, color: '#065F46', display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <Phone size={13} /> Requester{request.requesterName ? ` (${request.requesterName})` : ''}: <strong>{request.requesterPhone}</strong>
+                            </div>
+                          )}
+                          {request.status === 'PENDING' ? (
+                            <>
+                              <label style={{ display: 'flex', gap: 8, fontSize: 11, marginBottom: 10, color: '#475569' }}>
+                                <input type="checkbox" defaultChecked id={'share-donor-' + request.requestId} /> Share my number when I accept
+                              </label>
+                              <div style={{ display: 'flex', gap: 8 }}>
+                                <button type="button" disabled={actionId === request.requestId} onClick={() => {
+                                  const input = document.getElementById('share-donor-' + request.requestId);
+                                  respondToRequest(request.requestId, 'ACCEPTED', Boolean(input?.checked));
+                                }} style={primaryButton}>I accept</button>
+                                <button type="button" disabled={actionId === request.requestId} onClick={() => respondToRequest(request.requestId, 'DECLINED', false)} style={secondaryButton}>Decline</button>
+                              </div>
+                            </>
+                          ) : request.whatsappUrl && (
+                            <a href={request.whatsappUrl} target="_blank" rel="noopener noreferrer" style={{ ...whatsappButton, padding: '8px 12px', fontSize: 12 }}>
+                              <WhatsAppIcon size={14} color="#ffffff" /> Chat on WhatsApp
+                            </a>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -552,13 +860,32 @@ export default function BloodConnect() {
                     <h3 style={{ fontSize: 15, marginBottom: 10, color: '#0F172A' }}>Requests I sent</h3>
                     <button type="button" onClick={refreshRequests} style={{ ...secondaryButton, padding: '6px 9px', fontSize: 11 }}><RefreshCw size={13} /> Refresh</button>
                   </div>
-                  {outgoing.length === 0 ? <p style={{ fontSize: 13 }}>You have not sent any requests.</p> : (
+                  {outgoing.length === 0 ? <p style={{ fontSize: 13 }}>You have not sent any requests yet.</p> : (
                     <div style={{ display: 'grid', gap: 10 }}>
                       {outgoing.map((request) => (
                         <div key={request.requestId} style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 12 }}>
-                          <div style={{ fontWeight: 800 }}>{request.bloodGroup} · {request.bloodComponent}</div>
-                          <div style={{ fontSize: 12, color: '#64748B', marginTop: 4 }}>Status: <strong>{request.status}</strong></div>
-                          {request.donorPhone && <div style={{ fontSize: 12, color: '#065F46', marginTop: 6 }}>Donor contact (shared by donor): <strong>{request.donorPhone}</strong></div>}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontWeight: 800 }}>{request.requestCode || `BC-REQ-${request.requestId}`} · {request.bloodGroup} · {request.bloodComponent}</span>
+                            <span style={{ ...statusPillStyle(request.status), padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800 }}>{request.status}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
+                            Donor ID: <strong>{request.donorCode || `BC-DON-${request.donorId}`}</strong>
+                            {request.donorName ? ` · ${request.donorName}` : ''}
+                            {request.donorCity ? ` · ${request.donorCity}` : ''}
+                          </div>
+                          {request.message && <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>Message: {request.message}</div>}
+                          {request.donorPhone && (
+                            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, background: '#F0FDF4', padding: '8px 10px', borderRadius: 8 }}>
+                              <span style={{ fontSize: 12.5, color: '#065F46' }}>
+                                <Phone size={13} style={{ verticalAlign: 'middle' }} /> Donor Phone: <strong>{request.donorPhone}</strong>
+                              </span>
+                              {request.whatsappUrl && (
+                                <a href={request.whatsappUrl} target="_blank" rel="noopener noreferrer" style={{ ...whatsappButton, padding: '6px 10px', fontSize: 12 }}>
+                                  <WhatsAppIcon size={14} color="#ffffff" /> Chat on WhatsApp
+                                </a>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
