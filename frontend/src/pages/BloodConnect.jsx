@@ -211,8 +211,8 @@ export default function BloodConnect() {
         bloodGroup: donorGroup,
         latitude: coords.latitude,
         longitude: coords.longitude,
-        notificationConsent: allowRequests,
-        locationConsent: allowLocation,
+        notificationConsent: profile ? true : allowRequests,
+        locationConsent: profile ? true : allowLocation,
       });
       setProfile(saved);
       setNotice('Your donor profile is saved. Your blood group is marked as self-reported until a blood bank verifies it.');

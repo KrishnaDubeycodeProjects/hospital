@@ -15,9 +15,10 @@ import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.Map;
 
 @RestController
@@ -91,12 +92,19 @@ public class BloodConnectController {
     @PostMapping("/search")
     public Map<String, Object> searchBlood(@Valid @RequestBody BloodSearchRequest request) {
         String requesterPhone = currentUser.requirePatientPhone();
-        var localDonors = bloodConnectService.findNearbyDonors(
-                requesterPhone, request.bloodGroup(), request.latitude(),
-                request.longitude(), request.radiusKm());
-        var uhi = ekaCareBloodBankService.startLocationSearch(
-                request.bloodGroup(), request.bloodComponent(),
-                request.latitude(), request.longitude(), request.radiusKm());
+        CompletableFuture<List<BloodConnectService.DonorMatch>> localDonorsFuture =
+                CompletableFuture.supplyAsync(() -> bloodConnectService.findNearbyDonors(
+                        requesterPhone, request.bloodGroup(), request.latitude(),
+                        request.longitude(), request.radiusKm()));
+
+        CompletableFuture<EkaCareBloodBankService.UhiSearchResult> uhiFuture =
+                CompletableFuture.supplyAsync(() -> ekaCareBloodBankService.startLocationSearch(
+                        request.bloodGroup(), request.bloodComponent(),
+                        request.latitude(), request.longitude(), request.radiusKm()));
+
+        // Both sources are queried concurrently; neither source is treated as the other's inventory.
+        var localDonors = localDonorsFuture.join();
+        var uhi = uhiFuture.join();
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("localDonors", localDonors);
