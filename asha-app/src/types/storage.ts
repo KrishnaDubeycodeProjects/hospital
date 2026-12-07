@@ -9,6 +9,10 @@ export interface FamilyUnit {
   headDob?: string; // Date of birth for head of household
   primaryPhone: string; // Primary contact phone number
   villageName: string;
+  buildingName?: string;
+  wing?: string;
+  floor?: string;
+  flatNumber?: string;
   visitIntervalDays: 7 | 15 | 30 | null;
   nextVisitDate: string;
   lastVisitedAt: string | null;

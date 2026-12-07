@@ -151,11 +151,11 @@ export const GridScreen: React.FC<GridScreenProps> = ({
     return true;
   };
 
-  // Map 24 households to interactive grid dots (strictly houses 1 to 24)
+  // Map registered households to interactive grid dots (with building/wing/floor/flat metadata)
   const gridDots: HouseholdDot[] = families
     .filter((fam) => {
       const num = Number(fam.houseNumber) || fam.sequentialNumber;
-      return num >= 1 && num <= 24;
+      return num >= 1;
     })
     .sort((a, b) => (Number(a.houseNumber) || a.sequentialNumber) - (Number(b.houseNumber) || b.sequentialNumber))
     .map((fam) => {
@@ -165,7 +165,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
 
       return {
         id: fam.sequentialNumber,
-        houseNo: Number(fam.houseNumber),
+        houseNo: Number(fam.houseNumber) || fam.sequentialNumber,
         familyName: fam.headName,
         totalMembers: famMembers.length || fam.totalMembers,
         lastVisited: fam.lastVisitedAt || t('noData'),
@@ -179,6 +179,10 @@ export const GridScreen: React.FC<GridScreenProps> = ({
         familyUnitId: fam.id,
         primaryPhone: fam.primaryPhone || '',
         villageName: fam.villageName || 'चाँदपुर गाँव',
+        buildingName: fam.buildingName,
+        wing: fam.wing,
+        floor: fam.floor,
+        flatNumber: fam.flatNumber,
         membersList: famMembers.map((m) => ({
           id: m.id,
           name: m.name,

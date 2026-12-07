@@ -1,9 +1,10 @@
 /** Household quick-view sheet (opened from a grid dot). Same props as before. */
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Home, Users, CalendarClock, CalendarCheck, ChevronRight } from 'lucide-react-native';
+import { Home, Users, CalendarClock, CalendarCheck, ChevronRight, MapPin } from 'lucide-react-native';
 import { HouseholdDot } from './DotGrid';
 import { StatusBadge } from './StatusBadge';
+import { formatLocationBreadcrumb, formatTileLabel } from '../services/locationHeatmap';
 import { Sheet, ListRow, Button, IconBadge, color, space, text, useTr } from '../ui';
 
 interface FamilyBottomSheetProps {
@@ -16,8 +17,20 @@ export const FamilyBottomSheet: React.FC<FamilyBottomSheetProps> = ({ dot, onClo
   const tr = useTr();
   if (!dot) return null;
 
+  const locationSummary = formatLocationBreadcrumb(dot, {
+    wingPrefix: tr('विंग', 'विंग', 'Wing'),
+    floorPrefix: tr('मंज़िल', 'मजला', 'Floor'),
+    flatPrefix: tr('फ़्लैट', 'फ्लॅट', 'Flat'),
+    housePrefix: tr('घर', 'घर', 'House'),
+  });
+
   return (
-    <Sheet visible={!!dot} onClose={onClose} closeLabel={tr('बंद करें', 'बंद करा', 'Close')} title={`${tr('घर', 'घर', 'House')} ${dot.houseNo}`}>
+    <Sheet
+      visible={!!dot}
+      onClose={onClose}
+      closeLabel={tr('बंद करें', 'बंद करा', 'Close')}
+      title={dot.flatNumber ? `${tr('फ़्लैट', 'फ्लॅट', 'Flat')} ${formatTileLabel(dot)}` : `${tr('घर', 'घर', 'House')} ${dot.houseNo}`}
+    >
       <View style={styles.head}>
         <IconBadge icon={Home} tone="accent" size="lg" />
         <View style={styles.headText}>
@@ -29,6 +42,9 @@ export const FamilyBottomSheet: React.FC<FamilyBottomSheetProps> = ({ dot, onClo
       </View>
 
       <View style={styles.rows}>
+        {locationSummary ? (
+          <ListRow icon={MapPin} tone="accent" title={tr('स्थान', 'ठिकाण', 'Location')} subtitle={locationSummary} />
+        ) : null}
         <ListRow icon={Users} tone="neutral" title={tr('सदस्य', 'सदस्य', 'Members')} right={<Text style={text.heading}>{dot.totalMembers}</Text>} />
         <ListRow icon={CalendarCheck} tone="neutral" title={tr('पिछली भेंट', 'मागील भेट', 'Last visit')} right={<Text style={styles.value}>{dot.lastVisited || '—'}</Text>} />
         <ListRow icon={CalendarClock} tone="neutral" title={tr('अगली भेंट', 'पुढील भेट', 'Next visit')} right={<Text style={styles.value}>{dot.nextVisit || '—'}</Text>} />

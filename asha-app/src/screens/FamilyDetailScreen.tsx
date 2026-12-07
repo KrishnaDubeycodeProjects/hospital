@@ -36,6 +36,7 @@ import {
 } from 'lucide-react-native';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
+import { formatLocationBreadcrumb, formatTileLabel } from '../services/locationHeatmap';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { ChildVaccinationRecord, FamilyMember } from '../types/storage';
 import {
@@ -318,11 +319,31 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     { key: '30days', tone: 'neutral', title: tr('30 दिन में', '30 दिवसांत', 'Within 30 days'), sub: tr('सामान्य जांच', 'नियमित तपासणी', 'Routine check') },
   ];
 
+  const locationBreadcrumb = currentFamily
+    ? formatLocationBreadcrumb(
+        {
+          buildingName: currentFamily.buildingName,
+          wing: currentFamily.wing,
+          floor: currentFamily.floor,
+          flatNumber: currentFamily.flatNumber,
+          houseNo,
+          villageName: currentFamily.villageName,
+        },
+        {
+          wingPrefix: tr('विंग', 'विंग', 'Wing'),
+          floorPrefix: tr('मंज़िल', 'मजला', 'Floor'),
+          flatPrefix: tr('फ़्लैट', 'फ्लॅट', 'Flat'),
+          housePrefix: tr('घर', 'घर', 'House'),
+        }
+      )
+    : `${tr('घर', 'घर', 'House')} ${houseNo}`;
+  const tileLabel = formatTileLabel({ flatNumber: currentFamily?.flatNumber, houseNo });
+
   return (
     <View style={styles.container}>
       <AppBar
         title={currentFamily?.headName || familyName}
-        subtitle={`${tr('घर', 'घर', 'House')} ${houseNo}`}
+        subtitle={locationBreadcrumb || `${tr('घर', 'घर', 'House')} ${houseNo}`}
         onBack={onBack}
         backLabel={tr('वापस', 'मागे', 'Back')}
         right={<IconButton icon={UserPlus} tone="accent" label={tr('सदस्य जोड़ें', 'सदस्य जोडा', 'Add member')} onPress={() => setShowAdd(true)} />}
@@ -333,14 +354,16 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         <Card>
           <View style={styles.headRow}>
             <View style={[styles.houseBadge, { backgroundColor: statusTone.bg }]}>
-              <Text style={[text.display, { color: statusTone.text }]}>{houseNo < 10 ? `0${houseNo}` : houseNo}</Text>
+              <Text style={[tileLabel.length > 3 ? styles.houseBadgeCompact : text.display, { color: statusTone.text }]} numberOfLines={1}>
+                {tileLabel}
+              </Text>
             </View>
             <View style={styles.flex}>
               <Text style={text.heading} numberOfLines={1}>
                 {currentFamily?.headName || familyName}
               </Text>
-              <Text style={text.caption} numberOfLines={1}>
-                {[currentFamily?.villageName, `${familyMembers.length} ${tr('सदस्य', 'सदस्य', 'Members')}`].filter(Boolean).join(' • ')}
+              <Text style={text.caption} numberOfLines={2}>
+                {[locationBreadcrumb, `${familyMembers.length} ${tr('सदस्य', 'सदस्य', 'Members')}`].filter(Boolean).join(' • ')}
               </Text>
               {status ? (
                 <View style={styles.pillRow}>
@@ -417,38 +440,40 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           const avatarTone = tonePalette(pregnant ? 'accent' : m.hasChronicCondition ? 'red' : child ? 'amber' : 'neutral');
           return (
             <View key={m.id} style={styles.memberWrap}>
-              <Pressable
-                onPress={() => onSelectMember(m)}
-                accessibilityRole="button"
-                accessibilityLabel={m.name}
-                style={({ pressed }) => [styles.memberCard, pressed && styles.pressed]}
-              >
-                <View style={[styles.avatar, { backgroundColor: avatarTone.bg }]}>
-                  <Text style={[styles.avatarText, { color: avatarTone.text }]}>{m.initials || initialsOf(m.name)}</Text>
-                </View>
-                <View style={styles.memberText}>
-                  <Text style={text.heading} numberOfLines={1}>
-                    {m.name}
-                  </Text>
-                  {meta ? (
-                    <Text style={text.caption} numberOfLines={1}>
-                      {meta}
+              <View style={styles.memberCard}>
+                <Pressable
+                  onPress={() => onSelectMember(m)}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.name}
+                  style={({ pressed }) => [styles.memberMainPress, pressed && styles.pressed]}
+                >
+                  <View style={[styles.avatar, { backgroundColor: avatarTone.bg }]}>
+                    <Text style={[styles.avatarText, { color: avatarTone.text }]}>{m.initials || initialsOf(m.name)}</Text>
+                  </View>
+                  <View style={styles.memberText}>
+                    <Text style={text.heading} numberOfLines={1}>
+                      {m.name}
                     </Text>
-                  ) : null}
-                  {pregnant || m.isHrp || m.hasChronicCondition || child ? (
-                    <View style={styles.pillRow}>
-                      {pregnant ? <StatusPill tone="accent" icon={Baby} label={tr('गर्भवती', 'गरोदर', 'Pregnant')} /> : null}
-                      {m.isHrp ? <StatusPill tone="red" icon={ShieldAlert} label="HRP" /> : null}
-                      {m.hasChronicCondition ? <StatusPill tone="red" icon={HeartPulse} label={m.ncdDiagnosis || 'NCD'} /> : null}
-                      {child ? <StatusPill tone="amber" icon={Syringe} label={tr('शिशु', 'बाळ', 'Infant')} /> : null}
-                    </View>
-                  ) : null}
-                </View>
+                    {meta ? (
+                      <Text style={text.caption} numberOfLines={1}>
+                        {meta}
+                      </Text>
+                    ) : null}
+                    {pregnant || m.isHrp || m.hasChronicCondition || child ? (
+                      <View style={styles.pillRow}>
+                        {pregnant ? <StatusPill tone="accent" icon={Baby} label={tr('गर्भवती', 'गरोदर', 'Pregnant')} /> : null}
+                        {m.isHrp ? <StatusPill tone="red" icon={ShieldAlert} label="HRP" /> : null}
+                        {m.hasChronicCondition ? <StatusPill tone="red" icon={HeartPulse} label={m.ncdDiagnosis || 'NCD'} /> : null}
+                        {child ? <StatusPill tone="amber" icon={Syringe} label={tr('शिशु', 'बाळ', 'Infant')} /> : null}
+                      </View>
+                    ) : null}
+                  </View>
+                  <ChevronRight size={20} color={color.faint} strokeWidth={2} />
+                </Pressable>
                 {!isVirtualHead ? (
                   <IconButton icon={Trash2} tone="red" label={`${m.name} ${tr('हटाएं', 'काढा', 'Remove')}`} onPress={() => setMemberToDelete(m)} />
                 ) : null}
-                <ChevronRight size={20} color={color.faint} strokeWidth={2} />
-              </Pressable>
+              </View>
 
               {child ? (
                 <Pressable
@@ -670,7 +695,8 @@ const styles = StyleSheet.create({
   content: { padding: space.lg, gap: space.md, paddingBottom: space.xxl * 2 },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  houseBadge: { width: 64, height: 64, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseBadge: { width: 64, height: 64, paddingHorizontal: 4, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseBadgeCompact: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
   headAction: { marginTop: space.md },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: 4 },
   alertRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
@@ -680,13 +706,19 @@ const styles = StyleSheet.create({
   memberCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.md,
+    gap: space.xs,
     padding: space.md,
     backgroundColor: color.surface,
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: color.line,
     ...elevation.card,
+  },
+  memberMainPress: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
   },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 18, fontWeight: '800' },

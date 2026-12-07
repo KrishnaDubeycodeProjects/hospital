@@ -15,6 +15,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { FamilyMember, FamilyUnit } from '../types/storage';
 import { fuzzySearchFamilies, SearchMatchResult } from '../services/fuzzySearch';
+import { formatLocationBreadcrumb, formatTileLabel } from '../services/locationHeatmap';
 import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
 import {
   Button,
@@ -169,12 +170,42 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
           style={({ pressed }) => [styles.familyCard, pressed && styles.pressed]}
         >
           <View style={[styles.houseNo, { backgroundColor: statusTone.bg }]}>
-            <Text style={[text.display, { color: statusTone.text }]}>{house < 10 ? `0${house}` : house}</Text>
+            {(() => {
+              const tileLabel = formatTileLabel({ flatNumber: family.flatNumber, houseNo: house });
+              return (
+                <Text
+                  style={[tileLabel.length > 3 ? styles.houseNoCompact : text.display, { color: statusTone.text }]}
+                  numberOfLines={1}
+                >
+                  {tileLabel}
+                </Text>
+              );
+            })()}
           </View>
           <View style={styles.familyText}>
             <Text style={text.heading} numberOfLines={1}>
               {family.headName}
             </Text>
+            {family.buildingName || family.flatNumber ? (
+              <Text style={text.caption} numberOfLines={1}>
+                {formatLocationBreadcrumb(
+                  {
+                    buildingName: family.buildingName,
+                    wing: family.wing,
+                    floor: family.floor,
+                    flatNumber: family.flatNumber,
+                    houseNo: house,
+                    villageName: family.villageName,
+                  },
+                  {
+                    wingPrefix: tr('विंग', 'विंग', 'Wing'),
+                    floorPrefix: tr('मंज़िल', 'मजला', 'Floor'),
+                    flatPrefix: tr('फ़्लैट', 'फ्लॅट', 'Flat'),
+                    housePrefix: tr('घर', 'घर', 'House'),
+                  }
+                )}
+              </Text>
+            ) : null}
             <View style={styles.metaRow}>
               <Users size={14} color={color.muted} strokeWidth={2} />
               <Text style={text.caption}>
@@ -245,7 +276,11 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             style={styles.searchInput}
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder={isListening ? tr('सुन रहे हैं…', 'ऐकत आहे…', 'Listening…') : tr('नाम या घर नंबर', 'नाव किंवा घर क्रमांक', 'Name or house number')}
+            placeholder={
+              isListening
+                ? tr('सुन रहे हैं…', 'ऐकत आहे…', 'Listening…')
+                : tr('नाम, बिल्डिंग, फ़्लैट या घर नंबर', 'नाव, इमारत, फ्लॅट किंवा घर क्रमांक', 'Name, building, flat, or house no.')
+            }
             placeholderTextColor={color.faint}
             accessibilityLabel={tr('खोजें', 'शोधा', 'Search')}
           />
@@ -386,7 +421,8 @@ const styles = StyleSheet.create({
     ...elevation.card,
   },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
-  houseNo: { width: 64, height: 64, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseNo: { width: 64, height: 64, paddingHorizontal: 4, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  houseNoCompact: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
   familyText: { flex: 1, gap: 4 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   memberChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingLeft: space.sm },
