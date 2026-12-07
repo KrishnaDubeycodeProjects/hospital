@@ -20,7 +20,7 @@ export default function AyushmanFooter({
           backgroundColor: '#FFFFFF',
           padding: '10px 16px',
           boxSizing: 'border-box',
-          fontSize: '12px',
+          fontSize: '14px',
           color: '#64748B',
           userSelect: 'none',
           ...style,
@@ -60,13 +60,13 @@ export default function AyushmanFooter({
 
             <span style={{ color: '#CBD5E1', display: 'inline-block' }}>|</span>
 
-            <span style={{ color: '#475569', fontSize: '11.5px', fontWeight: 500 }}>
-              Care closer. Healthier tomorrow.
+            <span style={{ color: '#475569', fontSize: '14px', fontWeight: 500 }}>
+              {copy.tagline}
             </span>
           </div>
 
           {/* Right Status, Emergency & Copyright */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11.5px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '14px' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#16A34A', fontWeight: 600 }}>
               <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#25D366', display: 'inline-block' }} />
               <span>{copy.opdActive}</span>
@@ -148,11 +148,11 @@ function AboutModal({ onClose, copy }) {
           </button>
         </div>
 
-        <p style={{ fontSize: '13px', color: '#475569', lineHeight: 1.55, margin: '0 0 14px' }}>
+        <p style={{ fontSize: '16px', color: '#475569', lineHeight: 1.55, margin: '0 0 14px' }}>
           {copy.description}
         </p>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', color: '#166534', backgroundColor: '#F0FDF4', padding: '10px 12px', borderRadius: '8px', border: '1px solid #BBF7D0', marginBottom: '14px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '14px', color: '#166534', backgroundColor: '#F0FDF4', padding: '10px 12px', borderRadius: '8px', border: '1px solid #BBF7D0', marginBottom: '14px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <span>{copy.tagline}</span>
           </div>

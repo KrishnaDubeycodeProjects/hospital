@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import { HOME_STRINGS, getHomeStrings } from "./home.js";
 
 function leafPaths(value, prefix = "") {
-  return Object.entries(value).flatMap(([key, child]) => {
-    const path = prefix ? `${prefix}.${key}` : key;
-    return child && typeof child === "object" && !Array.isArray(child)
-      ? leafPaths(child, path)
-      : [[path, child]];
-  });
+  if (Array.isArray(value)) {
+    return value.flatMap((child, index) => leafPaths(child, `${prefix}[${index}]`));
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value).flatMap(([key, child]) => {
+      const path = prefix ? `${prefix}.${key}` : key;
+      return leafPaths(child, path);
+    });
+  }
+  return [[prefix, value]];
 }
 
 test("English and Hindi home copy expose the same string keys", () => {
