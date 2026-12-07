@@ -352,6 +352,7 @@ test('Sync coalescing, dependency-ordered chunking, and outcome propagation', ()
     { id: 'ob-f1-update', action: 'UPDATE_FAMILY', status: 'PENDING', createdAt: '2026-12-07T08:02:00Z', retryCount: 0, payload: { id: 'fam-1', headName: 'Latest Name', houseNumber: '1' } },
     { id: 'ob-s2', action: 'SUBMIT_SURVEY', status: 'PENDING', createdAt: '2026-12-07T08:03:00Z', retryCount: 0, payload: { id: 'srv-2', familyUnitId: 'fam-1', familyMemberId: 'mem-1', categoryCode: 'GENERAL', answers: { q: 2 } } },
     { id: 'ob-m1-add', action: 'ADD_MEMBER', status: 'PENDING', createdAt: '2026-12-07T08:04:00Z', retryCount: 0, payload: { id: 'mem-del', familyUnitId: 'fam-1', name: 'Temp', relationship: 'Son' } },
+    { id: 'ob-m1-upd', action: 'ADD_MEMBER', status: 'PENDING', createdAt: '2026-12-07T08:04:30Z', retryCount: 0, payload: { id: 'mem-del', familyUnitId: 'fam-1', name: 'Temp Updated', relationship: 'Son' } },
     { id: 'ob-m1-del', action: 'DELETE_MEMBER', status: 'PENDING', createdAt: '2026-12-07T08:05:00Z', retryCount: 0, payload: { id: 'mem-del', serverId: 77 } },
     { id: 'ob-vax-1', action: 'UPDATE_CHILD_VACCINE', status: 'PENDING', createdAt: '2026-12-07T08:06:00Z', retryCount: 0, payload: { childMemberId: 'c1', vaccineName: 'BCG', status: 'Due' } },
     { id: 'ob-vax-2', action: 'UPDATE_CHILD_VACCINE', status: 'PENDING', createdAt: '2026-12-07T08:07:00Z', retryCount: 0, payload: { childMemberId: 'c1', vaccineName: 'BCG', status: 'Given' } },
@@ -368,7 +369,8 @@ test('Sync coalescing, dependency-ordered chunking, and outcome propagation', ()
 
   assert.equal(built.body.families.length, 1);
   assert.equal(built.body.families[0].headName, 'Latest Name');
-  assert.equal(built.body.members.length, 0, 'DELETE_MEMBER supersedes earlier ADD_MEMBER');
+  assert.equal(built.body.members.length, 1, 'Latest ADD_MEMBER is kept so dependent surveys/visits succeed before DELETE_MEMBER');
+  assert.equal(built.body.members[0].name, 'Temp Updated');
   assert.equal(built.body.deletedMembers.length, 1);
   assert.equal(built.body.surveys.length, 3, '2 distinct surveys + 1 coalesced vaccine update');
   assert.equal(built.body.meetings.length, 1);
@@ -377,7 +379,7 @@ test('Sync coalescing, dependency-ordered chunking, and outcome propagation', ()
   assert.equal(built.body.followUps[0].status, 'PENDING');
   assert.equal(built.body.visitLogs.length, 2, 'Distinct LOG_VISIT items are never coalesced');
   assert.deepEqual(built.coalescedIds['ob-f1-update'], ['ob-f1-create']);
-  assert.deepEqual(built.coalescedIds['ob-m1-del'], ['ob-m1-add']);
+  assert.deepEqual(built.coalescedIds['ob-m1-upd'], ['ob-m1-add']);
 
   // Verify outcomes propagate from representative to superseded items
   const outcomes = planOutcomes(
@@ -400,6 +402,7 @@ test('Sync coalescing, dependency-ordered chunking, and outcome propagation', ()
   assert.equal(byId.get('ob-f1-create').outcome, 'SYNCED');
   assert.equal(byId.get('ob-f1-update').outcome, 'SYNCED');
   assert.equal(byId.get('ob-m1-add').outcome, 'SYNCED');
+  assert.equal(byId.get('ob-m1-upd').outcome, 'SYNCED');
   assert.equal(byId.get('ob-m1-del').outcome, 'SYNCED');
   assert.equal(byId.get('ob-flw-1').outcome, 'RETRY');
   assert.equal(byId.get('ob-flw-2').outcome, 'RETRY');
@@ -592,6 +595,164 @@ test('SyncApi sends stored ?since=, skips ping when skipPing=true, and chunks up
     const dlCall = calls.find((c) => c.url.includes('/api/sync/download'));
     assert.ok(dlCall.url.includes('since=2026-12-07T08%3A00%3A00Z'));
     assert.equal(await OfflineStorageService.getLastSyncTimestamp(), '2026-12-07T09:30:00Z');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Parent auto-queuing for seed records, unseeded child vaccine upsert, and pre-commit syncValidation', async () => {
+  const disk = new Map();
+  const rt = loadAppRuntime(disk);
+  const { OfflineStorageService, setStorageWorkerPhone } = rt.loadTsModule('src/storage/OfflineStorageService.ts');
+  const { buildUploadChunks } = rt.loadTsModule('src/api/syncContract.ts');
+  const val = rt.loadTsModule('src/services/syncValidation.ts');
+
+  // Demo worker 9876543210 has seed family f007 & seed member without serverId or outbox items
+  setStorageWorkerPhone('9876543210');
+  const fams = await OfflineStorageService.getFamilies();
+  const seedFam = fams.find((f) => f.id === 'f007-0000-0000-0007') || fams[0];
+  const seedMem = (await OfflineStorageService.getMembers(seedFam.id))[0];
+  assert.equal(seedFam.serverId, undefined);
+
+  // Submitting a survey on a seed family+member auto-queues parent CREATE_FAMILY and ADD_MEMBER first
+  await OfflineStorageService.saveSurveyResponse({
+    familyUnitId: seedFam.id,
+    familyMemberId: seedMem.id,
+    categoryCode: 'GENERAL',
+    ashaWorkerPhone: '9876543210',
+    answers: { otherCategory: 'NCD screening' },
+  });
+
+  const pendingAfterSurvey = await OfflineStorageService.getPendingOutbox();
+  assert.ok(pendingAfterSurvey.some((o) => o.action === 'CREATE_FAMILY' && o.payload.id === seedFam.id));
+  assert.ok(pendingAfterSurvey.some((o) => o.action === 'ADD_MEMBER' && o.payload.id === seedMem.id));
+  assert.ok(pendingAfterSurvey.some((o) => o.action === 'SUBMIT_SURVEY'));
+
+  const chunks = buildUploadChunks(pendingAfterSurvey, {
+    families: fams,
+    members: await OfflineStorageService.getMembers(),
+    followUps: [],
+    vaccinations: [],
+  });
+  assert.equal(chunks.chunks[0].body.families.length, 1);
+  assert.equal(chunks.chunks[0].body.members.length, 1);
+  assert.equal(chunks.chunks[0].body.surveys.length, 1);
+
+  // Unseeded child member vaccine update creates vaccination record & queues UPDATE_CHILD_VACCINE
+  const newChild = await OfflineStorageService.saveMember({
+    familyUnitId: seedFam.id,
+    name: 'Baby Aarav',
+    initials: 'BA',
+    relationship: 'Child',
+    age: 1,
+    gender: 'Male',
+    isAbhaLinked: false,
+    isPregnant: false,
+    hasChronicCondition: false,
+    isChild: true,
+  });
+  const vaxRec = await OfflineStorageService.updateVaccineStatus(newChild.id, 'BCG', 'Given');
+  assert.ok(vaxRec);
+  assert.equal(vaxRec.vaccines.BCG, 'Given');
+
+  // Pre-commit validation rejects synthetic head-* ids, empty surveys, duplicate members, invalid meetings & ANM codes
+  await assert.rejects(
+    () =>
+      OfflineStorageService.saveSurveyResponse({
+        familyUnitId: seedFam.id,
+        familyMemberId: `head-${seedFam.id}`,
+        categoryCode: 'PREGNANCY',
+        ashaWorkerPhone: '9876543210',
+        answers: { isPregnant: 'Yes' },
+      }),
+    /family member/i
+  );
+  await assert.rejects(
+    () =>
+      OfflineStorageService.saveSurveyResponse({
+        familyUnitId: seedFam.id,
+        familyMemberId: seedMem.id,
+        categoryCode: 'PREGNANCY',
+        ashaWorkerPhone: '9876543210',
+        answers: { recordedAt: new Date().toISOString(), memberName: seedMem.name },
+      }),
+    /answer at least one question/i
+  );
+  await assert.rejects(
+    () =>
+      OfflineStorageService.saveMember({
+        familyUnitId: seedFam.id,
+        name: 'Baby Aarav',
+        initials: 'BA',
+        relationship: 'Child',
+        age: 1,
+        gender: 'Male',
+        isAbhaLinked: false,
+        isPregnant: false,
+        hasChronicCondition: false,
+      }),
+    /already exists/i
+  );
+  await assert.rejects(
+    () =>
+      OfflineStorageService.saveMember({
+        familyUnitId: seedFam.id,
+        name: 'Rekha Devi',
+        initials: 'RD',
+        relationship: '',
+        gender: 'Female',
+        isAbhaLinked: false,
+        isPregnant: false,
+        hasChronicCondition: false,
+      }),
+    /relationship/i
+  );
+  assert.ok(val.validateAnmIdentifier('invalid-code'));
+  assert.equal(val.validateAnmIdentifier('9876543211'), null);
+  assert.equal(val.validateAnmIdentifier('ANM-QR-VAX-1234'), null);
+});
+
+test('SyncApi marks SEND_TO_ANM 422 as FAILED (no retry loop) and 401 as requiresLogin', async () => {
+  const disk = new Map();
+  const rt = loadAppRuntime(disk);
+  const { OfflineStorageService, setStorageWorkerPhone } = rt.loadTsModule('src/storage/OfflineStorageService.ts');
+  const { SyncApi } = rt.loadTsModule('src/api/syncApi.ts');
+
+  setStorageWorkerPhone('9876543209');
+  await OfflineStorageService.addToOutbox('SEND_TO_ANM', { sectionFilter: 'ALL', anmPhoneOrCode: 'ANM-QR-BAD' });
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/sync/send-to-anm')) {
+      return { ok: false, status: 422, async json() { return { error: 'ANM_NOT_FOUND' }; } };
+    }
+    if (String(url).includes('/api/sync/download')) {
+      return { ok: true, status: 200, async json() { return { families: [], members: [], visitLogs: [], followUps: [] }; } };
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  };
+  try {
+    const res422 = await SyncApi.syncOutbox('9876543209', 'CHILD_VAX', { skipPing: true, force: true });
+    assert.equal(res422.success, false);
+    const ob = await OfflineStorageService.getOutbox();
+    assert.equal(ob[0].status, 'FAILED');
+    assert.equal(ob[0].lastError, 'ANM_NOT_FOUND');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 401 triggers requiresLogin=true
+  await OfflineStorageService.addToOutbox('SEND_TO_ANM', { sectionFilter: 'ALL', anmPhoneOrCode: '9876543211' });
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/sync/send-to-anm')) {
+      return { ok: false, status: 401, async json() { return {}; } };
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  };
+  try {
+    const res401 = await SyncApi.syncOutbox('9876543209', 'CHILD_VAX', { skipPing: true, force: true });
+    assert.equal(res401.success, false);
+    assert.equal(res401.requiresLogin, true);
   } finally {
     globalThis.fetch = origFetch;
   }

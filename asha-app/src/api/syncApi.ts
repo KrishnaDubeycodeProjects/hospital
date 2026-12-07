@@ -4,6 +4,7 @@ import { OutboxItem } from '../types/storage';
 import { parseQrIdentifier } from '../utils/qrScannerHelper';
 import { authHeader } from './authSession';
 import {
+  MAX_RETRYABLE_ATTEMPTS,
   buildUploadChunks,
   planOutcomes,
   collectServerIds,
@@ -141,6 +142,7 @@ export interface SyncResult {
   syncedCount: number;
   qrPayload?: string;
   downloadedTasksCount?: number;
+  requiresLogin?: boolean;
 }
 
 type SyncLang = 'en' | 'mr' | string;
@@ -157,9 +159,9 @@ let inFlightSync: Promise<SyncResult> | null = null;
 let consecutiveFailures = 0;
 let nextAttemptAt = 0;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
-const UPLOAD_DOWNLOAD_TIMEOUT_MS = 15000;
+const UPLOAD_DOWNLOAD_TIMEOUT_MS = 30000;
 const ANM_CHO_TIMEOUT_MS = 10000;
-const PING_TIMEOUT_MS = 4000;
+const PING_TIMEOUT_MS = 10000;
 
 async function fetchWithTimeout(
   url: string,
@@ -519,6 +521,7 @@ export class SyncApi {
           return {
             success: false,
             mode: 'OFFLINE_QUEUED',
+            requiresLogin: true,
             message: msg(
               lang,
               `Session expired — please log in again. ${retryCount} records are safe on the phone.`,
@@ -545,7 +548,7 @@ export class SyncApi {
         const tailOutcomes: OutboxOutcome[] = [];
         // ANM dispatch has its own endpoint; only retire the item when the server confirms it.
         for (const anmItem of builtChunks.anmSends) {
-          let ok = false;
+          let outcome: OutboxOutcome;
           try {
             const res = await fetchWithTimeout(
               `${BACKEND_BASE_URL}/api/sync/send-to-anm`,
@@ -563,11 +566,29 @@ export class SyncApi {
               },
               ANM_CHO_TIMEOUT_MS
             );
-            ok = res.ok;
+            if (res.ok) {
+              outcome = { id: anmItem.id, outcome: 'SYNCED' };
+            } else if (res.status === 401 || res.status === 403) {
+              authRejected = true;
+              outcome = { id: anmItem.id, outcome: 'RETRY', error: 'SESSION_EXPIRED' };
+            } else if (res.status === 400 || res.status === 422) {
+              outcome = { id: anmItem.id, outcome: 'FAILED', error: 'ANM_NOT_FOUND' };
+            } else {
+              const attempts = (anmItem.retryCount || 0) + 1;
+              outcome =
+                attempts >= MAX_RETRYABLE_ATTEMPTS
+                  ? { id: anmItem.id, outcome: 'FAILED', error: 'ANM_SEND_FAILED' }
+                  : { id: anmItem.id, outcome: 'RETRY', error: 'ANM_SEND_FAILED' };
+            }
           } catch (anmErr) {
             console.warn('ANM remote sync note:', anmErr);
+            const attempts = (anmItem.retryCount || 0) + 1;
+            outcome =
+              attempts >= MAX_RETRYABLE_ATTEMPTS
+                ? { id: anmItem.id, outcome: 'FAILED', error: 'ANM_SEND_FAILED' }
+                : { id: anmItem.id, outcome: 'RETRY', error: 'ANM_SEND_FAILED' };
           }
-          tailOutcomes.push(ok ? { id: anmItem.id, outcome: 'SYNCED' } : { id: anmItem.id, outcome: 'RETRY', error: 'ANM_SEND_FAILED' });
+          tailOutcomes.push(outcome);
         }
 
         // CHO sector validations (physical referral triage / transport sign-off).
@@ -583,13 +604,23 @@ export class SyncApi {
               },
               ANM_CHO_TIMEOUT_MS
             );
+            if (res.status === 401 || res.status === 403) {
+              authRejected = true;
+            }
+            const attempts = (approval.retryCount || 0) + 1;
             outcome = res.ok
               ? { id: approval.id, outcome: 'SYNCED' }
               : res.status === 404 || res.status === 403
               ? { id: approval.id, outcome: 'FAILED', error: res.status === 404 ? 'NOT_IN_SECTOR' : 'NO_SECTOR' }
+              : attempts >= MAX_RETRYABLE_ATTEMPTS
+              ? { id: approval.id, outcome: 'FAILED', error: 'HTTP_' + res.status }
               : { id: approval.id, outcome: 'RETRY', error: 'HTTP_' + res.status };
           } catch {
-            outcome = { id: approval.id, outcome: 'RETRY', error: 'NETWORK' };
+            const attempts = (approval.retryCount || 0) + 1;
+            outcome =
+              attempts >= MAX_RETRYABLE_ATTEMPTS
+                ? { id: approval.id, outcome: 'FAILED', error: 'NETWORK' }
+                : { id: approval.id, outcome: 'RETRY', error: 'NETWORK' };
           }
           tailOutcomes.push(outcome);
         }
@@ -599,6 +630,21 @@ export class SyncApi {
           uploadedOk += tailOutcomes.filter((o) => o.outcome === 'SYNCED').length;
           failedCount += tailOutcomes.filter((o) => o.outcome === 'FAILED').length;
           retryCount += tailOutcomes.filter((o) => o.outcome === 'RETRY').length;
+        }
+
+        if (authRejected) {
+          registerFailure();
+          return {
+            success: false,
+            mode: 'OFFLINE_QUEUED',
+            requiresLogin: true,
+            message: msg(
+              lang,
+              `Session expired — please log in again. ${retryCount} records are safe on the phone.`,
+              `सत्र संपले — पुन्हा लॉगिन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
+            ),
+            syncedCount: uploadedOk,
+          };
         }
 
         if (retryCount > 0 && uploadedOk === 0) {
@@ -618,6 +664,7 @@ export class SyncApi {
 
       // 2. DOWNLOAD REMOTE REFERRAL & PATIENT UPDATES (delta via stored serverTimestamp)
       let newReferralsCount = 0;
+      let downloadAuthRejected = false;
       try {
         const lastSync = await OfflineStorageService.getLastSyncTimestamp();
         const sinceParam = lastSync || '1970-01-01T00:00:00Z';
@@ -629,7 +676,9 @@ export class SyncApi {
           UPLOAD_DOWNLOAD_TIMEOUT_MS
         );
 
-        if (downloadRes.ok) {
+        if (downloadRes.status === 401 || downloadRes.status === 403) {
+          downloadAuthRejected = true;
+        } else if (downloadRes.ok) {
           const remoteData = await downloadRes.json();
 
           // 🌟 Rehydrate & merge remote families, members, visit logs, and tombstones into local storage
@@ -680,6 +729,21 @@ export class SyncApi {
         }
       } catch (dlErr) {
         console.warn('Could not complete download sync:', dlErr);
+      }
+
+      if (downloadAuthRejected) {
+        registerFailure();
+        return {
+          success: false,
+          mode: 'OFFLINE_QUEUED',
+          requiresLogin: true,
+          message: msg(
+            lang,
+            'Session expired — please log in again. Data is safe on the phone.',
+            'सत्र संपले — पुन्हा लॉगिन करा. डेटा फोनमध्ये सुरक्षित आहे.'
+          ),
+          syncedCount: uploadedOk,
+        };
       }
 
       // CHO: refresh sector referrals from every ASHA in the sector.

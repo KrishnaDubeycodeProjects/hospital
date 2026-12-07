@@ -93,11 +93,13 @@ function getCoalesceKey(item: OutboxItem): string | null {
   switch (item.action) {
     case 'CREATE_FAMILY':
     case 'UPDATE_FAMILY':
-    case 'DELETE_FAMILY':
       return p.id != null ? `family:${p.id}` : null;
+    case 'DELETE_FAMILY':
+      return p.id != null ? `delete-family:${p.id}` : null;
     case 'ADD_MEMBER':
-    case 'DELETE_MEMBER':
       return p.id != null ? `member:${p.id}` : null;
+    case 'DELETE_MEMBER':
+      return p.id != null ? `delete-member:${p.id}` : null;
     case 'SAVE_MEETING':
       return p.id != null ? `meeting:${p.id}` : null;
     case 'COMPLETE_FOLLOWUP': {
@@ -272,7 +274,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
         const member = memById.get(p.familyMemberId);
         body.surveys.push({
           ...base,
-          offlineId: p.id || item.id,
+          offlineId: String(p.id || item.id).slice(0, 50),
           familyClientUuid: p.familyUnitId,
           familySequentialNumber: famSeq(p.familyUnitId) ?? null,
           memberClientUuid: p.familyMemberId,
@@ -285,14 +287,14 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
       }
       case 'UPDATE_CHILD_VACCINE': {
         const child = memById.get(p.childMemberId);
-        const familyId = child?.familyUnitId || vaxByChild.get(p.childMemberId)?.familyUnitId;
+        const familyId = p.familyUnitId || child?.familyUnitId || vaxByChild.get(p.childMemberId)?.familyUnitId;
         body.surveys.push({
           ...base,
-          offlineId: item.id,
+          offlineId: String(item.id).slice(0, 50),
           familyClientUuid: familyId || null,
           familySequentialNumber: famSeq(familyId) ?? null,
           memberClientUuid: p.childMemberId,
-          memberName: child?.name || vaxByChild.get(p.childMemberId)?.childName || null,
+          memberName: p.childName || child?.name || vaxByChild.get(p.childMemberId)?.childName || null,
           categoryCode: 'CHILD',
           answers: {
             recordType: 'VACCINE_UPDATE',
@@ -308,9 +310,13 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
         const taskId = p.offlineId || p.taskId;
         const task = taskById.get(taskId);
         const familyId = p.familyUnitId || task?.familyUnitId;
+        const rawSource = p.serverId ?? task?.sourceReferralId;
+        const sourceMatch = rawSource != null ? String(rawSource).match(/^(?:remote-)?(\d+)$/) : null;
+        const serverId = sourceMatch ? Number(sourceMatch[1]) : undefined;
         body.followUps.push({
           ...base,
-          offlineId: taskId,
+          offlineId: String(taskId).slice(0, 50),
+          ...(serverId != null ? { serverId } : {}),
           status: p.isCompleted ? 'COMPLETED' : 'PENDING',
           familyClientUuid: familyId || null,
           familySequentialNumber: famSeq(familyId) ?? null,
@@ -326,7 +332,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
       case 'CREATE_REFERRAL': {
         body.followUps.push({
           ...base,
-          offlineId: p.id || item.id,
+          offlineId: String(p.id || item.id).slice(0, 50),
           status: 'PENDING',
           familyClientUuid: p.familyUnitId || null,
           familySequentialNumber: famSeq(p.familyUnitId) ?? null,
@@ -344,7 +350,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
         const task = taskById.get(p.taskId);
         body.followUps.push({
           ...base,
-          offlineId: p.taskId,
+          offlineId: String(p.taskId).slice(0, 50),
           status: 'COMPLETED',
           note: p.advice ? `CHO: ${p.advice}` : null,
           familyClientUuid: task?.familyUnitId || null,

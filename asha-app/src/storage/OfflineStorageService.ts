@@ -22,7 +22,20 @@ import {
   SEED_ANM_SESSIONS,
 } from './seedData';
 import { generateUUID } from './uuid';
-import { calculateEdd, formatClinicalDate, parseAffirmative, parseClinicalDate } from '../services/maternalMath';
+import { calculateEdd, formatClinicalDate, parseAffirmative, parseClinicalDate, toIsoDate } from '../services/maternalMath';
+import {
+  isSyntheticMemberId,
+  validateChildVaccineInput,
+  validateFamilyInput,
+  validateMeetingInput,
+  validateMemberInput,
+  validateReferralInput,
+  validateSurveyInput,
+  validateVisitLogInput,
+} from '../services/syncValidation';
+import { cachedLanguage } from '../utils/storedLanguage';
+
+const storageMsg = (en: string, mr: string) => (cachedLanguage() === 'mr' ? mr : en);
 
 let currentWorkerPhone = '9876543210';
 
@@ -169,10 +182,57 @@ class OfflineStorageServiceImpl {
     }
   }
 
+  /**
+   * Ensures a locally created or pre-seeded parent family (and optional member) without a
+   * serverId has a PENDING CREATE_FAMILY / ADD_MEMBER in the outbox before any child record.
+   */
+  async ensureFamilyAndMemberQueued(familyUnitId: string, familyMemberId?: string): Promise<void> {
+    if (!familyUnitId) return;
+    const [families, members, outbox] = await Promise.all([
+      this.getFamilies(),
+      this.getMembers(),
+      this.getOutbox(),
+    ]);
+
+    const fam = families.find((f) => f.id === familyUnitId);
+    if (fam && fam.serverId == null) {
+      const hasPendingFam = outbox.some(
+        (o) =>
+          o.status === 'PENDING' &&
+          (o.action === 'CREATE_FAMILY' || o.action === 'UPDATE_FAMILY' || o.action === 'DELETE_FAMILY') &&
+          (o.payload?.id === fam.id || o.payload?.clientUuid === fam.id)
+      );
+      if (!hasPendingFam) {
+        await this.addToOutbox('CREATE_FAMILY', {
+          ...fam,
+          nextVisitDate: toIsoDate(fam.nextVisitDate) || undefined,
+        });
+      }
+    }
+
+    if (familyMemberId && !isSyntheticMemberId(familyMemberId)) {
+      const mem = members.find((m) => m.id === familyMemberId);
+      if (mem && mem.serverId == null) {
+        const hasPendingMem = outbox.some(
+          (o) =>
+            o.status === 'PENDING' &&
+            (o.action === 'ADD_MEMBER' || o.action === 'DELETE_MEMBER') &&
+            (o.payload?.id === mem.id || o.payload?.clientUuid === mem.id)
+        );
+        if (!hasPendingMem) {
+          await this.addToOutbox('ADD_MEMBER', mem);
+        }
+      }
+    }
+  }
+
   async saveFamily(
     family: Omit<FamilyUnit, 'id' | 'updatedAt'> & { id?: string }
   ): Promise<FamilyUnit> {
     await this.initialize();
+    const err = validateFamilyInput(family);
+    if (err) throw new Error(err);
+
     const families = await this.getFamilies();
     const id = family.id || generateUUID();
     const newFamily: FamilyUnit = {
@@ -265,7 +325,14 @@ class OfflineStorageServiceImpl {
     member: Omit<FamilyMember, 'id' | 'updatedAt'> & { id?: string }
   ): Promise<FamilyMember> {
     await this.initialize();
-    const members = await this.getMembers();
+    const [members, families] = await Promise.all([this.getMembers(), this.getFamilies()]);
+    if (!families.some((f) => f.id === member.familyUnitId)) {
+      throw new Error(storageMsg('Selected family was not found locally', 'निवडलेले कुटुंब फोनमध्ये सापडले नाही'));
+    }
+    const existingFamMembers = members.filter((m) => m.familyUnitId === member.familyUnitId);
+    const err = validateMemberInput(member, existingFamMembers);
+    if (err) throw new Error(err);
+
     const id = member.id || generateUUID();
     const newMember: FamilyMember = {
       ...member,
@@ -283,7 +350,6 @@ class OfflineStorageServiceImpl {
     await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
 
     // Update family totalMembers count
-    const families = await this.getFamilies();
     const famIndex = families.findIndex((f) => f.id === member.familyUnitId);
     if (famIndex >= 0) {
       const famMembers = members.filter((m) => m.familyUnitId === member.familyUnitId);
@@ -293,6 +359,7 @@ class OfflineStorageServiceImpl {
       await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
     }
 
+    await this.ensureFamilyAndMemberQueued(member.familyUnitId);
     await this.addToOutbox('ADD_MEMBER', newMember);
     return newMember;
   }
@@ -349,7 +416,27 @@ class OfflineStorageServiceImpl {
     }
   ): Promise<SurveyResponse> {
     await this.initialize();
-    const surveys = await this.getSurveys();
+    const err = validateSurveyInput(survey);
+    if (err) throw new Error(err);
+
+    const [families, members, surveys] = await Promise.all([
+      this.getFamilies(),
+      this.getMembers(),
+      this.getSurveys(),
+    ]);
+    if (!families.some((f) => f.id === survey.familyUnitId)) {
+      throw new Error(storageMsg('Selected family was not found locally', 'निवडलेले कुटुंब फोनमध्ये सापडले नाही'));
+    }
+    const mIndex = members.findIndex((m) => m.id === survey.familyMemberId);
+    if (mIndex < 0) {
+      throw new Error(
+        storageMsg(
+          'Please add this person as a family member before saving a survey',
+          'सर्वे जतन करण्यापूर्वी कृपया या व्यक्तीची कुटुंबात सदस्य म्हणून नोंद करा'
+        )
+      );
+    }
+
     const id = survey.id || generateUUID();
     const newSurvey: SurveyResponse = {
       ...survey,
@@ -362,24 +449,21 @@ class OfflineStorageServiceImpl {
     await AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(surveys));
 
     // Update member's last survey date
-    const members = await this.getMembers();
-    const mIndex = members.findIndex((m) => m.id === survey.familyMemberId);
-    if (mIndex >= 0) {
-      members[mIndex].lastSurveyDate = formatClinicalDate(new Date());
-      if (survey.categoryCode === 'PREGNANCY') {
-        const pregnant = parseAffirmative(survey.answers?.isPregnant);
-        if (pregnant !== null) members[mIndex].isPregnant = pregnant;
-        const lmp = parseClinicalDate(survey.answers?.lmpDate);
-        if (lmp && pregnant !== false) {
-          // EDD strictly by Naegele's rule (Annexure 1)
-          members[mIndex].expectedDeliveryDate = formatClinicalDate(calculateEdd(lmp));
-        }
+    members[mIndex].lastSurveyDate = formatClinicalDate(new Date());
+    if (survey.categoryCode === 'PREGNANCY') {
+      const pregnant = parseAffirmative(survey.answers?.isPregnant);
+      if (pregnant !== null) members[mIndex].isPregnant = pregnant;
+      const lmp = parseClinicalDate(survey.answers?.lmpDate);
+      if (lmp && pregnant !== false) {
+        // EDD strictly by Naegele's rule (Annexure 1)
+        members[mIndex].expectedDeliveryDate = formatClinicalDate(calculateEdd(lmp));
       }
-      members[mIndex].updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
     }
+    members[mIndex].updatedAt = new Date().toISOString();
+    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
 
-    // Queue to outbox
+    // Ensure parent family & member are queued before the survey
+    await this.ensureFamilyAndMemberQueued(survey.familyUnitId, survey.familyMemberId);
     await this.addToOutbox('SUBMIT_SURVEY', newSurvey);
     return newSurvey;
   }
@@ -411,9 +495,16 @@ class OfflineStorageServiceImpl {
     task.completedAt = willBeCompleted ? new Date().toISOString() : undefined;
 
     await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+    if (task.familyUnitId) {
+      await this.ensureFamilyAndMemberQueued(task.familyUnitId, task.familyMemberId || undefined);
+    }
+    const srcRaw = task.sourceReferralId != null ? String(task.sourceReferralId) : '';
+    const srcMatch = srcRaw.match(/^(?:remote-)?(\d+)$/);
+    const serverId = srcMatch ? Number(srcMatch[1]) : undefined;
     await this.addToOutbox('COMPLETE_FOLLOWUP', {
       taskId,
       offlineId: task.id,
+      ...(serverId != null ? { serverId } : {}),
       familyUnitId: task.familyUnitId,
       familyMemberId: task.familyMemberId,
       taskType: task.taskType,
@@ -458,17 +549,20 @@ class OfflineStorageServiceImpl {
       (f) => f.houseNumber.toString() === params.houseNumber.toString()
     );
 
-    const familyUnitId = famIndex >= 0 ? families[famIndex].id : 'f012-0000-0000-0012';
-    let familyMemberId = 'm001-0000-0000-0001';
+    const familyUnitId = famIndex >= 0 ? families[famIndex].id : '';
+    let familyMemberId = '';
 
-    // 2. Locate member
-    const member = members.find(
-      (m) =>
-        m.familyUnitId === familyUnitId &&
-        m.name.toLowerCase().includes(params.memberName.toLowerCase())
-    );
-    if (member) {
-      familyMemberId = member.id;
+    // 2. Locate member (within matched family only; never substitute a hardcoded seed id)
+    if (familyUnitId) {
+      const member =
+        members.find(
+          (m) =>
+            m.familyUnitId === familyUnitId &&
+            m.name.toLowerCase().includes(params.memberName.toLowerCase())
+        ) || members.find((m) => m.familyUnitId === familyUnitId);
+      if (member) {
+        familyMemberId = member.id;
+      }
     }
 
     // 3. Determine status and urgency
@@ -554,7 +648,25 @@ class OfflineStorageServiceImpl {
     ashaWorkerPhone?: string;
   }): Promise<FollowUpTask> {
     await this.initialize();
-    const tasks = await this.getFollowUps();
+    const err = validateReferralInput(params);
+    if (err) throw new Error(err);
+
+    const [families, members, tasks] = await Promise.all([
+      this.getFamilies(),
+      this.getMembers(),
+      this.getFollowUps(),
+    ]);
+    if (!families.some((f) => f.id === params.familyUnitId)) {
+      throw new Error(storageMsg('Selected family was not found locally', 'निवडलेले कुटुंब फोनमध्ये सापडले नाही'));
+    }
+    if (!members.some((m) => m.id === params.familyMemberId)) {
+      throw new Error(
+        storageMsg(
+          'Please add this person as a family member before referring to CHO',
+          'सीएचओकडे संदर्भ पाठवण्यापूर्वी कृपया या व्यक्तीची सदस्य म्हणून नोंद करा'
+        )
+      );
+    }
 
     const initials = params.name
       .split(' ')
@@ -588,6 +700,7 @@ class OfflineStorageServiceImpl {
 
     tasks.unshift(newReferralTask);
     await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+    await this.ensureFamilyAndMemberQueued(params.familyUnitId, params.familyMemberId);
     await this.addToOutbox('CREATE_REFERRAL', newReferralTask);
     return newReferralTask;
   }
@@ -891,22 +1004,69 @@ class OfflineStorageServiceImpl {
   async updateVaccineStatus(
     childMemberId: string,
     vaccineName: string,
-    status: 'Given' | 'Due' | 'Not Given'
+    status: 'Given' | 'Due' | 'Not Given',
+    childContext?: {
+      familyUnitId?: string;
+      childName?: string;
+      fatherName?: string;
+      gender?: 'Male' | 'Female' | 'Other';
+      dob?: string;
+      ageMonths?: number;
+      phone?: string;
+    }
   ): Promise<ChildVaccinationRecord | null> {
-    const list = await this.getChildVaccinations();
+    await this.initialize();
+    const err = validateChildVaccineInput({ childMemberId, vaccineName, status });
+    if (err) throw new Error(err);
+
+    const [list, members] = await Promise.all([this.getChildVaccinations(), this.getMembers()]);
+    const childMember = members.find((m) => m.id === childMemberId);
     const idx = list.findIndex((c) => c.childMemberId === childMemberId);
+    const now = new Date().toISOString();
+
+    let targetRecord: ChildVaccinationRecord;
     if (idx >= 0) {
       list[idx].vaccines[vaccineName] = status;
-      list[idx].updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(list));
-      await this.addToOutbox('UPDATE_CHILD_VACCINE', {
+      list[idx].updatedAt = now;
+      targetRecord = list[idx];
+    } else {
+      const familyUnitId = childContext?.familyUnitId || childMember?.familyUnitId || '';
+      if (!familyUnitId || !childMember) {
+        throw new Error(
+          storageMsg(
+            'Please add this child as a family member before updating vaccines',
+            'लसीकरण नोंदवण्यापूर्वी कृपया बाळाची कुटुंबात सदस्य म्हणून नोंद करा'
+          )
+        );
+      }
+      targetRecord = {
+        id: `vax-${childMemberId}`,
+        familyUnitId,
         childMemberId,
-        vaccineName,
-        status,
-      });
-      return list[idx];
+        childName: childContext?.childName || childMember.name,
+        fatherName: childContext?.fatherName || childMember.fatherOrHusbandName || '—',
+        gender: childContext?.gender || childMember.gender || 'Other',
+        dob: childContext?.dob || childMember.dob || '—',
+        ageMonths: childContext?.ageMonths ?? (childMember.age != null ? childMember.age * 12 : 0),
+        phone: childContext?.phone || childMember.phone,
+        vaccines: { [vaccineName]: status },
+        updatedAt: now,
+      };
+      list.push(targetRecord);
     }
-    return null;
+
+    await AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(list));
+    if (targetRecord.familyUnitId) {
+      await this.ensureFamilyAndMemberQueued(targetRecord.familyUnitId, childMemberId);
+    }
+    await this.addToOutbox('UPDATE_CHILD_VACCINE', {
+      childMemberId,
+      familyUnitId: targetRecord.familyUnitId,
+      childName: targetRecord.childName,
+      vaccineName,
+      status,
+    });
+    return targetRecord;
   }
 
   // ----------------------------------------------------
@@ -933,6 +1093,9 @@ class OfflineStorageServiceImpl {
     meeting: Omit<AshaMeetingRecord, 'id' | 'createdAt'> & { id?: string }
   ): Promise<AshaMeetingRecord> {
     await this.initialize();
+    const err = validateMeetingInput(meeting);
+    if (err) throw new Error(err);
+
     const meetings = await this.getMeetings();
     const id = meeting.id || generateUUID();
     const newMeeting: AshaMeetingRecord = {
@@ -979,6 +1142,9 @@ class OfflineStorageServiceImpl {
     followUpId?: string;
   }): Promise<VisitLog> {
     await this.initialize();
+    const err = validateVisitLogInput(input);
+    if (err) throw new Error(err);
+
     const nowIso = new Date().toISOString();
     const startMs = Date.parse(input.startTime) || Date.now();
     const endIso = input.endTime || nowIso;
@@ -1012,6 +1178,9 @@ class OfflineStorageServiceImpl {
     const existing = await this.getVisitLogs();
     existing.unshift(entry);
     await AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(existing));
+    if (input.familyUnitId) {
+      await this.ensureFamilyAndMemberQueued(input.familyUnitId, input.familyMemberId);
+    }
     await this.addToOutbox('LOG_VISIT', entry);
 
     // Only 'Completed' updates household completion timestamps/status cleanly.

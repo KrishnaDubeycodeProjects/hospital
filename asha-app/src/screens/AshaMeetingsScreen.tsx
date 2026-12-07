@@ -11,6 +11,7 @@ import { AshaMeetingRecord } from '../types/storage';
 import { SpeechEngine } from '../voice/speechEngine';
 import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
 import { formatClinicalDate } from '../services/maternalMath';
+import { validateMeetingInput } from '../services/syncValidation';
 import {
   AppBar,
   Screen,
@@ -67,22 +68,30 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
   };
 
   const handleSave = async () => {
-    if (!venue.trim() || !decisionsTaken.trim()) {
-      setError(tr('Enter location and decisions', 'स्थळ व निर्णय भरा'));
+    const err = validateMeetingInput(
+      { meetingDate, attendeesCount, venue, decisionsTaken },
+      tr
+    );
+    if (err) {
+      setError(err);
       return;
     }
-    await saveMeeting({
-      meetingType,
-      meetingDate,
-      venue: venue.trim(),
-      attendeesCount: Number(attendeesCount) || 0,
-      materialsAvailable: materialsAvailable.trim(),
-      discussionPoints: '',
-      decisionsTaken: decisionsTaken.trim(),
-      ashaWorkerPhone: getStorageWorkerPhone(),
-    });
-    resetForm();
-    setOpen(false);
+    try {
+      await saveMeeting({
+        meetingType,
+        meetingDate: meetingDate.trim(),
+        venue: venue.trim(),
+        attendeesCount: Number(attendeesCount) || 0,
+        materialsAvailable: materialsAvailable.trim(),
+        discussionPoints: '',
+        decisionsTaken: decisionsTaken.trim(),
+        ashaWorkerPhone: getStorageWorkerPhone(),
+      });
+      resetForm();
+      setOpen(false);
+    } catch (e: any) {
+      setError(e?.message || tr('Could not save meeting. Please check entries.', 'बैठक जतन करता आली नाही. कृपया माहिती तपासा.'));
+    }
   };
 
   const speakMeeting = (m: AshaMeetingRecord) => {
@@ -168,15 +177,20 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
           />
           <View style={styles.row2}>
             <View style={styles.flex}>
-              <Field label={tr('Date', 'तारीख')} value={meetingDate} onChangeText={setMeetingDate} keyboardType="numbers-and-punctuation" />
+              <Field label={tr('Date', 'तारीख')} value={meetingDate} onChangeText={(v) => { setMeetingDate(v); setError(null); }} keyboardType="numbers-and-punctuation" />
             </View>
             <View style={styles.flex}>
-              <Field label={tr('Present', 'उपस्थित')} voice="number" value={attendeesCount} onChangeText={setAttendeesCount} keyboardType="numeric" />
+              <Field label={tr('Present', 'उपस्थित')} voice="number" value={attendeesCount} onChangeText={(v) => { setAttendeesCount(v.replace(/[^0-9]/g, '')); setError(null); }} keyboardType="numeric" />
             </View>
           </View>
-          <Field label={tr('Venue', 'स्थळ')} voice="text" value={venue} onChangeText={setVenue} />
+          <Field label={tr('Venue', 'स्थळ')} voice="text" value={venue} onChangeText={(v) => { setVenue(v); setError(null); }} />
           <Field label={tr('Kit supplies', 'किट साहित्य')} voice="text" value={materialsAvailable} onChangeText={setMaterialsAvailable} />
-          <Field label={tr('Decisions', 'निर्णय')} value={decisionsTaken} onChangeText={setDecisionsTaken} multiline error={error} voice="long" />
+          <Field label={tr('Decisions', 'निर्णय')} value={decisionsTaken} onChangeText={(v) => { setDecisionsTaken(v); setError(null); }} multiline voice="long" />
+          {error ? (
+            <Card tone="red">
+              <Text style={[text.label, { color: color.redText }]}>{error}</Text>
+            </Card>
+          ) : null}
           <Button label={tr('Save', 'जतन करा')} icon={CircleCheck} onPress={handleSave} />
         </View>
       </Sheet>

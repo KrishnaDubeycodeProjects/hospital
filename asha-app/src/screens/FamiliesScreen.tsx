@@ -134,7 +134,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
         lastVisitedAt: null,
         ashaWorkerPhone: getStorageWorkerPhone(),
         status: '15days',
-        totalMembers: 1,
+        totalMembers: 0,
         hasPregnancy: false,
         hasDisease: false,
         hasChild: false,
@@ -148,6 +148,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
       setNewFloor('');
       setNewFlatUnitNumber('');
       closeForm();
+    } catch (e: any) {
+      setFormError(e?.message || tr('Could not save family. Please check entries.', 'कुटुंब जतन करता आले नाही. कृपया माहिती तपासा.'));
     } finally {
       setSaving(false);
     }

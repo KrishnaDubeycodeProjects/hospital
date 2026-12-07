@@ -23,6 +23,7 @@ import {
   LucideIcon,
 } from 'lucide-react-native';
 import { scanQrFromImageFile, parseQrIdentifier } from '../utils/qrScannerHelper';
+import { validateAnmIdentifier } from '../services/syncValidation';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { useAuth } from '../context/AuthContext';
 import { RealQrCode } from '../components/RealQrCode';
@@ -140,9 +141,10 @@ export const SendDataScreen: React.FC<SendDataScreenProps> = ({
   const handleDirectScan = async (codeToUse?: string) => {
     setHandoffError(null);
     const raw = (codeToUse || manualCode).trim();
-    const code = parseQrIdentifier(raw) || assignedAnmPhone;
-    if (!code) {
-      setHandoffError(tr('Scan the ANM QR or enter the code', 'एएनएमचा QR स्कॅन करा किंवा कोड लिहा'));
+    const code = parseQrIdentifier(raw) || raw || assignedAnmPhone;
+    const codeErr = validateAnmIdentifier(code, tr);
+    if (codeErr) {
+      setHandoffError(codeErr);
       return;
     }
     const res = await sendToAnm(selectedCluster, code);

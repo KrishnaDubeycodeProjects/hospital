@@ -23,6 +23,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { FamilyMember } from '../types/storage';
 import { generateClinicalSummary } from '../services/clinicalSummary';
+import { validateReferralInput } from '../services/syncValidation';
 import { SpeechEngine } from '../voice/speechEngine';
 import { emitVoiceNotice, getTtsDisabledMessage } from '../voice/voiceFeedback';
 import {
@@ -91,28 +92,53 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
   );
   const [referUrgency, setReferUrgency] = useState<Urgency>(URGENT);
   const [referVitals, setReferVitals] = useState('');
+  const [referError, setReferError] = useState<string | null>(null);
   const [referSuccessMsg, setReferSuccessMsg] = useState(false);
 
   const handleConfirmReferral = async () => {
-    await createReferralToCho({
-      familyUnitId: member.familyUnitId,
-      familyMemberId: member.id,
-      name: member.name,
-      phone: contactPhone || undefined,
-      abhaNumber: member.abhaNumber,
-      houseNumber: houseNo,
-      villageName: family?.villageName || undefined,
-      reason: referReason,
-      vitals: referVitals,
-      urgencyDays: referUrgency === URGENT ? 'Urgent (7 days)' : 'Moderate (14 days)',
-      prescriptionDeadline: referUrgency === URGENT ? '7 days' : '14 days',
-    });
+    setReferError(null);
+    const err = validateReferralInput(
+      {
+        familyUnitId: member.familyUnitId,
+        familyMemberId: member.id,
+        name: member.name,
+        reason: referReason,
+      },
+      tr
+    );
+    if (err) {
+      setReferError(err);
+      return;
+    }
+    try {
+      await createReferralToCho({
+        familyUnitId: member.familyUnitId,
+        familyMemberId: member.id,
+        name: member.name,
+        phone: contactPhone || undefined,
+        abhaNumber: member.abhaNumber,
+        houseNumber: houseNo,
+        villageName: family?.villageName || undefined,
+        reason: referReason.trim(),
+        vitals: referVitals,
+        urgencyDays: referUrgency === URGENT ? 'Urgent (7 days)' : 'Moderate (14 days)',
+        prescriptionDeadline: referUrgency === URGENT ? '7 days' : '14 days',
+      });
 
-    setReferSuccessMsg(true);
-    setTimeout(() => {
-      setReferSuccessMsg(false);
-      setShowReferModal(false);
-    }, 1400);
+      setReferSuccessMsg(true);
+      setTimeout(() => {
+        setReferSuccessMsg(false);
+        setShowReferModal(false);
+      }, 1400);
+    } catch (e: any) {
+      setReferError(
+        e?.message ||
+          tr(
+            'Could not create referral. Please check the entries.',
+            'संदर्भ तयार करता आला नाही. कृपया माहिती तपासा.'
+          )
+      );
+    }
   };
 
   useEffect(() => () => SpeechEngine.stop(), []);
@@ -293,7 +319,10 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
 
       <Sheet
         visible={showReferModal}
-        onClose={() => setShowReferModal(false)}
+        onClose={() => {
+          setShowReferModal(false);
+          setReferError(null);
+        }}
         title={tr('Refer to CHO', 'सीएचओकडे संदर्भ पाठवा')}
         closeLabel={tr('Close', 'बंद करा')}
       >
@@ -313,8 +342,13 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
               onChange={setReferUrgency}
               options={[URGENT, MEDIUM].map((u) => ({ key: u, label: urgencyLabel(u) }))}
             />
-            <Field label={tr('Reason', 'कारण')} voice="long" value={referReason} onChangeText={setReferReason} />
+            <Field label={tr('Reason', 'कारण')} voice="long" value={referReason} onChangeText={(v) => { setReferReason(v); setReferError(null); }} />
             <Field label={tr('Check-up / symptoms', 'तपासणी / लक्षणे')} voice="long" value={referVitals} onChangeText={setReferVitals} placeholder="BP 120/80, Hb 11" />
+            {referError ? (
+              <Card tone="red">
+                <Text style={[text.label, { color: color.redText }]}>{referError}</Text>
+              </Card>
+            ) : null}
             <Button label={tr('Send referral', 'संदर्भ पाठवा')} icon={Send} disabled={!referReason.trim()} onPress={handleConfirmReferral} />
           </View>
         )}

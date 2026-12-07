@@ -31,6 +31,7 @@ import {
   validateHb,
   validateTablets,
 } from '../services/formValidation';
+import { validateSurveyInput } from '../services/syncValidation';
 import {
   parseClinicalDate,
   formatClinicalDate,
@@ -427,16 +428,29 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
     return () => setBackGuard(null);
   }, []);
 
+  const [saveError, setSaveError] = useState<string | null>(null);
+
   const handleSave = async () => {
-    // Never attach a survey to a placeholder patient.
-    if (!familyUnitId || !familyMemberId) {
-      onBack();
-      return;
-    }
+    setSaveError(null);
     const badIndex = questions.findIndex((q) => errorFor(q) !== null);
     if (badIndex >= 0) {
       setCurrentIndex(badIndex);
       setFieldError(errorFor(questions[badIndex]));
+      return;
+    }
+    const payloadAnswers = {
+      ...answers,
+      clinicalNote,
+      remarks: clinicalNote || answers.remarks || '',
+      recordedAt: new Date().toISOString(),
+      memberName,
+    };
+    const validationErr = validateSurveyInput(
+      { familyUnitId, familyMemberId, answers: payloadAnswers },
+      tr
+    );
+    if (validationErr) {
+      setSaveError(validationErr);
       return;
     }
     setIsSaving(true);
@@ -446,18 +460,18 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
         familyMemberId,
         categoryCode: formType === 'OTHER' ? 'GENERAL' : formType,
         ashaWorkerPhone: getStorageWorkerPhone(),
-        answers: {
-          ...answers,
-          clinicalNote,
-          remarks: clinicalNote || answers.remarks || '',
-          recordedAt: new Date().toISOString(),
-          memberName,
-        },
+        answers: payloadAnswers,
       });
       onComplete();
-    } catch (e) {
+    } catch (e: any) {
       console.error('Error submitting survey:', e);
-      onComplete();
+      setSaveError(
+        e?.message ||
+          tr(
+            'Could not save survey. Please check the entries and try again.',
+            'सर्वे जतन करता आला नाही. कृपया माहिती तपासा आणि पुन्हा प्रयत्न करा.'
+          )
+      );
     } finally {
       setIsSaving(false);
     }
@@ -696,6 +710,7 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
               style={styles.noteInput}
               value={clinicalNote}
               onChangeText={(txt) => {
+                setSaveError(null);
                 setClinicalNote(txt);
                 setAnswers((prev) => ({ ...prev, clinicalNote: txt, remarks: txt }));
               }}
@@ -705,6 +720,15 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
               numberOfLines={3}
               accessibilityLabel={tr('Note', 'टीप')}
             />
+          </Card>
+        ) : null}
+
+        {saveError ? (
+          <Card tone="red">
+            <View style={styles.inlineRow}>
+              <AlertTriangle size={18} color={color.red} strokeWidth={2} />
+              <Text style={[text.label, styles.flex, { color: color.redText }]}>{saveError}</Text>
+            </View>
           </Card>
         ) : null}
       </Screen>

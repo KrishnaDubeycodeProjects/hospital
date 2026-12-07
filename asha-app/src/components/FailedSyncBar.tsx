@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { AlertTriangle, RotateCcw } from 'lucide-react-native';
 import { useOfflineData } from '../context/OfflineDataContext';
+import { formatSyncFailureReason } from '../services/syncValidation';
 import { useTr } from '../ui';
 
 /**
@@ -9,11 +10,14 @@ import { useTr } from '../ui';
  * Records are never deleted — "Resend" re-queues them and syncs immediately.
  */
 export const FailedSyncBar: React.FC = () => {
-  const { failedSyncCount, retryFailedRecords, isSyncing } = useOfflineData();
+  const { failedSyncCount, outbox, retryFailedRecords, isSyncing } = useOfflineData();
   const tr = useTr();
   const [busy, setBusy] = useState(false);
 
   if (failedSyncCount === 0) return null;
+
+  const firstReason = outbox.find((o) => o.status === 'FAILED')?.lastError;
+  const reasonLabel = formatSyncFailureReason(firstReason, tr);
 
   const onRetry = async () => {
     if (busy) return;
@@ -34,7 +38,12 @@ export const FailedSyncBar: React.FC = () => {
           <AlertTriangle size={14} color="#DC2626" />
         </View>
         <Text style={styles.countText}>{failedSyncCount}</Text>
-        <Text style={styles.labelText}>{tr('Not sent', 'पाठवले नाहीत')}</Text>
+        <View style={styles.reasonWrap}>
+          <Text style={styles.labelText}>{tr('Not sent', 'पाठवले नाहीत')}</Text>
+          <Text style={styles.reasonText} numberOfLines={1}>
+            {reasonLabel}
+          </Text>
+        </View>
       </View>
 
       <TouchableOpacity
@@ -64,7 +73,9 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     minHeight: 52,
   },
-  left: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  left: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, marginRight: 8 },
+  reasonWrap: { flex: 1 },
+  reasonText: { fontSize: 11, color: '#B91C1C', lineHeight: 15 },
   iconBadge: {
     width: 28,
     height: 28,

@@ -7,6 +7,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import { CloudOff, Wifi, RefreshCw, RotateCcw, QrCode, CircleCheck, AlertTriangle, Clock } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
+import { formatSyncFailureReason } from '../services/syncValidation';
 import { Screen, Card, IconBadge, Stat, Button, ListRow, SectionTitle, StatusPill, color, space, text, useTr } from '../ui';
 
 interface SyncScreenProps {
@@ -80,6 +81,9 @@ export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
       {failedSyncCount > 0 ? (
         <>
           <Button label={tr('Resend', 'पुन्हा पाठवा')} icon={RotateCcw} variant="danger" loading={busy} onPress={() => run(retryFailedRecords)} />
+          <Text style={styles.note}>
+            {formatSyncFailureReason(outbox.find((o) => o.status === 'FAILED')?.lastError, tr)}
+          </Text>
           <Text style={styles.note}>
             {tr('Data is safe on this device', 'डेटा फोनमध्ये सुरक्षित आहे')}
           </Text>

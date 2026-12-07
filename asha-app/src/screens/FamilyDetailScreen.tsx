@@ -18,6 +18,7 @@ import {
   validatePregnancyAge,
   validateWing,
 } from '../services/formValidation';
+import { validateMemberInput } from '../services/syncValidation';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Linking } from 'react-native';
 import {
@@ -173,6 +174,19 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
   // Immunisation card
   const [vaxRecord, setVaxRecord] = useState<ChildVaccinationRecord | null>(null);
   const openVaccination = (m: FamilyMember) => {
+    if (m.id.startsWith('head-')) {
+      setName('');
+      setRelationship('Child');
+      setIsChild(true);
+      setFormError(
+        tr(
+          'Please add this child as a family member before updating vaccines',
+          'लसीकरण नोंदवण्यापूर्वी कृपया बाळाची कुटुंबात सदस्य म्हणून नोंद करा'
+        )
+      );
+      setShowAdd(true);
+      return;
+    }
     const record: ChildVaccinationRecord =
       childVaccinations.find((c) => c.childMemberId === m.id) ||
       childVaccinations.find((c) => c.childName.toLowerCase() === m.name.toLowerCase()) || {
@@ -190,6 +204,53 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         updatedAt: new Date().toISOString(),
       };
     setVaxRecord(record);
+  };
+
+  // Selecting a member: never pass a synthetic head-* id downstream; materialize a real member first.
+  const handleSelectMemberSafe = async (m: FamilyMember) => {
+    if (!m.id.startsWith('head-')) {
+      onSelectMember(m);
+      return;
+    }
+    if (!currentFamily) return;
+    const headNameClean = (currentFamily.headName || '').trim().replace(/\s+/g, ' ');
+    const validationErr = validateMemberInput(
+      {
+        familyUnitId: currentFamily.id,
+        name: headNameClean,
+        relationship: 'Head',
+        phone: currentFamily.primaryPhone,
+      },
+      rawMembers,
+      tr
+    );
+    if (validationErr) {
+      setName(headNameClean);
+      setRelationship('Head');
+      setPhone(currentFamily.primaryPhone || '');
+      setFormError(validationErr);
+      setShowAdd(true);
+      return;
+    }
+    try {
+      const created = await addMember({
+        familyUnitId: currentFamily.id,
+        name: headNameClean,
+        initials: initialsOf(headNameClean) || 'HD',
+        phone: normalizePhone(currentFamily.primaryPhone || '') || undefined,
+        relationship: 'Head',
+        isAbhaLinked: false,
+        isPregnant: !!currentFamily.hasPregnancy,
+        hasChronicCondition: !!currentFamily.hasDisease,
+        isChild: !!currentFamily.hasChild,
+      });
+      onSelectMember(created);
+    } catch (e: any) {
+      setName(headNameClean);
+      setRelationship('Head');
+      setFormError(e?.message || tr('Please add this member first', 'कृपया आधी या सदस्याची नोंद करा'));
+      setShowAdd(true);
+    }
   };
 
   // Add member form
@@ -253,37 +314,42 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     if (!currentFamily) return;
     // Age may be typed or derived from DOB; both must agree when both are given.
     const effectiveAge = age ? ageNum : dob.trim() ? ageFromDob(dob.trim()) : null;
-    const error =
-      validateName(name, tr) ||
-      validateName(fatherOrHusband, tr, false) ||
-      validateAge(age, tr) ||
-      validateDob(dob, tr) ||
-      validateAgeMatchesDob(age, dob, tr) ||
-      validatePhone(phone, tr) ||
-      (relationship.trim() && /[0-9]/.test(relationship) ? tr('No digits in relationship', 'नात्यात अंक नसावेत') : null) ||
-      (isPregnant && gender !== 'Female' ? tr('Only a woman can be pregnant', 'फक्त स्त्री गरोदर असू शकते') : null) ||
-      (isPregnant ? validatePregnancyAge(effectiveAge, tr) : null) ||
-      (isChild && effectiveAge != null && effectiveAge > LIMITS.childAgeMax
-        ? tr(`Child age up to ${LIMITS.childAgeMax} years`, `मुलाचे वय ${LIMITS.childAgeMax} वर्षांपर्यंत`)
-        : null);
+    const cleanName = name.trim().replace(/\s+/g, ' ');
+    const cleanRel = relationship.trim().replace(/\s+/g, ' ');
+    const parsedAge = effectiveAge ?? undefined;
+    const pregnant = canBePregnant && isPregnant;
+    const error = validateMemberInput(
+      {
+        familyUnitId: currentFamily.id,
+        name: cleanName,
+        fatherOrHusbandName: fatherOrHusband.trim(),
+        relationship: cleanRel,
+        age: age || parsedAge,
+        dob: dob.trim(),
+        phone,
+        gender,
+        isPregnant: pregnant,
+        isChild: isChild || (parsedAge != null && parsedAge <= 5),
+      },
+      rawMembers,
+      tr
+    );
     if (error) {
       setFormError(error);
       return;
     }
-    const parsedAge = effectiveAge ?? undefined;
-    const pregnant = canBePregnant && isPregnant;
     setSavingMember(true);
     try {
       await addMember({
         familyUnitId: currentFamily.id,
-        name: name.trim().replace(/\s+/g, ' '),
-        initials: initialsOf(name) || 'FM',
+        name: cleanName,
+        initials: initialsOf(cleanName) || 'FM',
         dob: dob.trim() || undefined,
         phone: normalizePhone(phone) || undefined,
         fatherOrHusbandName: fatherOrHusband.trim() || undefined,
         age: parsedAge,
         gender,
-        relationship: relationship.trim() || tr('Members', 'सदस्य'),
+        relationship: cleanRel,
         isAbhaLinked: false,
         isPregnant: pregnant,
         isHrp: pregnant && isHrp,
@@ -294,6 +360,8 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       resetForm();
       setShowAdd(false);
       flash(tr('Member added', 'सदस्य जोडला'));
+    } catch (e: any) {
+      setFormError(e?.message || tr('Could not save member. Please check entries.', 'सदस्य जतन करता आला नाही. कृपया माहिती तपासा.'));
     } finally {
       setSavingMember(false);
     }
@@ -350,6 +418,8 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       });
       setShowEditFamily(false);
       flash(tr('Family details updated', 'कुटुंबाचा तपशील अपडेट झाला'));
+    } catch (e: any) {
+      setEditError(e?.message || tr('Could not update family. Please check entries.', 'कुटुंब अपडेट करता आले नाही. कृपया माहिती तपासा.'));
     } finally {
       setSavingFamily(false);
     }
@@ -519,7 +589,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           return (
             <View key={m.id} style={styles.memberWrap}>
               <Pressable
-                onPress={() => onSelectMember(m)}
+                onPress={() => handleSelectMemberSafe(m)}
                 accessibilityRole="button"
                 accessibilityLabel={m.name}
                 style={({ pressed }) => [styles.memberCard, pressed && styles.pressed]}

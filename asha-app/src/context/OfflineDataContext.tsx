@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { useAuth } from './AuthContext';
 import { useLanguage } from './LanguageContext';
@@ -49,7 +49,16 @@ interface OfflineDataContextType {
   updateChildVaccine: (
     childMemberId: string,
     vaccineName: string,
-    status: 'Given' | 'Due' | 'Not Given'
+    status: 'Given' | 'Due' | 'Not Given',
+    childContext?: {
+      familyUnitId?: string;
+      childName?: string;
+      fatherName?: string;
+      gender?: 'Male' | 'Female' | 'Other';
+      dob?: string;
+      ageMonths?: number;
+      phone?: string;
+    }
   ) => Promise<void>;
   saveMeeting: (
     meeting: Omit<AshaMeetingRecord, 'id' | 'createdAt'>
@@ -114,7 +123,7 @@ const OfflineDataContext = createContext<OfflineDataContextType | undefined>(und
 export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const [families, setFamilies] = useState<FamilyUnit[]>([]);
   const [members, setMembers] = useState<FamilyMember[]>([]);
   const [followUps, setFollowUps] = useState<FollowUpTask[]>([]);
@@ -131,16 +140,19 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const prevOnlineRef = useRef(false);
   const netInfoConnectedRef = useRef<boolean | null>(null);
+  const authBlockedRef = useRef(false);
   const { language } = useLanguage();
   const languageRef = useRef(language);
   languageRef.current = language;
 
-  // Synchronize storage partition whenever active user/phone switches
+  // Synchronize storage partition & clear auth-pause whenever active worker or token changes
   useEffect(() => {
     if (user?.phone) {
       setStorageWorkerPhone(user.phone);
     }
-  }, [user?.phone]);
+    authBlockedRef.current = false;
+    SyncApi.resetBackoff();
+  }, [user?.phone, token]);
 
   const refreshData = useCallback(async () => {
     try {
@@ -191,6 +203,18 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
           syncedCount: 0,
         };
       }
+      if (!force && authBlockedRef.current) {
+        return {
+          success: false,
+          mode: 'OFFLINE_QUEUED',
+          requiresLogin: true,
+          message:
+            languageRef.current === 'mr'
+              ? 'सत्र संपले — पुन्हा लॉगिन करा. डेटा फोनमध्ये सुरक्षित आहे.'
+              : 'Session expired — please log in again. Data is safe on the phone.',
+          syncedCount: 0,
+        };
+      }
       if (!force && SyncApi.isBackoffActive()) {
         return SyncApi.syncOutbox(cleanPhone, 'CHILD_VAX', {
           lang: languageRef.current,
@@ -207,6 +231,11 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
           role: user?.role,
           skipPing,
         });
+        if (result.requiresLogin) {
+          authBlockedRef.current = true;
+        } else if (result.success || result.syncedCount > 0) {
+          authBlockedRef.current = false;
+        }
         setLastSyncResult(result);
         await refreshData();
         return result;
@@ -225,6 +254,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   // Helper to immediately push changes to the cloud if internet connectivity is available
   const syncIfOnline = useCallback(async () => {
     try {
+      if (authBlockedRef.current) return;
       // Every caller just wrote a new record: retry now rather than after an old backoff.
       SyncApi.resetBackoff();
       const online = await SyncApi.pingServer();
@@ -251,7 +281,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         const online = await SyncApi.pingServer();
         setIsOnline(online);
 
-        if (online && !SyncApi.isSyncInFlight() && !SyncApi.isBackoffActive()) {
+        if (online && !authBlockedRef.current && !SyncApi.isSyncInFlight() && !SyncApi.isBackoffActive()) {
           // When transition from offline -> online OR when online with pending outbox records
           const pendingItems = await OfflineStorageService.getPendingOutbox();
           const hasPending = pendingItems.length > 0;
@@ -276,6 +306,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     const handleOnlineEvent = () => {
       console.log('⚡ Browser network ONLINE event! Triggering immediate cloud sync...');
       setIsOnline(true);
+      if (!authBlockedRef.current) SyncApi.resetBackoff();
       performConnectivityCheck();
     };
 
@@ -296,6 +327,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsOnline(isConnected);
       if (isConnected && wasConnected !== true) {
         console.log('⚡ [NetInfo] Mobile network ONLINE! Triggering immediate cloud sync...');
+        if (!authBlockedRef.current) SyncApi.resetBackoff();
         performConnectivityCheck();
       } else if (!isConnected) {
         prevOnlineRef.current = false;
@@ -303,17 +335,26 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     });
 
-    // 2. Web browser fallback event listener
+    // 2. AppState foreground listener (returning from Settings / airplane mode)
+    const appStateSub = AppState?.addEventListener?.('change', (nextState) => {
+      if (nextState === 'active') {
+        if (!authBlockedRef.current) SyncApi.resetBackoff();
+        performConnectivityCheck();
+      }
+    });
+
+    // 3. Web browser fallback event listener
     if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('online', handleOnlineEvent);
       window.addEventListener('offline', handleOfflineEvent);
     }
 
-    // 3. Active heartbeat check every 5 seconds to ensure pending records auto-sync
+    // 4. Active heartbeat check every 5 seconds to ensure pending records auto-sync
     const interval = setInterval(performConnectivityCheck, 5000);
 
     return () => {
       unsubscribeNetInfo();
+      appStateSub?.remove?.();
       clearInterval(interval);
       if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('online', handleOnlineEvent);
@@ -398,9 +439,18 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const updateChildVaccine = async (
     childMemberId: string,
     vaccineName: string,
-    status: 'Given' | 'Due' | 'Not Given'
+    status: 'Given' | 'Due' | 'Not Given',
+    childContext?: {
+      familyUnitId?: string;
+      childName?: string;
+      fatherName?: string;
+      gender?: 'Male' | 'Female' | 'Other';
+      dob?: string;
+      ageMonths?: number;
+      phone?: string;
+    }
   ) => {
-    await OfflineStorageService.updateVaccineStatus(childMemberId, vaccineName, status);
+    await OfflineStorageService.updateVaccineStatus(childMemberId, vaccineName, status, childContext);
     await refreshData();
     syncIfOnline().catch(() => {});
   };

@@ -81,8 +81,12 @@ public class SyncService {
             "not available", "Not Available"
     );
 
-    private static final String PHONE_MATCH = "(asha_worker_phone = :ashaPhone OR asha_worker_phone = :rawPhone)";
-    private static final String F_PHONE_MATCH = "(f.asha_worker_phone = :ashaPhone OR f.asha_worker_phone = :rawPhone)";
+    private static final String PHONE_MATCH =
+            "(asha_worker_phone = :ashaPhone OR asha_worker_phone = :rawPhone " +
+            "OR (:w10 <> '' AND RIGHT(regexp_replace(COALESCE(asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :w10))";
+    private static final String F_PHONE_MATCH =
+            "(f.asha_worker_phone = :ashaPhone OR f.asha_worker_phone = :rawPhone " +
+            "OR (:w10 <> '' AND RIGHT(regexp_replace(COALESCE(f.asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :w10))";
     private static final String NOT_DELETED = "(is_deleted = FALSE OR is_deleted IS NULL)";
 
     private final AtomicBoolean syncSchemaReady = new AtomicBoolean(false);
@@ -196,7 +200,10 @@ public class SyncService {
     }
 
     private static MapSqlParameterSource scoped(String ashaPhone, String rawPhone) {
-        return new MapSqlParameterSource("ashaPhone", ashaPhone).addValue("rawPhone", rawPhone);
+        String w10 = ChoReferralService.lastTenDigits(ashaPhone);
+        return new MapSqlParameterSource("ashaPhone", ashaPhone)
+                .addValue("rawPhone", rawPhone)
+                .addValue("w10", w10);
     }
 
     private List<Integer> ids(String sql, MapSqlParameterSource params) {
@@ -514,7 +521,7 @@ public class SyncService {
                     "phone = COALESCE(:phone, phone), is_pregnant = COALESCE(CAST(:preg AS boolean), is_pregnant), " +
                     "expected_delivery_date = COALESCE(CAST(:edd AS date), expected_delivery_date), " +
                     "has_chronic_condition = COALESCE(CAST(:chronic AS boolean), has_chronic_condition), " +
-                    "chronic_condition_type = COALESCE(:ctype, chronic_condition_type), updated_at = NOW() WHERE id = :id",
+                    "chronic_condition_type = COALESCE(:ctype, chronic_condition_type), is_deleted = FALSE, updated_at = NOW() WHERE id = :id",
                     p.addValue("id", existing));
             return SyncRecordResult.accepted(outboxId, uuid, "MEMBER", existing, null);
         }
@@ -542,7 +549,7 @@ public class SyncService {
     @SuppressWarnings("unchecked")
     private SyncRecordResult upsertSurvey(Map<String, Object> rec, String ashaPhone, String rawPhone) {
         String outboxId = str(rec.get("outboxId"));
-        String offlineId = firstNonNull(str(rec.get("offlineId")), str(rec.get("clientUuid")));
+        String offlineId = truncate(firstNonNull(str(rec.get("offlineId")), str(rec.get("clientUuid"))), 50);
         if (offlineId == null) return SyncRecordResult.rejected(outboxId, null, "SURVEY", "MISSING_ID", false);
 
         Integer famId = resolveFamilyId(firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId"))),
@@ -581,8 +588,9 @@ public class SyncService {
 
     private SyncRecordResult upsertFollowUp(Map<String, Object> rec, String ashaPhone, String rawPhone) {
         String outboxId = str(rec.get("outboxId"));
-        String offlineId = firstNonNull(str(rec.get("offlineId")), str(rec.get("clientUuid")));
+        String offlineId = truncate(firstNonNull(str(rec.get("offlineId")), str(rec.get("clientUuid"))), 50);
         if (offlineId == null) return SyncRecordResult.rejected(outboxId, null, "FOLLOW_UP", "MISSING_ID", false);
+        Integer serverId = strictInt(rec.get("serverId"));
         String status = truncate(firstNonNull(str(rec.get("status")), "PENDING").toUpperCase(), 20);
         String note = str(rec.get("note"));
 
@@ -591,8 +599,8 @@ public class SyncService {
                 "completed_at = CASE WHEN :status = 'COMPLETED' THEN COALESCE(completed_at, NOW()) ELSE NULL END, " +
                 "description = CASE WHEN CAST(:note AS text) IS NULL THEN description " +
                 "ELSE COALESCE(description || E'\\n', '') || CAST(:note AS text) END " +
-                "WHERE offline_id = :oid AND " + PHONE_MATCH + " RETURNING id",
-                scoped(ashaPhone, rawPhone).addValue("status", status).addValue("note", note).addValue("oid", offlineId));
+                "WHERE (offline_id = :oid OR (CAST(:serverId AS int) IS NOT NULL AND id = CAST(:serverId AS int))) AND " + PHONE_MATCH + " RETURNING id",
+                scoped(ashaPhone, rawPhone).addValue("status", status).addValue("note", note).addValue("oid", offlineId).addValue("serverId", serverId));
         if (!updated.isEmpty()) return SyncRecordResult.accepted(outboxId, offlineId, "FOLLOW_UP", updated.get(0), null);
 
         // 2. New task — must bind to a real family member of this ASHA.
@@ -815,8 +823,7 @@ public class SyncService {
         boolean isDelta = sinceTime.getTime() > 0;
 
         String rawPhone = rawPhoneOf(ashaPhone);
-        MapSqlParameterSource params = new MapSqlParameterSource("ashaPhone", ashaPhone)
-                .addValue("rawPhone", rawPhone)
+        MapSqlParameterSource params = scoped(ashaPhone, rawPhone)
                 .addValue("since", sinceTime);
 
         // Active families only
@@ -921,7 +928,8 @@ public class SyncService {
                 "FROM clinicqueue.follow_up_tasks t " +
                 "LEFT JOIN clinicqueue.family_units f ON t.family_unit_id = f.id " +
                 "LEFT JOIN clinicqueue.family_members fm ON t.family_member_id = fm.id " +
-                "WHERE (t.asha_worker_phone = :ashaPhone OR t.asha_worker_phone = :rawPhone)" +
+                "WHERE (t.asha_worker_phone = :ashaPhone OR t.asha_worker_phone = :rawPhone " +
+                "   OR (:w10 <> '' AND RIGHT(regexp_replace(COALESCE(t.asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :w10))" +
                 (isDelta ? " AND COALESCE(t.cho_approved_at, t.completed_at, t.created_at) >= :since" : "");
         List<FollowUpTaskDto> followUps = jdbcTemplate.query(followUpsSql, params, (rs, rowNum) -> {
             FollowUpTaskDto dto = new FollowUpTaskDto();
@@ -985,12 +993,11 @@ public class SyncService {
 
     @Transactional
     public Map<String, Object> sendToAnm(String ashaPhone, String sectionFilter, String anmPhone) {
-        String rawPhone = ashaPhone != null ? ashaPhone.replace("+91", "").trim() : "";
+        String rawPhone = rawPhoneOf(ashaPhone);
         StringBuilder sql = new StringBuilder("UPDATE clinicqueue.survey_responses SET synced_to_anm = TRUE, target_anm_phone = :anmPhone, synced_at = NOW() " +
-                "WHERE (asha_worker_phone = :ashaPhone OR asha_worker_phone = :rawPhone) AND synced_to_anm = FALSE ");
+                "WHERE " + PHONE_MATCH + " AND synced_to_anm = FALSE ");
 
-        MapSqlParameterSource params = new MapSqlParameterSource("ashaPhone", ashaPhone)
-                .addValue("rawPhone", rawPhone)
+        MapSqlParameterSource params = scoped(ashaPhone, rawPhone)
                 .addValue("anmPhone", anmPhone);
 
         if (sectionFilter != null && !"ALL".equals(sectionFilter)) {

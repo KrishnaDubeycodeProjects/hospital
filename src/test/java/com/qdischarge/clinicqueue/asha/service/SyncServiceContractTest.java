@@ -208,4 +208,35 @@ class SyncServiceContractTest {
         assertEquals("PHONE_IN_USE", rPhone.reason());
         assertFalse(rPhone.retryable());
     }
+
+    @Test
+    void upsertFollowUpMatchesByServerIdAndTruncatesOfflineIdToFiftyChars() {
+        when(jdbc.query(contains("UPDATE clinicqueue.follow_up_tasks"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(321));
+
+        String longOfflineId = "x".repeat(75);
+        SyncUploadRequest req = new SyncUploadRequest();
+        req.setFollowUps(List.of(Map.of(
+                "outboxId", "ob-flw-srv",
+                "offlineId", longOfflineId,
+                "serverId", 321,
+                "status", "COMPLETED")));
+
+        SyncRecordResult r = results(service.upload("+919876543210", req)).get(0);
+        assertEquals(SyncRecordResult.ACCEPTED, r.status());
+        assertEquals(321, r.serverId());
+        assertEquals(50, r.clientUuid().length());
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc, atLeastOnce()).query(sql.capture(), params.capture(), any(RowMapper.class));
+        int idx = sql.getAllValues().indexOf(sql.getAllValues().stream()
+                .filter(s -> s.contains("UPDATE clinicqueue.follow_up_tasks")).findFirst().orElseThrow());
+        String updateSql = sql.getAllValues().get(idx);
+        MapSqlParameterSource p = (MapSqlParameterSource) params.getAllValues().get(idx);
+        assertTrue(updateSql.contains("id = CAST(:serverId AS int)"), updateSql);
+        assertTrue(updateSql.contains("RIGHT(regexp_replace"), updateSql);
+        assertEquals(321, p.getValue("serverId"));
+        assertEquals("9876543210", p.getValue("w10"));
+    }
 }

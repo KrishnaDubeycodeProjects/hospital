@@ -13,6 +13,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Building2, Clock, CheckCircle2, Home } from 'lucide-react-native';
 import { VisitStatus } from '../types/storage';
 import { useOfflineData } from '../context/OfflineDataContext';
+import { validateVisitLogInput } from '../services/syncValidation';
 import { Button, Card, Chips, Field, Sheet, StatusPill, color, space, text, useTr } from '../ui';
 
 export interface VisitLogTarget {
@@ -45,6 +46,7 @@ export const VisitLogSheet: React.FC<{
   const [visitStatus, setVisitStatus] = useState<VisitStatus>('Completed');
   const [outcome, setOutcome] = useState<string>('Routine Visit');
   const [notes, setNotes] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const startIsoRef = useRef<string>(new Date().toISOString());
 
@@ -54,11 +56,29 @@ export const VisitLogSheet: React.FC<{
     setVisitStatus(target.defaultStatus || 'Completed');
     setOutcome(target.broadcastId ? 'Drive Completed' : 'Routine Visit');
     setNotes('');
+    setError(null);
     setSaving(false);
   }, [target]);
 
   const handleSubmit = async () => {
     if (!target || saving) return;
+    setError(null);
+    const validationErr = validateVisitLogInput(
+      {
+        familyMemberId: target.familyMemberId,
+        visitStatus,
+        buildingName: target.buildingName,
+        wing: target.wing,
+        floor: target.floor,
+        flatUnitNumber: target.flatUnitNumber,
+        notes: notes.trim() || undefined,
+      },
+      tr
+    );
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
     setSaving(true);
     try {
       const endIso = new Date().toISOString();
@@ -82,6 +102,11 @@ export const VisitLogSheet: React.FC<{
       });
       onLogged?.(visitStatus);
       onClose();
+    } catch (e: any) {
+      setError(
+        e?.message ||
+          tr('Could not save visit. Please check entries.', 'भेट जतन करता आली नाही. कृपया माहिती तपासा.')
+      );
     } finally {
       setSaving(false);
     }
@@ -90,6 +115,7 @@ export const VisitLogSheet: React.FC<{
   const handleClose = () => {
     if (saving) return;
     setNotes('');
+    setError(null);
     onClose();
   };
 
@@ -179,12 +205,18 @@ export const VisitLogSheet: React.FC<{
         <Field
           label={tr('Visit notes', 'टीप / तपशील (ऐच्छिक)')}
           value={notes}
-          onChangeText={setNotes}
+          onChangeText={(v) => { setNotes(v); setError(null); }}
           maxLength={500}
           multiline
           voice="long"
           placeholder={tr('e.g. Verified card or reason house locked', 'उदा. लसीकरण समजावले, पुढील तारीख दिली')}
         />
+
+        {error ? (
+          <Card tone="red">
+            <Text style={[text.label, { color: color.redText }]}>{error}</Text>
+          </Card>
+        ) : null}
 
         <Button
           label={tr('Save visit', 'भेट सेव्ह करा')}

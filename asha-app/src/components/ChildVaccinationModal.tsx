@@ -158,7 +158,15 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
       else if (currentStatus === 'Due') nextStatus = 'Not Given';
       else nextStatus = 'Given';
 
-      await updateChildVaccine(childRecord.childMemberId, vaccineCode, nextStatus);
+      await updateChildVaccine(childRecord.childMemberId, vaccineCode, nextStatus, {
+        familyUnitId: childRecord.familyUnitId,
+        childName: childRecord.childName,
+        fatherName: childRecord.fatherName,
+        gender: childRecord.gender,
+        dob: childRecord.dob,
+        ageMonths: childRecord.ageMonths,
+        phone: childRecord.phone,
+      });
     };
 
     return (
