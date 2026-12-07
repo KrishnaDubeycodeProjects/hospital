@@ -11,11 +11,17 @@
     "preview": {
       "distribution": "internal",
       "environment": "preview",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://wxqpbmjdodydol5eiz5pcr6s2m0dwjnu.lambda-url.us-east-1.on.aws"
+      },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://wxqpbmjdodydol5eiz5pcr6s2m0dwjnu.lambda-url.us-east-1.on.aws"
+      },
       "android": {
         "buildType": "apk"
       }

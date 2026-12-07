@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Aarogya Flow",
-    "slug": "aarogya-flow",
+    "slug": "aarogya-flow-asha",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/aarogya_flow_logo_hd.png",
@@ -26,7 +26,8 @@
       },
       "permissions": [
         "RECORD_AUDIO",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
       ],
       "allowBackup": false
     },
@@ -44,10 +45,10 @@
       ],
       "./plugins/withAndroidSecurity"
     ],
-    "owner": "krishnadubeycomp",
+    "owner": "krishnadubeycomps-team",
     "extra": {
       "eas": {
-        "projectId": "50696879-d279-4194-a7a3-f2d556ab84bf"
+        "projectId": "ba426106-f3e1-4355-8948-43d4d23da39a"
       }
     }
   }
