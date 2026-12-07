@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import AyushmanFooter from '../components/AyushmanFooter';
 import { WhatsAppIcon } from '../components/Icons';
 import { useAuth } from '../context/AuthContext';
+import { getHomeStrings } from '../strings/home';
 import {
   Calendar,
   Clock,
@@ -17,6 +18,15 @@ import {
 } from 'lucide-react';
 
 const WHATSAPP_URL = 'https://wa.me/919120123877?text=Hi';
+const LANGUAGE_STORAGE_KEY = 'aarogyaflow-home-language';
+
+function readSavedLanguage() {
+  try {
+    return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === 'hi' ? 'hi' : 'en';
+  } catch {
+    return 'en';
+  }
+}
 
 /**
  * Home page. Written for first-time, low-literacy patients:
@@ -28,47 +38,52 @@ export default function Landing() {
   const navigate = useNavigate();
   const { patient } = useAuth();
 
+  const [language, setLanguage] = useState(readSavedLanguage);
+  const copy = getHomeStrings(language);
+
+  function chooseLanguage(nextLanguage) {
+    setLanguage(nextLanguage);
+    try {
+      window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLanguage);
+    } catch {
+      // Keep the current selection for this page when storage is unavailable.
+    }
+  }
+
   const primaryActions = [
     {
       id: 'book',
-      title: 'Book a token',
-      hindi: 'टोकन बुक करें',
+      title: copy.actions.book,
       icon: Calendar,
       onClick: () => navigate('/find-hospital'),
       style: { backgroundColor: '#0F4C3A', color: '#ffffff', border: '1px solid #0F4C3A' },
-      hindiColor: '#C8E6C9',
     },
     {
       id: 'track',
-      title: 'Check my token',
-      hindi: 'मेरा टोकन देखें',
+      title: copy.actions.track,
       icon: Clock,
       onClick: () => navigate('/track'),
       style: { backgroundColor: '#ffffff', color: '#0F172A', border: '1px solid #CBD5E1' },
-      hindiColor: '#64748B',
     },
     {
       id: 'whatsapp',
-      title: 'Book on WhatsApp',
-      hindi: 'व्हाट्सएप पर बुक करें',
+      title: copy.actions.whatsapp,
       icon: null,
       onClick: () => window.open(WHATSAPP_URL, '_blank', 'noopener'),
       style: { backgroundColor: '#DCFCE7', color: '#14532D', border: '1px solid #86EFAC' },
-      hindiColor: '#15803D',
     },
   ];
 
   const steps = [
-    { icon: Building2, title: 'Choose hospital and doctor', hindi: 'अस्पताल और डॉक्टर चुनें' },
-    { icon: Ticket, title: 'Get your token number', hindi: 'अपना टोकन नंबर पाएं' },
-    { icon: Footprints, title: 'Come when your turn is near', hindi: 'बारी पास आने पर आएं' },
+    { icon: Building2, title: copy.steps[0] },
+    { icon: Ticket, title: copy.steps[1] },
+    { icon: Footprints, title: copy.steps[2] },
   ];
 
   const services = [
     {
       id: 'book',
-      title: 'Book a token',
-      subtitle: 'Pick a nearby hospital and the doctor you need',
+      ...copy.services.book,
       icon: Calendar,
       color: '#E0F2FE',
       border: '#BAE6FD',
@@ -77,8 +92,7 @@ export default function Landing() {
     },
     {
       id: 'track',
-      title: 'Check my token',
-      subtitle: 'See how many people are before you',
+      ...copy.services.track,
       icon: Clock,
       color: '#FFEDD5',
       border: '#FED7AA',
@@ -87,8 +101,7 @@ export default function Landing() {
     },
     {
       id: 'records',
-      title: 'My reports & medicines',
-      subtitle: 'Prescriptions, lab reports and past visits',
+      ...copy.services.records,
       icon: FileText,
       color: '#F3E8FF',
       border: '#E9D5FF',
@@ -97,8 +110,7 @@ export default function Landing() {
     },
     {
       id: 'family',
-      title: 'My family',
-      subtitle: 'Add children and parents to book for them',
+      ...copy.services.family,
       icon: Users,
       color: '#FFE4E6',
       border: '#FECDD3',
@@ -108,14 +120,14 @@ export default function Landing() {
   ];
 
   const staffLinks = [
-    { id: 'doctor', label: 'Doctor login', icon: Stethoscope, color: '#1D4ED8', onClick: () => navigate('/login/doctor') },
-    { id: 'admin', label: 'Hospital staff login', icon: Building2, color: '#0F766E', onClick: () => navigate('/login/admin') },
-    { id: 'asha', label: 'ASHA worker app', icon: Users, color: '#15803D', onClick: () => { window.location.href = '/asha'; } },
+    { id: 'doctor', label: copy.staff.doctor, icon: Stethoscope, color: '#1D4ED8', onClick: () => navigate('/login/doctor') },
+    { id: 'admin', label: copy.staff.admin, icon: Building2, color: '#0F766E', onClick: () => navigate('/login/admin') },
+    { id: 'asha', label: copy.staff.asha, icon: Users, color: '#15803D', onClick: () => { window.location.href = '/asha'; } },
   ];
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: '#F8FAFC' }}>
-      <AppHeader activeNav="home" />
+    <div lang={language} style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: '#F8FAFC' }}>
+      <AppHeader activeNav="home" language={language} />
 
       <main style={{ flex: 1 }}>
         {/* Hero: one sentence, three big buttons */}
@@ -127,6 +139,25 @@ export default function Landing() {
           }}
         >
           <div style={{ maxWidth: '880px', margin: '0 auto', textAlign: 'center' }}>
+            <div className="home-language-switcher" role="group" aria-label={copy.language.label}>
+              <span className="home-language-switcher-label">{copy.language.label}</span>
+              <button
+                type="button"
+                className={language === 'hi' ? 'active' : ''}
+                aria-pressed={language === 'hi'}
+                onClick={() => chooseLanguage('hi')}
+              >
+                {copy.language.hindi}
+              </button>
+              <button
+                type="button"
+                className={language === 'en' ? 'active' : ''}
+                aria-pressed={language === 'en'}
+                onClick={() => chooseLanguage('en')}
+              >
+                {copy.language.english}
+              </button>
+            </div>
             <h1
               style={{
                 fontSize: 'clamp(28px, 5vw, 44px)',
@@ -137,18 +168,15 @@ export default function Landing() {
                 lineHeight: 1.2,
               }}
             >
-              Get your hospital token
+              {copy.hero.title}
               <br />
-              <span style={{ color: '#059669' }}>without standing in line</span>
+              <span style={{ color: '#059669' }}>{copy.hero.highlight}</span>
             </h1>
-            <p style={{ fontSize: 'clamp(16px, 2.6vw, 19px)', fontWeight: '700', color: '#047857', margin: '0 0 12px' }}>
-              घर बैठे अस्पताल का टोकन लें
-            </p>
             <p style={{ fontSize: '16px', color: '#475569', maxWidth: '560px', margin: '0 auto 28px', lineHeight: 1.6 }}>
-              Book a token, watch your turn on your phone, and go to the doctor only when it is almost your turn.
+              {copy.hero.description}
             </p>
 
-            <div className="landing-hero-actions">
+            <div className="landing-hero-actions" role="group" aria-label={copy.primaryActionsLabel}>
               {primaryActions.map((a) => {
                 const Icon = a.icon;
                 return (
@@ -170,10 +198,9 @@ export default function Landing() {
                       boxShadow: '0 2px 8px rgba(15, 76, 58, 0.10)',
                     }}
                   >
-                    {Icon ? <Icon size={24} /> : <WhatsAppIcon size={24} color={a.style.color} />}
-                    <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25 }}>
-                      <span style={{ fontSize: '17px', fontWeight: '800' }}>{a.title}</span>
-                      <span style={{ fontSize: '13.5px', fontWeight: '600', color: a.hindiColor }}>{a.hindi}</span>
+                    {Icon ? <Icon size={24} aria-hidden="true" /> : <WhatsAppIcon size={24} color={a.style.color} />}
+                    <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.4, fontSize: '16px', fontWeight: '800' }}>
+                      {a.title}
                     </span>
                   </button>
                 );
@@ -182,7 +209,7 @@ export default function Landing() {
 
             {/* How it works */}
             <ol
-              aria-label="How it works"
+              aria-label={copy.howItWorksLabel}
               style={{
                 listStyle: 'none',
                 padding: 0,
@@ -227,8 +254,7 @@ export default function Landing() {
                       {i + 1}
                     </span>
                     <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 }}>
-                      <span style={{ fontSize: '15px', fontWeight: '700', color: '#1E293B' }}>{s.title}</span>
-                      <span style={{ fontSize: '13px', color: '#64748B' }}>{s.hindi}</span>
+                      <span style={{ fontSize: '16px', fontWeight: '700', color: '#1E293B', lineHeight: 1.4 }}>{s.title}</span>
                     </span>
                     <Icon size={22} style={{ color: '#059669', flexShrink: 0 }} />
                   </li>
@@ -241,7 +267,7 @@ export default function Landing() {
         {/* Patient services */}
         <section style={{ maxWidth: '1000px', margin: '0 auto', padding: 'clamp(28px, 5vw, 44px) clamp(16px, 4vw, 20px)' }}>
           <h2 style={{ fontSize: 'clamp(20px, 3.5vw, 24px)', fontWeight: '800', color: '#0F4C3A', margin: '0 0 20px', textAlign: 'center' }}>
-            What do you want to do?
+            {copy.servicesHeading}
           </h2>
 
           <div className="landing-services-grid">
@@ -287,7 +313,7 @@ export default function Landing() {
                     <span style={{ display: 'block', margin: '0 0 4px', fontSize: '17px', fontWeight: '700', color: '#1E293B' }}>
                       {svc.title}
                     </span>
-                    <span style={{ display: 'block', fontSize: '14px', color: '#64748B', lineHeight: 1.45 }}>{svc.subtitle}</span>
+                    <span style={{ display: 'block', fontSize: '16px', color: '#475569', lineHeight: 1.45 }}>{svc.subtitle}</span>
                   </span>
                   <ChevronRight size={22} style={{ color: '#94A3B8', flexShrink: 0 }} />
                 </button>
@@ -316,10 +342,10 @@ export default function Landing() {
               </div>
               <div>
                 <h3 style={{ margin: '0 0 4px', fontSize: '17px', fontWeight: '800', color: '#166534' }}>
-                  No app needed — use WhatsApp
+                  {copy.whatsapp.heading}
                 </h3>
                 <p style={{ margin: 0, fontSize: '14px', color: '#15803D', lineHeight: 1.5 }}>
-                  Send <strong>Hi</strong> to <strong>+91 91201 23877</strong> to book a token and get updates about your turn.
+                  {copy.whatsapp.descriptionBeforeHi}<strong>Hi</strong>{copy.whatsapp.descriptionAfterHi}
                 </p>
               </div>
             </div>
@@ -334,14 +360,15 @@ export default function Landing() {
                 padding: '12px 22px',
                 borderRadius: '10px',
                 fontWeight: '700',
-                fontSize: '15px',
+                fontSize: '16px',
+                minHeight: '48px',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '8px',
               }}
             >
               <WhatsAppIcon size={18} color="#ffffff" />
-              <span>Open WhatsApp</span>
+              <span>{copy.whatsapp.action}</span>
             </a>
           </div>
         </section>
@@ -350,7 +377,7 @@ export default function Landing() {
         <section style={{ backgroundColor: '#F1F5F9', borderTop: '1px solid #E2E8F0', padding: '24px clamp(16px, 4vw, 20px)' }}>
           <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
             <div style={{ fontSize: '13px', fontWeight: '700', color: '#64748B', marginBottom: '12px', textAlign: 'center' }}>
-              For doctors, hospital staff and ASHA workers
+              {copy.staff.heading}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', justifyContent: 'center' }}>
               {staffLinks.map((l) => {
@@ -364,12 +391,12 @@ export default function Landing() {
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '8px',
-                      minHeight: '44px',
+                      minHeight: '48px',
                       padding: '8px 16px',
                       backgroundColor: '#ffffff',
                       border: '1px solid #CBD5E1',
                       borderRadius: '10px',
-                      fontSize: '14px',
+                      fontSize: '16px',
                       fontWeight: '700',
                       color: l.color,
                       cursor: 'pointer',
@@ -385,7 +412,7 @@ export default function Landing() {
         </section>
       </main>
 
-      <AyushmanFooter />
+      <AyushmanFooter language={language} />
     </div>
   );
 }
