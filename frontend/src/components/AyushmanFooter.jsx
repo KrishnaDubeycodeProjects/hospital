@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { PhoneCall } from 'lucide-react';
+import { getHomeStrings } from '../strings/home';
 
 export default function AyushmanFooter({
   className = '',
   style = {},
+  language = 'en',
 }) {
   const [showModal, setShowModal] = useState(false);
+  const copy = getHomeStrings(language).footer;
 
   return (
     <>
@@ -17,7 +20,7 @@ export default function AyushmanFooter({
           backgroundColor: '#FFFFFF',
           padding: '10px 16px',
           boxSizing: 'border-box',
-          fontSize: '12px',
+          fontSize: '14px',
           color: '#64748B',
           userSelect: 'none',
           ...style,
@@ -36,8 +39,10 @@ export default function AyushmanFooter({
         >
           {/* Left Brand & Tagline */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <div
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}
+            <button
+              type="button"
+              aria-label={copy.platformTitle}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', border: '0', padding: '4px', background: 'transparent', color: 'inherit', font: 'inherit' }}
               onClick={() => setShowModal(true)}
             >
               <img
@@ -51,20 +56,20 @@ export default function AyushmanFooter({
               <strong style={{ color: '#0F172A', fontWeight: 800, fontSize: '13px', letterSpacing: '-0.01em' }}>
                 Aarogya Flow
               </strong>
-            </div>
+            </button>
 
             <span style={{ color: '#CBD5E1', display: 'inline-block' }}>|</span>
 
-            <span style={{ color: '#475569', fontSize: '11.5px', fontWeight: 500 }}>
-              Care closer. Healthier tomorrow.
+            <span style={{ color: '#475569', fontSize: '14px', fontWeight: 500 }}>
+              {copy.tagline}
             </span>
           </div>
 
           {/* Right Status, Emergency & Copyright */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11.5px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '14px' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#16A34A', fontWeight: 600 }}>
               <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#25D366', display: 'inline-block' }} />
-              <span>OPD Active</span>
+              <span>{copy.opdActive}</span>
             </span>
 
             <span style={{ color: '#E2E8F0' }}>&bull;</span>
@@ -81,12 +86,12 @@ export default function AyushmanFooter({
         </div>
       </footer>
 
-      {showModal && <AboutModal onClose={() => setShowModal(false)} />}
+      {showModal && <AboutModal copy={copy} onClose={() => setShowModal(false)} />}
     </>
   );
 }
 
-function AboutModal({ onClose }) {
+function AboutModal({ onClose, copy }) {
   return (
     <div
       style={{
@@ -122,7 +127,7 @@ function AboutModal({ onClose }) {
               style={{ width: '24px', height: '24px', objectFit: 'contain' }}
             />
             <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-              Aarogya Flow Platform
+              {copy.platformTitle}
             </h3>
           </div>
           <button
@@ -139,17 +144,17 @@ function AboutModal({ onClose }) {
               cursor: 'pointer',
             }}
           >
-            ✕
+            {copy.close}
           </button>
         </div>
 
-        <p style={{ fontSize: '13px', color: '#475569', lineHeight: 1.55, margin: '0 0 14px' }}>
-          Aarogya Flow is a smart outpatient hospital queue automation and patient continuum platform integrated with live WhatsApp OPD token tracking and real-time appointment management.
+        <p style={{ fontSize: '16px', color: '#475569', lineHeight: 1.55, margin: '0 0 14px' }}>
+          {copy.description}
         </p>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', color: '#166534', backgroundColor: '#F0FDF4', padding: '10px 12px', borderRadius: '8px', border: '1px solid #BBF7D0', marginBottom: '14px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '14px', color: '#166534', backgroundColor: '#F0FDF4', padding: '10px 12px', borderRadius: '8px', border: '1px solid #BBF7D0', marginBottom: '14px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span>Care closer. Healthier tomorrow.</span>
+            <span>{copy.tagline}</span>
           </div>
         </div>
 
@@ -168,7 +173,7 @@ function AboutModal({ onClose }) {
             cursor: 'pointer',
           }}
         >
-          Close
+          {copy.close}
         </button>
       </div>
     </div>

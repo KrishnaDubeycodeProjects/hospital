@@ -3092,3 +3092,52 @@ a:hover {
   outline: 3px solid #059669;
   outline-offset: 2px;
 }
+
+
+/* Home language choice: clear, keyboard-accessible, and large enough to tap. */
+.home-language-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.home-language-switcher-label {
+  color: #334155;
+  font-size: 16px;
+  font-weight: 700;
+  margin-right: 4px;
+}
+
+.home-language-switcher button {
+  min-width: 76px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid #CBD5E1;
+  border-radius: 10px;
+  background: #FFFFFF;
+  color: #0F172A;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.home-language-switcher button.active {
+  border-color: #0F4C3A;
+  background: #0F4C3A;
+  color: #FFFFFF;
+}
+
+.home-language-switcher button:focus-visible {
+  outline: 3px solid #E0592B;
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .home-language-switcher {
+    justify-content: center;
+  }
+}

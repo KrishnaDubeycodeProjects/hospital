@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getHomeStrings } from '../strings/home';
 import { WhatsAppIcon } from './Icons';
 import {
   Menu,
@@ -25,11 +26,13 @@ export default function AppHeader({
   subtitle,
   maxWidth = '1200px',
   hideNavLinks = false,
+  language = 'en',
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const { admin, patient, doctor } = useAuth();
+  const headerCopy = getHomeStrings(language).header;
 
   const handleBack = () => {
     if (typeof backTo === 'function') {
@@ -44,9 +47,9 @@ export default function AppHeader({
   };
 
   const navItems = [
-    { to: '/find-hospital', label: 'Book token', id: 'hospitals' },
-    { to: '/track', label: 'My token', id: 'track' },
-    { to: patient ? '/patient' : '/login/patient', label: 'My records', id: 'patient' },
+    { to: '/find-hospital', label: headerCopy.bookToken, id: 'hospitals' },
+    { to: '/track', label: headerCopy.myToken, id: 'track' },
+    { to: patient ? '/patient' : '/login/patient', label: headerCopy.myRecords, id: 'patient' },
   ];
 
   return (
@@ -184,10 +187,13 @@ export default function AppHeader({
                   style={{
                     color: isActive ? '#0F4C3A' : '#334155',
                     textDecoration: 'none',
-                    fontSize: '13.5px',
+                    fontSize: '16px',
                     fontWeight: isActive ? 700 : 600,
                     borderBottom: isActive ? '2px solid #0F4C3A' : '2px solid transparent',
-                    paddingBottom: '2px',
+                    minHeight: '48px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    padding: '4px 0',
                     transition: 'all 0.15s ease',
                   }}
                 >
@@ -211,7 +217,8 @@ export default function AppHeader({
               border: '1px solid #BBF7D0',
               borderRadius: '8px',
               padding: '7px 12px',
-              fontSize: '12.5px',
+              fontSize: '16px',
+              minHeight: '48px',
               fontWeight: '600',
               cursor: 'pointer',
               display: 'inline-flex',
@@ -220,10 +227,10 @@ export default function AppHeader({
               whiteSpace: 'nowrap',
               transition: 'all 0.15s ease',
             }}
-            title="Open WhatsApp Support Bot"
+            title={headerCopy.whatsapp}
           >
             <WhatsAppIcon size={14} color="#15803D" />
-            <span>WhatsApp</span>
+            <span>{headerCopy.whatsapp}</span>
           </button>
 
           {/* User Session / Sign In Button */}
@@ -237,7 +244,8 @@ export default function AppHeader({
                 border: '1px solid #C8E6C9',
                 borderRadius: '8px',
                 padding: '7px 14px',
-                fontSize: '12.5px',
+                fontSize: '16px',
+                minHeight: '48px',
                 fontWeight: '700',
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
@@ -247,7 +255,7 @@ export default function AppHeader({
               }}
             >
               <UserCheck size={14} />
-              <span>My account</span>
+              <span>{headerCopy.myAccount}</span>
             </button>
           ) : doctor ? (
             <button
@@ -269,7 +277,7 @@ export default function AppHeader({
               }}
             >
               <Stethoscope size={14} />
-              <span>Doctor Desk</span>
+              <span>{headerCopy.doctorDesk}</span>
             </button>
           ) : admin ? (
             <button
@@ -291,7 +299,7 @@ export default function AppHeader({
               }}
             >
               <Building2 size={14} />
-              <span>Staff Console</span>
+              <span>{headerCopy.staffConsole}</span>
             </button>
           ) : (
             <button
@@ -303,7 +311,8 @@ export default function AppHeader({
                 border: 'none',
                 borderRadius: '8px',
                 padding: '7px 16px',
-                fontSize: '13px',
+                fontSize: '16px',
+                minHeight: '48px',
                 fontWeight: '700',
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
@@ -314,7 +323,7 @@ export default function AppHeader({
               }}
             >
               <LogIn size={14} />
-              <span>Sign In</span>
+              <span>{headerCopy.signIn}</span>
             </button>
           )}
 
@@ -322,11 +331,11 @@ export default function AppHeader({
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            aria-label="Toggle navigation menu"
+            aria-label={headerCopy.toggleMenu}
             style={{
               display: 'none',
-              width: '38px',
-              height: '38px',
+              width: '48px',
+              height: '48px',
               borderRadius: '8px',
               backgroundColor: mobileMenuOpen ? '#F1F5F9' : '#FFFFFF',
               border: '1px solid #E2E8F0',
@@ -425,17 +434,18 @@ export default function AppHeader({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
-                padding: '9px 12px',
+                padding: '10px 12px',
+                minHeight: '48px',
                 borderRadius: '8px',
                 backgroundColor: location.pathname === '/' ? '#E8F5E9' : 'transparent',
                 color: location.pathname === '/' ? '#0F4C3A' : '#334155',
                 textDecoration: 'none',
                 fontWeight: location.pathname === '/' ? 700 : 600,
-                fontSize: '14px',
+                fontSize: '16px',
               }}
             >
               <Home size={18} style={{ color: '#0F4C3A' }} />
-              <span>Home</span>
+              <span>{headerCopy.home}</span>
             </Link>
 
             <Link
@@ -445,17 +455,18 @@ export default function AppHeader({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
-                padding: '9px 12px',
+                padding: '10px 12px',
+                minHeight: '48px',
                 borderRadius: '8px',
                 backgroundColor: location.pathname === '/find-hospital' ? '#E8F5E9' : 'transparent',
                 color: location.pathname === '/find-hospital' ? '#0F4C3A' : '#334155',
                 textDecoration: 'none',
                 fontWeight: location.pathname === '/find-hospital' ? 700 : 600,
-                fontSize: '14px',
+                fontSize: '16px',
               }}
             >
               <Building2 size={18} style={{ color: '#0F4C3A' }} />
-              <span>Book a token</span>
+              <span>{headerCopy.bookAToken}</span>
             </Link>
 
             <Link
@@ -465,17 +476,18 @@ export default function AppHeader({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
-                padding: '9px 12px',
+                padding: '10px 12px',
+                minHeight: '48px',
                 borderRadius: '8px',
                 backgroundColor: location.pathname.startsWith('/track') ? '#E8F5E9' : 'transparent',
                 color: location.pathname.startsWith('/track') ? '#0F4C3A' : '#334155',
                 textDecoration: 'none',
                 fontWeight: location.pathname.startsWith('/track') ? 700 : 600,
-                fontSize: '14px',
+                fontSize: '16px',
               }}
             >
               <Clock size={18} style={{ color: '#0F4C3A' }} />
-              <span>Check my token</span>
+              <span>{headerCopy.checkMyToken}</span>
             </Link>
 
             <Link
@@ -485,17 +497,18 @@ export default function AppHeader({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
-                padding: '9px 12px',
+                padding: '10px 12px',
+                minHeight: '48px',
                 borderRadius: '8px',
                 backgroundColor: location.pathname.startsWith('/patient') || location.pathname === '/login/patient' ? '#E8F5E9' : 'transparent',
                 color: '#334155',
                 textDecoration: 'none',
                 fontWeight: 600,
-                fontSize: '14px',
+                fontSize: '16px',
               }}
             >
               <UserCheck size={18} style={{ color: '#059669' }} />
-              <span>My records &amp; family</span>
+              <span>{headerCopy.recordsFamily}</span>
             </Link>
 
             <Link
@@ -505,17 +518,18 @@ export default function AppHeader({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
-                padding: '9px 12px',
+                padding: '10px 12px',
+                minHeight: '48px',
                 borderRadius: '8px',
                 backgroundColor: location.pathname.startsWith('/doctor') || location.pathname === '/login/doctor' ? '#EFF6FF' : 'transparent',
                 color: '#334155',
                 textDecoration: 'none',
                 fontWeight: 600,
-                fontSize: '14px',
+                fontSize: '16px',
               }}
             >
               <Stethoscope size={18} style={{ color: '#2563EB' }} />
-              <span>Doctor login</span>
+              <span>{headerCopy.doctorLogin}</span>
             </Link>
 
             <Link
@@ -525,17 +539,18 @@ export default function AppHeader({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
-                padding: '9px 12px',
+                padding: '10px 12px',
+                minHeight: '48px',
                 borderRadius: '8px',
                 backgroundColor: location.pathname.startsWith('/admin') || location.pathname === '/login/admin' ? '#F0FDFA' : 'transparent',
                 color: '#334155',
                 textDecoration: 'none',
                 fontWeight: 600,
-                fontSize: '14px',
+                fontSize: '16px',
               }}
             >
               <Building2 size={18} style={{ color: '#0F766E' }} />
-              <span>Hospital staff login</span>
+              <span>{headerCopy.hospitalStaffLogin}</span>
             </Link>
 
             <Link
@@ -545,18 +560,19 @@ export default function AppHeader({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
-                padding: '9px 12px',
+                padding: '10px 12px',
+                minHeight: '48px',
                 borderRadius: '8px',
                 backgroundColor: '#DCFCE7',
                 color: '#15803D',
                 textDecoration: 'none',
                 fontWeight: 700,
-                fontSize: '14px',
+                fontSize: '16px',
                 border: '1px solid #86EFAC',
               }}
             >
               <Users size={18} style={{ color: '#15803D' }} />
-              <span>ASHA worker app</span>
+              <span>{headerCopy.ashaWorkerApp}</span>
             </Link>
           </div>
 
@@ -569,13 +585,14 @@ export default function AppHeader({
               }}
               style={{
                 width: '100%',
-                padding: '10px',
+                padding: '12px',
+                minHeight: '48px',
                 backgroundColor: '#F0FDF4',
                 color: '#15803D',
                 border: '1px solid #BBF7D0',
                 borderRadius: '8px',
                 fontWeight: 700,
-                fontSize: '13px',
+                fontSize: '16px',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -584,7 +601,7 @@ export default function AppHeader({
               }}
             >
               <WhatsAppIcon size={16} color="#15803D" />
-              <span>Book on WhatsApp</span>
+              <span>{headerCopy.bookOnWhatsApp}</span>
             </button>
           </div>
         </div>
