@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, AlertCircle, CheckCircle2, Clock3, Droplet, HeartHandshake, Loader2, MapPin, RefreshCw, ShieldCheck, UserRound, Users } from 'lucide-react';
+import { Activity, AlertCircle, CheckCircle2, Clock3, Droplet, HeartHandshake, Loader2, MapPin, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import AppHeader from '../components/AppHeader';
 import AyushmanFooter from '../components/AyushmanFooter';
 import { bloodConnectApi } from '../api/client';
@@ -199,7 +199,7 @@ export default function BloodConnect() {
       setError('Select your approximate location first.');
       return;
     }
-    if (!allowRequests || !allowLocation) {
+    if (!profile && (!allowRequests || !allowLocation)) {
       setError('Both consent checkboxes are required before donor registration.');
       return;
     }
@@ -521,7 +521,7 @@ export default function BloodConnect() {
             )}
 
             <section style={{ ...cardStyle, marginTop: 22 }}>
-              <SectionTitle icon={Clock3} title="Contact requests" subtitle="Mobile numbers are shared only with explicit consent from both sides." />
+              <SectionTitle icon={Clock3} title="Contact requests" subtitle="Each person's mobile number is shared only with that person's consent." />
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 20 }}>
                 <div>
                   <h3 style={{ fontSize: 15, marginBottom: 10, color: '#0F172A' }}>Requests sent to me</h3>

@@ -2,7 +2,6 @@ package com.qdischarge.clinicqueue.service;
 
 import com.qdischarge.clinicqueue.util.PhoneNormalizer;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -71,16 +70,20 @@ public class BloodConnectService {
         jdbc.update("""
                 INSERT INTO blood_donors
                     (phone, blood_group, latitude, longitude, availability_status,
-                     notification_consent, location_consent, group_verification_status,
+                     notification_consent, location_consent, notification_consent_at,
+                     location_consent_at, consent_version, group_verification_status,
                      last_confirmed_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, 'AVAILABLE', TRUE, TRUE, 'SELF_REPORTED', NOW(), NOW(), NOW())
+                VALUES (?, ?, ?, ?, 'AVAILABLE', TRUE, TRUE, NOW(), NOW(), 'blood-connect-v1',
+                        'SELF_REPORTED', NOW(), NOW(), NOW())
                 ON CONFLICT (phone) DO UPDATE SET
                     blood_group = EXCLUDED.blood_group,
                     latitude = EXCLUDED.latitude,
                     longitude = EXCLUDED.longitude,
-                    availability_status = 'AVAILABLE',
                     notification_consent = TRUE,
                     location_consent = TRUE,
+                    notification_consent_at = NOW(),
+                    location_consent_at = NOW(),
+                    consent_version = 'blood-connect-v1',
                     last_confirmed_at = NOW(),
                     updated_at = NOW()
                 """, phone, bloodGroup, approximateLatitude, approximateLongitude);
@@ -148,6 +151,7 @@ public class BloodConnectService {
                       AND availability_status = 'AVAILABLE'
                       AND notification_consent = TRUE
                       AND location_consent = TRUE
+                      AND last_confirmed_at >= NOW() - INTERVAL '90 days'
                 )
                 SELECT id, blood_group, distance_km, group_verification_status, last_confirmed_at
                 FROM candidate_donors
@@ -225,7 +229,8 @@ public class BloodConnectService {
         String requesterPhone = normalizePhone(rawRequesterPhone);
         return jdbc.query("""
                 SELECT r.id, d.id AS donor_id, d.blood_group, r.blood_component, r.status,
-                       CASE WHEN r.status = 'ACCEPTED' AND r.share_contact THEN d.phone ELSE NULL END AS donor_phone,
+                       CASE WHEN r.status = 'ACCEPTED' AND r.share_contact AND r.share_requester_contact
+                            THEN d.phone ELSE NULL END AS donor_phone,
                        r.created_at
                 FROM blood_donor_contact_requests r
                 JOIN blood_donors d ON d.id = r.donor_id
