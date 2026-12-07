@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Users,
   Baby,
@@ -21,10 +21,85 @@ import {
   Wifi,
   Phone,
   Building2,
-  Calendar
+  Calendar,
+  Trash2,
+  ShieldCheck
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
-import { syncApi } from '../../api/client';
+import { ashaApi, getToken, otpApi, setToken, syncApi } from '../../api/client';
+
+function mapRemoteLedgerToHouseholds(remote) {
+  const fams = Array.isArray(remote?.families) ? remote.families : [];
+  const mems = Array.isArray(remote?.members) ? remote.members : [];
+  const delFams = new Set([
+    ...(Array.isArray(remote?.deletedFamilyIds) ? remote.deletedFamilyIds.map(String) : []),
+    ...(Array.isArray(remote?.deletedFamilyClientUuids) ? remote.deletedFamilyClientUuids.map(String) : []),
+  ]);
+  const delMems = new Set([
+    ...(Array.isArray(remote?.deletedMemberIds) ? remote.deletedMemberIds.map(String) : []),
+    ...(Array.isArray(remote?.deletedMemberClientUuids) ? remote.deletedMemberClientUuids.map(String) : []),
+  ]);
+
+  const memsByFamId = new Map();
+  for (const m of mems) {
+    if (delMems.has(String(m.id)) || (m.clientUuid && delMems.has(String(m.clientUuid)))) continue;
+    const key = String(m.familyUnitId ?? '');
+    if (!memsByFamId.has(key)) memsByFamId.set(key, []);
+    memsByFamId.get(key).push({
+      id: m.id,
+      serverId: m.id,
+      clientUuid: m.clientUuid || null,
+      name: m.name || 'सदस्य',
+      age: m.age ?? '—',
+      gender: m.gender === 'Female' ? 'महिला' : m.gender === 'Male' ? 'पुरुष' : (m.gender || 'अन्य'),
+      phone: m.phone || '',
+      abhaId: m.abhaNumber || '',
+      condition: m.hasChronicCondition ? (m.chronicConditionType || 'दीर्घकालिक रोग') : 'सामान्य',
+      isPregnant: Boolean(m.isPregnant),
+      isHrp: Boolean(m.isHrp),
+      childVaccine: m.age != null && Number(m.age) <= 5 ? 'नियमित टीकाकरण' : null,
+      anc: m.isPregnant ? 'ANC निगरानी' : null,
+    });
+  }
+
+  return fams
+    .filter((f) => !delFams.has(String(f.id)) && !(f.clientUuid && delFams.has(String(f.clientUuid))))
+    .map((f) => {
+      const fMems = memsByFamId.get(String(f.id)) || [];
+      const interval = Number(f.visitIntervalDays);
+      const status = f.lastVisitedAt
+        ? 'visited'
+        : interval === 7
+        ? '7days'
+        : interval === 15
+        ? '15days'
+        : interval === 30
+        ? '30days'
+        : 'noData';
+      return {
+        id: f.clientUuid || String(f.id),
+        serverId: f.id,
+        clientUuid: f.clientUuid || null,
+        sequentialNumber: f.sequentialNumber,
+        houseNo: f.flatUnitNumber || f.houseNumber || String(f.sequentialNumber || f.id),
+        buildingName: f.buildingName || '',
+        wing: f.wing || '',
+        floor: f.floor || '',
+        flatUnitNumber: f.flatUnitNumber || '',
+        villageName: f.villageName || '',
+        familyName: f.headName || 'परिवार',
+        primaryPhone: f.primaryPhone || '',
+        membersCount: fMems.length,
+        status,
+        lastVisited: f.lastVisitedAt ? String(f.lastVisitedAt).slice(0, 10) : '—',
+        nextVisit: f.nextVisitDate ? String(f.nextVisitDate).slice(0, 10) : '—',
+        pregnancy: Boolean(f.hasPregnancy || fMems.some((m) => m.isPregnant)),
+        child: Boolean(f.hasChild || fMems.some((m) => m.childVaccine)),
+        ncd: Boolean(f.hasDisease || fMems.some((m) => m.condition && m.condition !== 'सामान्य')),
+        members: fMems,
+      };
+    });
+}
 
 // 24 village households data for Chandpur Village with real patient contact & ABHA numbers
 const INITIAL_HOUSEHOLDS = [
@@ -1424,10 +1499,21 @@ const INITIAL_HOUSEHOLDS = [
   }
 ];
 
-export default function AshaFieldWorkerApp({ onSwitchRole }) {
+export default function AshaFieldWorkerApp({ onSwitchRole, ashaPhone: initialAshaPhone = '9876543210' }) {
   const toast = useToast();
 
-  const [households, setHouseholds] = useState(INITIAL_HOUSEHOLDS);
+  const [households, setHouseholds] = useState([]);
+  const [workerProfile, setWorkerProfile] = useState(null);
+  const [loadingDb, setLoadingDb] = useState(false);
+  const [dbError, setDbError] = useState('');
+  const [needsAshaLogin, setNeedsAshaLogin] = useState(false);
+  const [loginPhone, setLoginPhone] = useState(initialAshaPhone);
+  const [loginOtp, setLoginOtp] = useState('');
+  const [loginStage, setLoginStage] = useState('phone');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [pendingSurveys, setPendingSurveys] = useState([]);
+  const [pendingReferrals, setPendingReferrals] = useState([]);
+
   const [activeSection, setActiveSection] = useState('all'); // 'all' | 'pregnancy' | 'child' | 'ncd'
   const [viewMode, setViewMode] = useState('grid');
   const [familySearchQuery, setFamilySearchQuery] = useState(''); // 'grid' | 'duelist'
@@ -1435,7 +1521,152 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
   const [surveyModalOpen, setSurveyModalOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [outboxCount, setOutboxCount] = useState(3);
+
+  const loadFromDb = useCallback(async () => {
+    const hasWorkerOrAdmin = Boolean(getToken('ASHA') || getToken('ANM') || getToken('ADMIN'));
+    if (!hasWorkerOrAdmin) {
+      setNeedsAshaLogin(true);
+      setHouseholds([]);
+      setWorkerProfile(null);
+      setDbError('');
+      return;
+    }
+    setLoadingDb(true);
+    setDbError('');
+    setNeedsAshaLogin(false);
+    try {
+      const targetPhone = getToken('ADMIN') && !getToken('ASHA') ? loginPhone : undefined;
+      const [meRes, dlRes] = await Promise.allSettled([
+        ashaApi.getMe(targetPhone),
+        syncApi.download('1970-01-01T00:00:00Z', targetPhone),
+      ]);
+      if (
+        (dlRes.status === 'rejected' && [401, 403].includes(dlRes.reason?.response?.status)) ||
+        (meRes.status === 'rejected' && [401, 403].includes(meRes.reason?.response?.status))
+      ) {
+        setNeedsAshaLogin(true);
+        setHouseholds([]);
+        return;
+      }
+      if (meRes.status === 'fulfilled' && meRes.value) {
+        setWorkerProfile(meRes.value);
+      }
+      if (dlRes.status === 'fulfilled') {
+        const mapped = mapRemoteLedgerToHouseholds(dlRes.value?.data);
+        setHouseholds(mapped);
+        setSelectedHouse((prev) => (prev ? mapped.find((h) => h.id === prev.id || h.serverId === prev.serverId) || null : null));
+      } else {
+        throw dlRes.reason || new Error('डेटाबेस से डेटा लोड नहीं हो सका');
+      }
+    } catch (e) {
+      setDbError(e?.response?.data?.message || e?.message || 'डेटाबेस से डेटा लोड नहीं हो सका');
+    } finally {
+      setLoadingDb(false);
+    }
+  }, [loginPhone]);
+
+  useEffect(() => {
+    loadFromDb();
+  }, [loadFromDb]);
+
+  const handleSendAshaOtp = async (e) => {
+    if (e) e.preventDefault();
+    const digits = loginPhone.replace(/\D/g, '').slice(-10);
+    if (digits.length !== 10) {
+      toast.error('कृपया 10 अंकों का वैध मोबाइल नंबर दर्ज करें');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      await otpApi.send('+91' + digits);
+      setLoginStage('otp');
+      toast.success('OTP भेजा गया (टेस्ट खाते के लिए 123456)');
+    } catch (err) {
+      toast.error(err?.message || 'OTP भेजने में समस्या');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleVerifyAshaOtp = async (e) => {
+    if (e) e.preventDefault();
+    const digits = loginPhone.replace(/\D/g, '').slice(-10);
+    if (loginOtp.replace(/\D/g, '').length !== 6) {
+      toast.error('6 अंकों का OTP दर्ज करें');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const res = await otpApi.verifyWorker('+91' + digits, loginOtp.trim());
+      if (!res?.token || !['ASHA', 'ANM'].includes(res?.role)) {
+        toast.error('यह नंबर पंजीकृत आशा कार्यकर्ता के रूप में नहीं मिला');
+        return;
+      }
+      setToken(res.role, res.token);
+      setNeedsAshaLogin(false);
+      setLoginOtp('');
+      setLoginStage('phone');
+      toast.success(`स्वागत है, ${res?.profile?.name || 'आशा कार्यकर्ता'}!`);
+      await loadFromDb();
+    } catch (err) {
+      toast.error(err?.message || 'OTP सत्यापन विफल');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleDeleteFamilyFromDb = async (house) => {
+    if (!house) return;
+    const serverId = house.serverId;
+    const targetPhone = getToken('ADMIN') && !getToken('ASHA') ? loginPhone : undefined;
+    try {
+      if (serverId != null) {
+        await ashaApi.deleteFamily(serverId, targetPhone);
+      } else {
+        await syncApi.upload(
+          {
+            contractVersion: 2,
+            deletedFamilies: [{ clientUuid: house.clientUuid || house.id, sequentialNumber: house.sequentialNumber }],
+          },
+          targetPhone
+        );
+      }
+      setHouseholds((prev) => prev.filter((h) => h.id !== house.id && h.serverId !== serverId));
+      setSelectedHouse(null);
+      toast.success(`परिवार #${house.houseNo} (${house.familyName}) डेटाबेस से हटाया गया`);
+      await loadFromDb();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err?.message || 'डेटाबेस से परिवार हटाने में समस्या');
+    }
+  };
+
+  const handleDeleteMemberFromDb = async (house, member) => {
+    if (!house || !member) return;
+    const targetPhone = getToken('ADMIN') && !getToken('ASHA') ? loginPhone : undefined;
+    try {
+      if (house.serverId != null && member.serverId != null) {
+        await ashaApi.deleteMember(house.serverId, member.serverId, targetPhone);
+      } else {
+        await syncApi.upload(
+          {
+            contractVersion: 2,
+            deletedMembers: [{
+              clientUuid: member.clientUuid || String(member.id),
+              serverId: member.serverId ?? null,
+              familyClientUuid: house.clientUuid || house.id,
+              familyServerId: house.serverId ?? null,
+              name: member.name,
+            }],
+          },
+          targetPhone
+        );
+      }
+      toast.success(`सदस्य ${member.name} डेटाबेस से हटाया गया`);
+      await loadFromDb();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err?.message || 'डेटाबेस से सदस्य हटाने में समस्या');
+    }
+  };
 
   // Referral to CHO State
   const [referralModalOpen, setReferralModalOpen] = useState(false);
@@ -1467,9 +1698,26 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
     setReferralModalOpen(true);
   };
 
+  const outboxCount = pendingSurveys.length + pendingReferrals.length;
+
   const handleConfirmReferralToCho = () => {
-    toast.success(`✓ रोगी ${referralTargetMember?.name} को सफलतापूर्वक सीएचओ एडमिन को रेफर किया गया है।`);
-    setOutboxCount((prev) => prev + 1);
+    if (!referralTargetHouse || !referralTargetMember) return;
+    setPendingReferrals((prev) => [
+      ...prev,
+      {
+        offlineId: `web-ref-${Date.now()}`,
+        familyServerId: referralTargetHouse.serverId ?? null,
+        familyClientUuid: referralTargetHouse.clientUuid || referralTargetHouse.id,
+        memberClientUuid: referralTargetMember.clientUuid || String(referralTargetMember.id),
+        memberName: referralTargetMember.name,
+        taskType: 'REFERRAL_HIGH_RISK',
+        title: referralReason,
+        description: referralVitals,
+        dueDate: new Date(Date.now() + (referralUrgency === 'urgent_7d' ? 7 : 14) * 86400000).toISOString().split('T')[0],
+        status: 'PENDING',
+      },
+    ]);
+    toast.success(`✓ रोगी ${referralTargetMember?.name} का रेफरल आउटबॉक्स में जोड़ा गया है। सिंक बटन दबाएँ।`);
     setReferralModalOpen(false);
   };
 
@@ -1537,40 +1785,35 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
     }
   };
 
-  // Sync Outbox
+  // Sync Outbox + Refresh from PostgreSQL DB
   const handleSyncOutbox = async () => {
     setSyncing(true);
     try {
-      const payload = {
-        families: households.map((h) => ({
-          sequentialNumber: h.id,
-          houseNumber: h.houseNo.toString(),
-          headName: h.familyName,
-          primaryPhone: h.primaryPhone,
-          villageName: 'Chandpur',
-          visitIntervalDays: h.status === '7days' ? 7 : h.status === '15days' ? 15 : 30,
-          nextVisitDate: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
-        })),
-        members: households.flatMap((h) =>
-          (h.members || []).map((m) => ({
-            familyUnitId: h.id,
-            name: m.name,
-            age: m.age || 30,
-            gender: m.gender === 'महिला' || m.gender === 'बालिका' ? 'Female' : 'Male',
-            relationship: 'सदस्य',
-            phone: m.phone || h.primaryPhone,
-            dob: '1995-01-01',
-          }))
-        ),
-        surveys: [],
-        followUps: [],
-      };
-      const res = await syncApi.upload(payload, '9876543210');
-      const accepted = res?.data?.accepted ?? 24;
-      setOutboxCount(0);
-      toast.success(`✓ सभी 24 परिवारों और सदस्यों का डेटा क्लाउड सर्वर पर प्रेषित हो गया! (स्वीकृत: ${accepted})`);
+      const targetPhone = getToken('ADMIN') && !getToken('ASHA') ? loginPhone : undefined;
+      let uploaded = 0;
+      if (pendingSurveys.length > 0 || pendingReferrals.length > 0) {
+        const res = await syncApi.upload(
+          {
+            contractVersion: 2,
+            families: [],
+            members: [],
+            surveys: pendingSurveys,
+            followUps: pendingReferrals,
+          },
+          targetPhone
+        );
+        uploaded = res?.data?.accepted ?? (pendingSurveys.length + pendingReferrals.length);
+        setPendingSurveys([]);
+        setPendingReferrals([]);
+      }
+      await loadFromDb();
+      toast.success(
+        uploaded > 0
+          ? `✓ ${uploaded} नोंदी डेटाबेस में सिंक हो गईं और नया डेटा लोड किया गया!`
+          : '✓ डेटाबेस से ताज़ा डेटा सफलतापूर्वक लोड हो गया!'
+      );
     } catch (e) {
-      toast.error('सिंक विफल रहा: ' + (e.message || 'क्लाउड सर्वर से संपर्क नहीं हो सका'));
+      toast.error('सिंक विफल रहा: ' + (e?.response?.data?.message || e?.message || 'क्लाउड सर्वर से संपर्क नहीं हो सका'));
     } finally {
       setSyncing(false);
     }
@@ -1603,11 +1846,22 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
   const handleSubmitSurvey = (e) => {
     e.preventDefault();
     if (selectedHouse) {
+      setPendingSurveys((prev) => [
+        ...prev,
+        {
+          offlineId: `web-srv-${Date.now()}`,
+          familyServerId: selectedHouse.serverId ?? null,
+          familyClientUuid: selectedHouse.clientUuid || selectedHouse.id,
+          memberClientUuid: surveyTargetMember?.clientUuid || (surveyTargetMember?.id != null ? String(surveyTargetMember.id) : null),
+          memberName: surveyTargetMember?.name || selectedHouse.familyName,
+          categoryCode: 'DISEASE',
+          answers: { ...surveyForm, riskScore },
+        },
+      ]);
       setHouseholds((prev) =>
         prev.map((h) => (h.id === selectedHouse.id ? { ...h, status: 'visited', lastVisited: 'अभी', nextVisit: '30 दिन शेष' } : h))
       );
-      setOutboxCount((c) => c + 1);
-      toast.success(`मकान #${selectedHouse.houseNo} (${surveyTargetMember?.name || selectedHouse.familyName}) का सर्वेक्षण आउटबॉक्स में सुरक्षित किया गया!`);
+      toast.success(`मकान #${selectedHouse.houseNo} (${surveyTargetMember?.name || selectedHouse.familyName}) का सर्वेक्षण आउटबॉक्स में सुरक्षित किया गया! सिंक दबाएँ।`);
       setSurveyModalOpen(false);
       setSelectedHouse(null);
     }
@@ -1647,37 +1901,37 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
             </div>
             <div>
               <div style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a', lineHeight: 1.2 }}>
-                सुनीता देवी • आशा कार्यकर्ता (ASHA)
+                {workerProfile?.name || 'आशा कार्यकर्ता'} • ASHA
               </div>
               <div style={{ fontSize: '12px', color: '#64748b', fontWeight: '500' }}>
-                ग्राम: चांदपुर • उप-केंद्र: रामपुर • सेक्टर 4
+                {workerProfile ? `ग्राम: ${workerProfile.villageName || '—'} • ${workerProfile.phone}` : 'डेटाबेस से लाइव परिवार एवं सर्वेक्षण सूची'}
               </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {/* Sync Button */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {/* Sync / Refresh from DB Button */}
             <button
               type="button"
               onClick={handleSyncOutbox}
-              disabled={syncing || outboxCount === 0}
+              disabled={syncing || loadingDb}
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: '5px',
                 padding: '6px 12px',
-                backgroundColor: outboxCount > 0 ? '#eff6ff' : '#f8fafc',
-                color: outboxCount > 0 ? '#1d4ed8' : '#64748b',
-                border: outboxCount > 0 ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
+                backgroundColor: outboxCount > 0 ? '#eff6ff' : '#ecfdf5',
+                color: outboxCount > 0 ? '#1d4ed8' : '#047857',
+                border: outboxCount > 0 ? '1px solid #bfdbfe' : '1px solid #a7f3d0',
                 borderRadius: '8px',
                 fontSize: '12px',
                 fontWeight: '700',
-                cursor: outboxCount > 0 ? 'pointer' : 'default',
+                cursor: 'pointer',
               }}
-              title="Sync pending surveys to ABDM"
+              title="Sync pending records & refresh from database"
             >
               <Send size={13} />
-              <span>{syncing ? 'सिंक हो रहा है...' : `आउटबॉक्स (${outboxCount})`}</span>
+              <span>{syncing || loadingDb ? 'लोड हो रहा है...' : outboxCount > 0 ? `सिंक (${outboxCount})` : 'रिफ्रेश (DB)'}</span>
             </button>
 
             {/* Role switch button */}
@@ -1705,6 +1959,69 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
           </div>
         </div>
 
+        {/* Inline ASHA Login Prompt if no ASHA/ADMIN session */}
+        {needsAshaLogin && (
+          <div
+            style={{
+              backgroundColor: '#fffbeb',
+              border: '1px solid #fde68a',
+              borderRadius: '12px',
+              padding: '12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '800', color: '#92400e' }}>
+              <ShieldCheck size={16} />
+              <span>डेटाबेस से परिवार लोड करने के लिए आशा मोबाइल नंबर + OTP लॉगिन करें:</span>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="tel"
+                value={loginPhone}
+                onChange={(e) => setLoginPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="10-अंकी मोबाइल (उदा. 9876543210)"
+                style={{ flex: 1, minWidth: '150px', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+              />
+              {loginStage === 'otp' && (
+                <input
+                  type="text"
+                  value={loginOtp}
+                  onChange={(e) => setLoginOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6-अंकी OTP (123456)"
+                  style={{ width: '130px', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                />
+              )}
+              {loginStage === 'phone' ? (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handleSendAshaOtp}
+                  style={{ padding: '8px 14px', borderRadius: '8px', border: 'none', backgroundColor: '#047857', color: '#ffffff', fontWeight: '700', fontSize: '12.5px', cursor: 'pointer' }}
+                >
+                  {authBusy ? 'भेजा जा रहा...' : 'OTP भेजें'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handleVerifyAshaOtp}
+                  style={{ padding: '8px 14px', borderRadius: '8px', border: 'none', backgroundColor: '#1d4ed8', color: '#ffffff', fontWeight: '700', fontSize: '12.5px', cursor: 'pointer' }}
+                >
+                  {authBusy ? 'जांच...' : 'लॉगिन करें'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {dbError ? (
+          <div style={{ padding: '10px 12px', borderRadius: '10px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12.5px', fontWeight: '700' }}>
+            ⚠️ {dbError}
+          </div>
+        ) : null}
+
         {/* Quick Stats Pill */}
         <div
           style={{
@@ -1718,19 +2035,19 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
           }}
         >
           <div>
-            <div style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a' }}>24</div>
+            <div style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a' }}>{households.length}</div>
             <div style={{ fontSize: '11px', color: '#64748b' }}>कुल मकान</div>
           </div>
           <div>
-            <div style={{ fontSize: '16px', fontWeight: '800', color: '#e11d48' }}>5</div>
+            <div style={{ fontSize: '16px', fontWeight: '800', color: '#e11d48' }}>{households.filter((h) => h.status === '7days').length}</div>
             <div style={{ fontSize: '11px', color: '#e11d48', fontWeight: 600 }}>7 दिन (गंभीर)</div>
           </div>
           <div>
-            <div style={{ fontSize: '16px', fontWeight: '800', color: '#d97706' }}>6</div>
+            <div style={{ fontSize: '16px', fontWeight: '800', color: '#d97706' }}>{households.filter((h) => h.status === '15days').length}</div>
             <div style={{ fontSize: '11px', color: '#d97706', fontWeight: 600 }}>15 दिन (मध्यम)</div>
           </div>
           <div>
-            <div style={{ fontSize: '16px', fontWeight: '800', color: '#059669' }}>9</div>
+            <div style={{ fontSize: '16px', fontWeight: '800', color: '#059669' }}>{households.filter((h) => h.status === 'visited').length}</div>
             <div style={{ fontSize: '11px', color: '#059669', fontWeight: 600 }}>भेंट पूर्ण</div>
           </div>
         </div>
@@ -1853,7 +2170,7 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
               cursor: 'pointer',
             }}
           >
-            परिवार सूची (24)
+            परिवार सूची ({filteredHouses.length})
           </button>
         </div>
 
@@ -2041,7 +2358,7 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
           </div>
 
           <div style={{ fontSize: '13px', fontWeight: '700', color: '#0f172a' }}>
-            गाँव के कुल 24 परिवार एवं 94 पंजीकृत सदस्य:
+            गाँव के कुल {filteredHouses.length} परिवार एवं {filteredHouses.reduce((s, h) => s + (h.members?.length || 0), 0)} पंजीकृत सदस्य:
           </div>
 
           {filteredHouses
@@ -2381,36 +2698,82 @@ export default function AshaFieldWorkerApp({ onSwitchRole }) {
                         <Building2 size={13} color="#1d4ed8" />
                         <span>सीएचओ को रेफर करें</span>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMemberFromDb(selectedHouse, m)}
+                        style={{
+                          padding: '6px 10px',
+                          backgroundColor: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          borderRadius: '6px',
+                          fontSize: '11.5px',
+                          fontWeight: '700',
+                          color: '#dc2626',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                        }}
+                        title="डेटाबेस से सदस्य हटाएं"
+                      >
+                        <Trash2 size={13} color="#dc2626" />
+                        <span>हटाएं</span>
+                      </button>
                     </div>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Start Full Survey Button */}
-            <button
-              type="button"
-              onClick={() => handleStartSurvey(selectedHouse)}
-              style={{
-                width: '100%',
-                padding: '12px',
-                backgroundColor: '#004d40',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '10px',
-                fontSize: '14px',
-                fontWeight: '700',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                boxShadow: '0 2px 6px rgba(0, 77, 64, 0.25)',
-              }}
-            >
-              <FileText size={16} />
-              <span>नया ग्राम सर्वेक्षण एवं CBAC फॉर्म भरें</span>
-            </button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              {/* Start Full Survey Button */}
+              <button
+                type="button"
+                onClick={() => handleStartSurvey(selectedHouse)}
+                style={{
+                  flex: 1,
+                  padding: '12px',
+                  backgroundColor: '#004d40',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '10px',
+                  fontSize: '14px',
+                  fontWeight: '700',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  boxShadow: '0 2px 6px rgba(0, 77, 64, 0.25)',
+                }}
+              >
+                <FileText size={16} />
+                <span>सर्वेक्षण फॉर्म भरें</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDeleteFamilyFromDb(selectedHouse)}
+                style={{
+                  padding: '12px 14px',
+                  backgroundColor: '#fee2e2',
+                  color: '#dc2626',
+                  border: '1px solid #fecaca',
+                  borderRadius: '10px',
+                  fontSize: '13px',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+                title="डेटाबेस से परिवार हटाएं"
+              >
+                <Trash2 size={15} color="#dc2626" />
+                <span>परिवार हटाएं</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

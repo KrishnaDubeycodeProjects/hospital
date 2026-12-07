@@ -72,7 +72,10 @@ const STORAGE_KEYS = {
   get OUTBOX() { return `@asha_${currentWorkerPhone}_outbox_v6`; },
   get LAST_SYNC() { return `@asha_${currentWorkerPhone}_last_sync_v6`; },
   get INITIALIZED() { return `@asha_${currentWorkerPhone}_initialized_v6`; },
+  get DELETED_TOMBSTONES() { return `@asha_${currentWorkerPhone}_deleted_tombstones_v6`; },
 };
+
+const LOCAL_TOMBSTONE_TTL_MS = 10 * 60 * 1000;
 
 const SYNCED_OUTBOX_RETENTION_MS = 24 * 60 * 60 * 1000;
 const MAX_RETAINED_SYNCED_OUTBOX = 30;
@@ -220,6 +223,65 @@ class OfflineStorageServiceImpl {
     return families.find((f) => f.houseNumber.toString() === houseNo.toString()) || null;
   }
 
+  private async readLocalTombstones(): Promise<{ families: string[]; members: string[] }> {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.DELETED_TOMBSTONES);
+      if (!raw) return { families: [], members: [] };
+      const parsed = JSON.parse(raw);
+      const now = Date.now();
+      const filterLive = (arr: any) =>
+        Array.isArray(arr)
+          ? arr.filter((e: any) => e && e.key != null && now - Number(e.at || 0) < LOCAL_TOMBSTONE_TTL_MS)
+          : [];
+      const famEntries = filterLive(parsed?.families);
+      const memEntries = filterLive(parsed?.members);
+      if (
+        famEntries.length !== (parsed?.families?.length || 0) ||
+        memEntries.length !== (parsed?.members?.length || 0)
+      ) {
+        await AsyncStorage.setItem(
+          STORAGE_KEYS.DELETED_TOMBSTONES,
+          JSON.stringify({ families: famEntries, members: memEntries })
+        );
+      }
+      return {
+        families: famEntries.map((e: any) => String(e.key)),
+        members: memEntries.map((e: any) => String(e.key)),
+      };
+    } catch {
+      return { families: [], members: [] };
+    }
+  }
+
+  private async recordLocalTombstones(famKeys: (string | number | undefined)[], memKeys: (string | number | undefined)[]): Promise<void> {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.DELETED_TOMBSTONES);
+      const parsed = raw ? JSON.parse(raw) : {};
+      const now = Date.now();
+      const mergeEntries = (existing: any[], additions: (string | number | undefined)[]) => {
+        const byKey = new Map<string, number>();
+        for (const e of Array.isArray(existing) ? existing : []) {
+          if (e && e.key != null && now - Number(e.at || 0) < LOCAL_TOMBSTONE_TTL_MS) {
+            byKey.set(String(e.key), Number(e.at || now));
+          }
+        }
+        for (const a of additions) {
+          if (a != null && String(a).trim() !== '') {
+            byKey.set(String(a), now);
+          }
+        }
+        return Array.from(byKey.entries()).map(([key, at]) => ({ key, at }));
+      };
+      await AsyncStorage.setItem(
+        STORAGE_KEYS.DELETED_TOMBSTONES,
+        JSON.stringify({
+          families: mergeEntries(parsed?.families, famKeys),
+          members: mergeEntries(parsed?.members, memKeys),
+        })
+      );
+    } catch {}
+  }
+
   async deleteFamily(id: string): Promise<void> {
     await this.initialize();
     const families = await this.getFamilies();
@@ -229,10 +291,28 @@ class OfflineStorageServiceImpl {
     const remainingFamilies = families.filter((f) => f.id !== id);
     await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(remainingFamilies));
 
-    // Also remove local members belonging to this family
-    const members = await this.getMembers();
-    const remainingMembers = members.filter((m) => m.familyUnitId !== id);
-    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(remainingMembers));
+    // Also remove local members and child records belonging to this family
+    const [members, surveys, followUps, visitLogs, vaccinations] = await Promise.all([
+      this.getMembers(),
+      this.getSurveys(),
+      this.getFollowUps(),
+      this.getVisitLogs(),
+      this.getChildVaccinations(),
+    ]);
+    const removedMembers = members.filter((m) => m.familyUnitId === id);
+    const removedMemberIds = new Set(removedMembers.map((m) => String(m.id)));
+    await Promise.all([
+      AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members.filter((m) => m.familyUnitId !== id))),
+      AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(surveys.filter((s) => s.familyUnitId !== id && !removedMemberIds.has(String(s.familyMemberId || ''))))),
+      AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(followUps.filter((t) => t.familyUnitId !== id && !removedMemberIds.has(String(t.familyMemberId || ''))))),
+      AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(visitLogs.filter((v) => v.familyUnitId !== id))),
+      AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(vaccinations.filter((v) => v.familyUnitId !== id && !removedMemberIds.has(String(v.childMemberId || ''))))),
+    ]);
+
+    await this.recordLocalTombstones(
+      [target.id, target.serverId],
+      removedMembers.flatMap((m) => [m.id, m.serverId])
+    );
 
     // Queue DELETE_FAMILY tombstone in outbox
     await this.addToOutbox('DELETE_FAMILY', {
@@ -312,22 +392,41 @@ class OfflineStorageServiceImpl {
     if (!target) return;
 
     const remainingMembers = members.filter((m) => m.id !== memberId);
-    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(remainingMembers));
+    const [surveys, followUps, vaccinations, families] = await Promise.all([
+      this.getSurveys(),
+      this.getFollowUps(),
+      this.getChildVaccinations(),
+      this.getFamilies(),
+    ]);
 
-    // Update family totalMembers count
-    const families = await this.getFamilies();
     const famIndex = families.findIndex((f) => f.id === target.familyUnitId);
+    const parentFam = famIndex >= 0 ? families[famIndex] : undefined;
     if (famIndex >= 0) {
       const famMembers = remainingMembers.filter((m) => m.familyUnitId === target.familyUnitId);
       families[famIndex].totalMembers = famMembers.length;
-      await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
+      families[famIndex].hasPregnancy = famMembers.some((m) => m.isPregnant);
+      families[famIndex].hasDisease = famMembers.some((m) => m.hasChronicCondition);
+      families[famIndex].hasChild = famMembers.some((m) => m.isChild || (m.age != null && m.age <= 5));
     }
+
+    await Promise.all([
+      AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(remainingMembers)),
+      AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(surveys.filter((s) => s.familyMemberId !== memberId))),
+      AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(followUps.filter((t) => t.familyMemberId !== memberId))),
+      AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(vaccinations.filter((v) => v.childMemberId !== memberId))),
+      ...(famIndex >= 0 ? [AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families))] : []),
+    ]);
+
+    await this.recordLocalTombstones([], [target.id, target.serverId]);
 
     // Queue DELETE_MEMBER tombstone in outbox
     await this.addToOutbox('DELETE_MEMBER', {
       id: target.id,
       serverId: target.serverId,
       familyUnitId: target.familyUnitId,
+      familyServerId: parentFam?.serverId,
+      familySequentialNumber: parentFam?.sequentialNumber,
+      name: target.name,
     });
   }
 
@@ -1206,6 +1305,7 @@ class OfflineStorageServiceImpl {
       AsyncStorage.removeItem(STORAGE_KEYS.OUTBOX),
       AsyncStorage.removeItem(STORAGE_KEYS.LAST_SYNC),
       AsyncStorage.removeItem(STORAGE_KEYS.INITIALIZED),
+      AsyncStorage.removeItem(STORAGE_KEYS.DELETED_TOMBSTONES),
     ]);
     this.isInitialized = false;
     await this.initialize();
@@ -1360,9 +1460,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
 
     // 1. Merge Families
-    const [localFamilies, outbox] = await Promise.all([
+    const [localFamilies, outbox, localTombstones] = await Promise.all([
       this.getFamilies(),
       this.getOutbox(),
+      this.readLocalTombstones(),
     ]);
     const unresolvedFamilyIds = new Set<string>();
     const unresolvedFamilyServerIds = new Set<string>();
@@ -1408,7 +1509,11 @@ class OfflineStorageServiceImpl {
       const trimmed = String(raw).trim();
       return trimmed || undefined;
     };
-    const delFamSet = new Set([...deletedFamilyIds.map(String), ...pendingDeleteFamilyIds]);
+    const delFamSet = new Set([
+      ...deletedFamilyIds.map(String),
+      ...pendingDeleteFamilyIds,
+      ...localTombstones.families,
+    ]);
     
     // Filter out deleted families (and locally queued DELETE_FAMILY before ACK).
     // Tombstones are server ids (legacy) or client UUIDs (v2); they are compared to
@@ -1541,7 +1646,11 @@ class OfflineStorageServiceImpl {
 
     // 2. Merge Members
     const localMembers = await this.getMembers();
-    const delMemSet = new Set([...deletedMemberIds.map(String), ...pendingDeleteMemberIds]);
+    const delMemSet = new Set([
+      ...deletedMemberIds.map(String),
+      ...pendingDeleteMemberIds,
+      ...localTombstones.members,
+    ]);
     let activeMembers = localMembers.filter(
       m => !delMemSet.has(String(m.id)) && !(m.serverId != null && delMemSet.has(String(m.serverId)))
     );

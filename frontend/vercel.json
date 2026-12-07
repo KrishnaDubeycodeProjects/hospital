@@ -4,8 +4,8 @@
     { "source": "/downloads/(.*)", "destination": "/downloads/$1" },
     { "source": "/_expo/(.*)", "destination": "/_expo/$1" },
     { "source": "/wa/(.*)", "destination": "/wa/$1" },
-    { "source": "/api/(.*)", "destination": "https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com/api/$1" },
-    { "source": "/actuator/(.*)", "destination": "https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com/actuator/$1" },
+    { "source": "/api/(.*)", "destination": "https://wxqpbmjdodydol5eiz5pcr6s2m0dwjnu.lambda-url.us-east-1.on.aws/api/$1" },
+    { "source": "/actuator/(.*)", "destination": "https://wxqpbmjdodydol5eiz5pcr6s2m0dwjnu.lambda-url.us-east-1.on.aws/actuator/$1" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

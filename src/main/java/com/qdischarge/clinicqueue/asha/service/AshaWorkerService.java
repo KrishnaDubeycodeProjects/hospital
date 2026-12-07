@@ -360,8 +360,19 @@ public class AshaWorkerService {
 
     @Transactional
     public void deleteMember(Integer memberId) {
-        String sql = "UPDATE clinicqueue.family_members SET is_deleted = true, updated_at = NOW() WHERE id = :id";
-        jdbcTemplate.update(sql, new MapSqlParameterSource("id", memberId));
+        MapSqlParameterSource params = new MapSqlParameterSource("id", memberId);
+        jdbcTemplate.update("UPDATE clinicqueue.family_members SET is_deleted = true, updated_at = NOW() WHERE id = :id", params);
+        jdbcTemplate.update("UPDATE clinicqueue.follow_up_tasks SET status = 'CANCELLED', completed_at = COALESCE(completed_at, NOW()) " +
+                "WHERE family_member_id = :id AND COALESCE(status, 'PENDING') NOT IN ('COMPLETED', 'CANCELLED')", params);
+    }
+
+    @Transactional
+    public void deleteFamily(Integer familyId) {
+        MapSqlParameterSource params = new MapSqlParameterSource("id", familyId);
+        jdbcTemplate.update("UPDATE clinicqueue.family_units SET is_deleted = true, updated_at = NOW() WHERE id = :id", params);
+        jdbcTemplate.update("UPDATE clinicqueue.family_members SET is_deleted = true, updated_at = NOW() WHERE family_unit_id = :id", params);
+        jdbcTemplate.update("UPDATE clinicqueue.follow_up_tasks SET status = 'CANCELLED', completed_at = COALESCE(completed_at, NOW()) " +
+                "WHERE family_unit_id = :id AND COALESCE(status, 'PENDING') NOT IN ('COMPLETED', 'CANCELLED')", params);
     }
 
     @Transactional

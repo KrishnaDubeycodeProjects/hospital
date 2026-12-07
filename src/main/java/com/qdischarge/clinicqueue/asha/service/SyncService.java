@@ -328,6 +328,26 @@ public class SyncService {
         return null;
     }
 
+    private Integer resolveMemberIdByServerId(Integer serverId, String clientUuidToBind, String ashaPhone, String rawPhone) {
+        if (serverId == null) return null;
+        List<Integer> found = ids(
+                "SELECT m.id FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id " +
+                        "WHERE m.id = :id AND " + F_PHONE_MATCH + " AND (m.is_deleted = FALSE OR m.is_deleted IS NULL) AND (f.is_deleted = FALSE OR f.is_deleted IS NULL)",
+                scoped(ashaPhone, rawPhone).addValue("id", serverId));
+        if (!found.isEmpty()) {
+            if (clientUuidToBind != null && !isServerId(clientUuidToBind)) {
+                bindClientUuid("family_members", found.get(0), clientUuidToBind);
+            }
+            return found.get(0);
+        }
+        return null;
+    }
+
+    private Integer resolveMemberIdWithServer(String ref, Integer serverId, Integer familyId, String nameHint, String ashaPhone, String rawPhone) {
+        Integer found = resolveMemberId(ref, familyId, nameHint, ashaPhone, rawPhone);
+        return found != null ? found : resolveMemberIdByServerId(serverId, ref, ashaPhone, rawPhone);
+    }
+
     private Integer familyOfMember(int memberId) {
         List<Integer> found = ids("SELECT family_unit_id FROM clinicqueue.family_members WHERE id = :id", new MapSqlParameterSource("id", memberId));
         return found.isEmpty() ? null : found.get(0);
@@ -891,7 +911,12 @@ public class SyncService {
     private SyncRecordResult deleteFamily(Map<String, Object> rec, String ashaPhone, String rawPhone) {
         String outboxId = str(rec.get("outboxId"));
         String uuid = str(rec.get("clientUuid"));
-        Integer famId = resolveFamilyId(firstNonNull(uuid, str(rec.get("serverId"))), strictInt(rec.get("sequentialNumber")), ashaPhone, rawPhone);
+        Integer famId = resolveFamilyIdWithServer(
+                uuid,
+                strictInt(rec.get("serverId")),
+                strictInt(rec.get("sequentialNumber")),
+                ashaPhone,
+                rawPhone);
         if (famId == null) return SyncRecordResult.accepted(outboxId, uuid, "DELETE_FAMILY", null, "NOT_ON_SERVER");
         softDeleteFamily(famId);
         return SyncRecordResult.accepted(outboxId, uuid, "DELETE_FAMILY", famId, null);
@@ -900,7 +925,18 @@ public class SyncService {
     private SyncRecordResult deleteMember(Map<String, Object> rec, String ashaPhone, String rawPhone) {
         String outboxId = str(rec.get("outboxId"));
         String uuid = str(rec.get("clientUuid"));
-        Integer memId = resolveMemberId(firstNonNull(uuid, str(rec.get("serverId"))), null, null, ashaPhone, rawPhone);
+        String famRef = firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId")));
+        Integer famServerId = strictInt(rec.get("familyServerId"));
+        Integer famId = (famRef != null || famServerId != null)
+                ? resolveFamilyIdWithServer(famRef, famServerId, strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone)
+                : null;
+        Integer memId = resolveMemberIdWithServer(
+                uuid,
+                strictInt(rec.get("serverId")),
+                famId,
+                str(rec.get("name")),
+                ashaPhone,
+                rawPhone);
         if (memId == null) return SyncRecordResult.accepted(outboxId, uuid, "DELETE_MEMBER", null, "NOT_ON_SERVER");
         softDeleteMember(memId);
         return SyncRecordResult.accepted(outboxId, uuid, "DELETE_MEMBER", memId, null);
@@ -911,11 +947,15 @@ public class SyncService {
         MapSqlParameterSource p = new MapSqlParameterSource("id", famId);
         jdbcTemplate.update("UPDATE clinicqueue.family_units SET is_deleted = TRUE, updated_at = NOW() WHERE id = :id", p);
         jdbcTemplate.update("UPDATE clinicqueue.family_members SET is_deleted = TRUE, updated_at = NOW() WHERE family_unit_id = :id", p);
+        jdbcTemplate.update("UPDATE clinicqueue.follow_up_tasks SET status = 'CANCELLED', completed_at = COALESCE(completed_at, NOW()) " +
+                "WHERE family_unit_id = :id AND COALESCE(status, 'PENDING') NOT IN ('COMPLETED', 'CANCELLED')", p);
     }
 
     private void softDeleteMember(int memId) {
-        jdbcTemplate.update("UPDATE clinicqueue.family_members SET is_deleted = TRUE, updated_at = NOW() WHERE id = :id",
-                new MapSqlParameterSource("id", memId));
+        MapSqlParameterSource p = new MapSqlParameterSource("id", memId);
+        jdbcTemplate.update("UPDATE clinicqueue.family_members SET is_deleted = TRUE, updated_at = NOW() WHERE id = :id", p);
+        jdbcTemplate.update("UPDATE clinicqueue.follow_up_tasks SET status = 'CANCELLED', completed_at = COALESCE(completed_at, NOW()) " +
+                "WHERE family_member_id = :id AND COALESCE(status, 'PENDING') NOT IN ('COMPLETED', 'CANCELLED')", p);
     }
 
     // ------------------------------------------------------------------------------------------
@@ -1075,6 +1115,9 @@ public class SyncService {
                 "LEFT JOIN clinicqueue.family_members fm ON t.family_member_id = fm.id " +
                 "WHERE (t.asha_worker_phone = :ashaPhone OR t.asha_worker_phone = :rawPhone " +
                 "   OR (:w10 <> '' AND RIGHT(regexp_replace(COALESCE(t.asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :w10))" +
+                " AND (f.id IS NULL OR f.is_deleted = FALSE OR f.is_deleted IS NULL)" +
+                " AND (fm.id IS NULL OR fm.is_deleted = FALSE OR fm.is_deleted IS NULL)" +
+                " AND COALESCE(t.status, 'PENDING') <> 'CANCELLED'" +
                 (isDelta ? " AND COALESCE(t.cho_approved_at, t.completed_at, t.created_at) >= :since" : "");
         List<FollowUpTaskDto> followUps = jdbcTemplate.query(followUpsSql, params, (rs, rowNum) -> {
             FollowUpTaskDto dto = new FollowUpTaskDto();
@@ -1099,12 +1142,14 @@ public class SyncService {
         response.setFollowUps(followUps);
 
         String w10 = ChoReferralService.lastTenDigits(ashaPhone);
-        String visitSql = "SELECT * FROM clinicqueue.visit_logs " +
-                "WHERE (asha_worker_phone = :ashaPhone OR asha_worker_phone = :rawPhone " +
-                "   OR RIGHT(regexp_replace(COALESCE(asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :w10) " +
-                "  AND visit_date >= CURRENT_DATE - 30" +
-                (isDelta ? " AND created_at >= :since" : "") +
-                " ORDER BY COALESCE(end_time, created_at) DESC LIMIT 500";
+        String visitSql = "SELECT v.* FROM clinicqueue.visit_logs v " +
+                "LEFT JOIN clinicqueue.family_units f ON v.family_unit_id = f.id " +
+                "WHERE (v.asha_worker_phone = :ashaPhone OR v.asha_worker_phone = :rawPhone " +
+                "   OR RIGHT(regexp_replace(COALESCE(v.asha_worker_phone, ''), '[^0-9]', '', 'g'), 10) = :w10) " +
+                "  AND (f.id IS NULL OR f.is_deleted = FALSE OR f.is_deleted IS NULL) " +
+                "  AND v.visit_date >= CURRENT_DATE - 30" +
+                (isDelta ? " AND v.created_at >= :since" : "") +
+                " ORDER BY COALESCE(v.end_time, v.created_at) DESC LIMIT 500";
         List<VisitLogDto> visitLogs = jdbcTemplate.query(visitSql,
                 scoped(ashaPhone, rawPhone).addValue("w10", w10).addValue("since", sinceTime), (rs, rn) -> {
                     VisitLogDto dto = new VisitLogDto();

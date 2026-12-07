@@ -989,4 +989,40 @@ test('Sanitation/Ration card sync, PregnancyCare tags + calculatePregnancyMetric
   assert.equal(syncedFam.rationCardNumber, 'MH-BPL-11');
   assert.equal(syncedMem.pregnancyCare.tags['Td-2'], 'Given');
   assert.equal(syncedMem.isHrp, true);
+
+  // Delete member and family cleanly, and ensure stale download cannot resurrect them
+  await OfflineStorageService.saveSurveyResponse({
+    familyUnitId: fam.id,
+    familyMemberId: preg.id,
+    categoryCode: 'PREGNANCY',
+    answers: { memberName: 'Pooja Shinde', ancVisit: 'ANC-1' },
+  });
+  await OfflineStorageService.deleteMember(preg.id);
+  const afterMemDelPending = await OfflineStorageService.getPendingOutbox();
+  const delMemPayload = buildUploadPayload(afterMemDelPending, {
+    families: await OfflineStorageService.getFamilies(),
+    members: await OfflineStorageService.getMembers(),
+    followUps: [],
+    vaccinations: [],
+  });
+  assert.equal(delMemPayload.body.deletedMembers.length, 1);
+  assert.equal(delMemPayload.body.deletedMembers[0].serverId, 9002);
+  assert.equal(delMemPayload.body.deletedMembers[0].familyServerId, 9001);
+  assert.equal((await OfflineStorageService.getFamilies()).find((f) => f.id === fam.id).hasPregnancy, false);
+
+  await OfflineStorageService.deleteFamily(fam.id);
+  assert.equal((await OfflineStorageService.getFamilies()).some((f) => f.id === fam.id), false);
+  assert.equal((await OfflineStorageService.getSurveys()).some((s) => s.familyUnitId === fam.id), false);
+
+  // Even after SYNCED, local tombstone blocks immediate stale re-download within TTL
+  await OfflineStorageService.markOutboxSynced((await OfflineStorageService.getPendingOutbox()).map((o) => o.id));
+  await OfflineStorageService.mergeRemoteLedger(
+    [{ id: 9001, clientUuid: fam.id, headName: 'Shinde Family', houseNumber: '301' }],
+    [{ id: 9002, clientUuid: preg.id, familyUnitId: 9001, familyClientUuid: fam.id, name: 'Pooja Shinde' }],
+    [],
+    [],
+    []
+  );
+  assert.equal((await OfflineStorageService.getFamilies()).some((f) => f.id === fam.id), false);
+  assert.equal((await OfflineStorageService.getMembers()).some((m) => m.id === preg.id), false);
 });

@@ -282,7 +282,15 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
         break;
       }
       case 'DELETE_MEMBER': {
-        body.deletedMembers.push({ ...base, clientUuid: p.id, serverId: p.serverId ?? null });
+        body.deletedMembers.push({
+          ...base,
+          clientUuid: p.id,
+          serverId: p.serverId ?? null,
+          familyClientUuid: p.familyUnitId ?? null,
+          familyServerId: p.familyServerId ?? famServerId(p.familyUnitId) ?? null,
+          familySequentialNumber: p.familySequentialNumber ?? famSeq(p.familyUnitId) ?? null,
+          name: p.name ?? null,
+        });
         uploadedIds.push(item.id);
         break;
       }

@@ -346,4 +346,49 @@ class SyncServiceContractTest {
                 "Untyped WHEN :pregCare IS NOT NULL causes PostgreSQL parameter type errors when pregnancyCare is null");
         assertTrue(insertSql.contains("COALESCE(CAST(:pregCare AS jsonb), clinicqueue.family_members.pregnancy_care)"), insertSql);
     }
+
+    @Test
+    void deleteFamilyAndMemberFallBackToServerIdWhenClientUuidUnmappedAndFilterFollowUps() {
+        when(jdbc.query(contains("FROM clinicqueue.family_units WHERE id = :id"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(77));
+        when(jdbc.query(contains("FROM clinicqueue.family_members m JOIN clinicqueue.family_units f"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(Collections.emptyList());
+        when(jdbc.query(contains("WHERE m.id = :id"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(88));
+
+        SyncUploadRequest req = new SyncUploadRequest();
+        req.setDeletedFamilies(List.of(Map.of(
+                "outboxId", "ob-del-fam",
+                "clientUuid", "legacy-local-uuid",
+                "serverId", 77)));
+        req.setDeletedMembers(List.of(Map.of(
+                "outboxId", "ob-del-mem",
+                "clientUuid", "legacy-member-uuid",
+                "serverId", 88)));
+
+        List<SyncRecordResult> res = results(service.upload("9876543210", req));
+        assertEquals(SyncRecordResult.ACCEPTED, res.get(0).status());
+        assertEquals(77, res.get(0).serverId());
+        assertNull(res.get(0).reason());
+        assertEquals(SyncRecordResult.ACCEPTED, res.get(1).status());
+        assertEquals(88, res.get(1).serverId());
+        assertNull(res.get(1).reason());
+
+        ArgumentCaptor<String> updates = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, atLeastOnce()).update(updates.capture(), any(SqlParameterSource.class));
+        assertTrue(updates.getAllValues().stream().anyMatch(s -> s.contains("UPDATE clinicqueue.family_units SET is_deleted = TRUE")));
+        assertTrue(updates.getAllValues().stream().anyMatch(s -> s.contains("UPDATE clinicqueue.family_members SET is_deleted = TRUE")));
+        assertTrue(updates.getAllValues().stream().anyMatch(s -> s.contains("UPDATE clinicqueue.follow_up_tasks SET status = 'CANCELLED'")));
+
+        service.download("9876543210", null);
+        ArgumentCaptor<String> queries = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, atLeastOnce()).query(queries.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        assertTrue(queries.getAllValues().stream().anyMatch(s ->
+                s.contains("FROM clinicqueue.follow_up_tasks t")
+                        && s.contains("f.is_deleted = FALSE")
+                        && s.contains("fm.is_deleted = FALSE")));
+        assertTrue(queries.getAllValues().stream().anyMatch(s ->
+                s.contains("FROM clinicqueue.visit_logs v")
+                        && s.contains("f.is_deleted = FALSE")));
+    }
 }
