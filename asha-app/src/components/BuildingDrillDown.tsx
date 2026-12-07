@@ -228,7 +228,7 @@ export const BuildingDrillDown: React.FC<{
               </View>
               <View style={styles.flex}>
                 <Button
-                  label={flat.completedToday ? tr('Log again', 'पुन्हा नोंदवा') : tr('Log visit', 'भेट नोंदवा')}
+                  label={flat.completedToday ? tr('Update visit', 'पुन्हा नोंद') : tr('Record visit', 'भेटीची नोंद')}
                   icon={ClipboardCheck}
                   variant={flat.completedToday ? 'secondary' : 'primary'}
                   onPress={() => onLogFlatVisit(flat, activeBuilding.broadcastId)}

@@ -1,7 +1,7 @@
 /** Household quick-view sheet (opened from a grid dot). Same props as before. */
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Home, Users, CalendarClock, CalendarCheck, ChevronRight, MapPin } from 'lucide-react-native';
+import { Home, Users, CalendarClock, CalendarCheck, ChevronRight, MapPin, CreditCard } from 'lucide-react-native';
 import { HouseholdDot } from './DotGrid';
 import { StatusBadge } from './StatusBadge';
 import { formatLocationBreadcrumb, formatTileLabel } from '../services/locationHeatmap';
@@ -23,6 +23,8 @@ export const FamilyBottomSheet: React.FC<FamilyBottomSheetProps> = ({ dot, onClo
     flatPrefix: tr('Flat', 'फ्लॅट'),
     housePrefix: tr('House', 'घर'),
   });
+
+  const rationSummary = dot.rationCardType || (dot.bplCard != null ? (dot.bplCard ? 'BPL' : tr('Non-BPL', 'बिगर-BPL')) : null);
 
   return (
     <Sheet
@@ -57,6 +59,14 @@ export const FamilyBottomSheet: React.FC<FamilyBottomSheetProps> = ({ dot, onClo
           title={tr('Last visit', 'मागील भेट')}
           right={<Text style={styles.value}>{dot.lastVisited || '—'}</Text>}
         />
+        {rationSummary || dot.toiletType || dot.waterSource ? (
+          <ListRow
+            icon={CreditCard}
+            tone="neutral"
+            title={tr('Sanitation & ration', 'स्वच्छता व रेशन')}
+            subtitle={[dot.toiletType, dot.waterSource, rationSummary].filter(Boolean).join(' · ')}
+          />
+        ) : null}
         <ListRow
           icon={CalendarClock}
           tone="neutral"

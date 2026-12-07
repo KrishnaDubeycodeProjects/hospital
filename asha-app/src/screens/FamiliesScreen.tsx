@@ -79,6 +79,10 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
   const [newWing, setNewWing] = useState('');
   const [newFloor, setNewFloor] = useState('');
   const [newFlatUnitNumber, setNewFlatUnitNumber] = useState('');
+  const [newToiletType, setNewToiletType] = useState<FamilyUnit['toiletType'] | undefined>(undefined);
+  const [newWaterSource, setNewWaterSource] = useState<FamilyUnit['waterSource'] | undefined>(undefined);
+  const [newRationCardType, setNewRationCardType] = useState<FamilyUnit['rationCardType'] | undefined>(undefined);
+  const [newRationCardNumber, setNewRationCardNumber] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -137,6 +141,11 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
         wing: newWing.trim().replace(/\s+/g, ' ') || undefined,
         floor: newFloor.trim().replace(/\s+/g, ' ') || undefined,
         flatUnitNumber: newFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
+        toiletType: newToiletType,
+        waterSource: newWaterSource,
+        rationCardType: newRationCardType,
+        rationCardNumber: newRationCardNumber.trim() || undefined,
+        bplCard: newRationCardType ? newRationCardType === 'BPL' || newRationCardType === 'AAY' : undefined,
         visitIntervalDays: 15,
         nextVisitDate: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
         lastVisitedAt: null,
@@ -155,6 +164,10 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
       setNewWing('');
       setNewFloor('');
       setNewFlatUnitNumber('');
+      setNewToiletType(undefined);
+      setNewWaterSource(undefined);
+      setNewRationCardType(undefined);
+      setNewRationCardNumber('');
       closeForm();
     } catch (e: any) {
       setFormError(e?.message || tr('Could not save family. Please check entries.', 'कुटुंब जतन करता आले नाही. कृपया माहिती तपासा.'));
@@ -430,6 +443,48 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
                 onChangeText={(v) => { setNewFlatUnitNumber(v); setFormError(null); }}
                 maxLength={20}
               />
+              <Text style={text.label}>{tr('Toilet / sanitation', 'शौचालय सुविधा')}</Text>
+              <Chips
+                value={newToiletType || ''}
+                onChange={(v) => setNewToiletType((v === newToiletType ? undefined : v) as FamilyUnit['toiletType'])}
+                options={[
+                  { key: 'Septic Tank', label: tr('Septic Tank', 'सेप्टिक टँक') },
+                  { key: 'Soak Pit', label: tr('Soak Pit', 'शोष खड्डा') },
+                  { key: 'Open Defecation', label: tr('Open', 'उघड्यावर') },
+                  { key: 'Other', label: tr('Other', 'इतर') },
+                ]}
+              />
+              <Text style={text.label}>{tr('Drinking water', 'पिण्याचे पाणी')}</Text>
+              <Chips
+                value={newWaterSource || ''}
+                onChange={(v) => setNewWaterSource((v === newWaterSource ? undefined : v) as FamilyUnit['waterSource'])}
+                options={[
+                  { key: 'Tap Water', label: tr('Tap Water', 'नळ पाणी') },
+                  { key: 'Handpump', label: tr('Handpump', 'हातपंप') },
+                  { key: 'India Mark-II', label: 'India Mark-II' },
+                  { key: 'Well', label: tr('Well', 'विहीर') },
+                  { key: 'Other', label: tr('Other', 'इतर') },
+                ]}
+              />
+              <Text style={text.label}>{tr('Ration card', 'रेशन कार्ड')}</Text>
+              <Chips
+                value={newRationCardType || ''}
+                onChange={(v) => setNewRationCardType((v === newRationCardType ? undefined : v) as FamilyUnit['rationCardType'])}
+                options={[
+                  { key: 'BPL', label: 'BPL' },
+                  { key: 'AAY', label: 'AAY' },
+                  { key: 'APL', label: 'APL' },
+                  { key: 'None', label: tr('None', 'नाही') },
+                ]}
+              />
+              {newRationCardType && newRationCardType !== 'None' ? (
+                <Field
+                  label={tr('Ration card number (optional)', 'रेशन कार्ड क्रमांक (ऐच्छिक)')}
+                  value={newRationCardNumber}
+                  onChangeText={(v) => setNewRationCardNumber(v.replace(/[^0-9A-Za-z/-]/g, ''))}
+                  maxLength={30}
+                />
+              ) : null}
               {formError ? (
                 <Card tone="red">
                   <Text style={[text.label, { color: color.redText }]}>{formError}</Text>

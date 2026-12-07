@@ -22,6 +22,8 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { FamilyMember } from '../types/storage';
+import { calculatePregnancyMetrics } from '../services/maternalMath';
+import { PregnancyCareModal } from '../components/PregnancyCareModal';
 import { generateClinicalSummary } from '../services/clinicalSummary';
 import { validateReferralInput } from '../services/syncValidation';
 import { SpeechEngine } from '../voice/speechEngine';
@@ -59,7 +61,7 @@ interface MemberResponsesScreenProps {
 }
 
 export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
-  member,
+  member: memberProp,
   houseNo,
   familyName,
   onBack,
@@ -67,7 +69,19 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
 }) => {
   const tr = useTr();
   const { language, localeCode, ttsEnabled } = useLanguage();
-  const { surveys, families, createReferralToCho } = useOfflineData();
+  const { surveys, families, members, createReferralToCho } = useOfflineData();
+  const member = members.find((m) => m.id === memberProp.id) || memberProp;
+  const pregMetrics = member.isPregnant
+    ? calculatePregnancyMetrics({
+        lmpDate: member.lmpDate,
+        expectedDeliveryDate: member.expectedDeliveryDate,
+        isHrp: member.isHrp,
+        hb: member.pregnancyCare?.hb,
+        bp: member.pregnancyCare?.bp,
+        age: member.age,
+      })
+    : null;
+  const [showPregCare, setShowPregCare] = useState(false);
   // Members share the household head's phone unless they have their own number.
   const family = families.find((f) => f.id === member.familyUnitId);
   const contactPhone = member.phone?.trim() || family?.primaryPhone?.trim() || '';
@@ -200,7 +214,10 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
           </View>
           <View style={styles.pills}>
             {member.isPregnant ? <StatusPill tone="red" icon={Baby} label={tr('Pregnant', 'गरोदर')} /> : null}
-            {member.isHrp ? <StatusPill tone="red" icon={TriangleAlert} label={tr('High risk', 'उच्च जोखीम')} /> : null}
+            {pregMetrics?.isDeliveryNear ? (
+              <StatusPill tone="red" icon={CalendarDays} label={tr('Delivery near', 'प्रसूती जवळ')} />
+            ) : null}
+            {member.isHrp || pregMetrics?.isHighRisk ? <StatusPill tone="red" icon={TriangleAlert} label={tr('High risk', 'उच्च जोखीम')} /> : null}
             {member.hasChronicCondition ? (
               <StatusPill tone="amber" icon={Activity} label={member.chronicConditionType || tr('Chronic disease', 'जुनाट आजार')} />
             ) : null}
@@ -210,6 +227,16 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
             <View style={styles.meta}>
               <CalendarDays size={16} color={color.muted} strokeWidth={2} />
               <Text style={text.caption}>{member.dob}</Text>
+            </View>
+          ) : null}
+          {member.isPregnant ? (
+            <View style={styles.gapTop}>
+              <Button
+                label={tr('Pregnancy care card', 'गर्भधारणा सेवा कार्ड')}
+                icon={Baby}
+                variant="secondary"
+                onPress={() => setShowPregCare(true)}
+              />
             </View>
           ) : null}
           {contactPhone ? (
@@ -353,6 +380,7 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
           </View>
         )}
       </Sheet>
+      <PregnancyCareModal visible={showPregCare} member={member} onClose={() => setShowPregCare(false)} />
     </View>
   );
 };

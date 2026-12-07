@@ -13,6 +13,7 @@ import {
   AnmSessionFolder,
   VisitLog,
   VisitStatus,
+  PregnancyCareRecord,
   OutboxItem,
 } from '../types/storage';
 import { OfflineStorageService, setStorageWorkerPhone } from '../storage/OfflineStorageService';
@@ -42,6 +43,15 @@ interface OfflineDataContextType {
   updateFamily: (family: FamilyUnit) => Promise<FamilyUnit>;
   deleteFamily: (id: string) => Promise<void>;
   addMember: (member: Omit<FamilyMember, 'id' | 'updatedAt'>) => Promise<FamilyMember>;
+  updatePregnancyCare: (
+    memberId: string,
+    patch: {
+      lmpDate?: string;
+      expectedDeliveryDate?: string;
+      isHrp?: boolean;
+      pregnancyCare?: PregnancyCareRecord;
+    }
+  ) => Promise<void>;
   deleteMember: (memberId: string) => Promise<void>;
   submitSurvey: (
     survey: Omit<SurveyResponse, 'id' | 'createdAt' | 'syncedToAnm'>
@@ -141,6 +151,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const prevOnlineRef = useRef(false);
   const netInfoConnectedRef = useRef<boolean | null>(null);
   const authBlockedRef = useRef(false);
+  const syncDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { language } = useLanguage();
   const languageRef = useRef(language);
   languageRef.current = language;
@@ -251,21 +262,26 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   // Automatic sync (heartbeat, reconnect, after local writes) — respects backoff.
   const autoSync = useCallback((skipPing: boolean = false) => runSync(false, skipPing), [runSync]);
 
-  // Helper to immediately push changes to the cloud if internet connectivity is available
+  // Helper to immediately push changes to the cloud without blocking on a 10s /actuator/health cold-start ping
   const syncIfOnline = useCallback(async () => {
     try {
-      if (authBlockedRef.current) return;
+      if (authBlockedRef.current || netInfoConnectedRef.current === false) return;
       // Every caller just wrote a new record: retry now rather than after an old backoff.
       SyncApi.resetBackoff();
-      const online = await SyncApi.pingServer();
-      setIsOnline(online);
-      if (online) {
-        await autoSync(true);
-      }
+      setIsOnline(true);
+      await autoSync(true);
     } catch (e) {
       console.warn('Sync check failed:', e);
     }
   }, [autoSync]);
+
+  const scheduleSyncIfOnline = useCallback(() => {
+    if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
+    syncDebounceRef.current = setTimeout(() => {
+      syncDebounceRef.current = null;
+      syncIfOnline().catch(() => {});
+    }, 600);
+  }, [syncIfOnline]);
 
   // Network connectivity listener and auto-synchronization:
   // Immediately synchronizes queued operations as soon as the device/browser reconnects to the internet!
@@ -450,9 +466,70 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       phone?: string;
     }
   ) => {
+    const nowIso = new Date().toISOString();
+    setChildVaccinations((prev) => {
+      const idx = prev.findIndex((c) => c.childMemberId === childMemberId);
+      if (idx >= 0) {
+        const next = prev.slice();
+        next[idx] = {
+          ...next[idx],
+          vaccines: { ...(next[idx].vaccines || {}), [vaccineName]: status },
+          updatedAt: nowIso,
+        };
+        return next;
+      }
+      const childMember = members.find((m) => m.id === childMemberId);
+      const famId = childContext?.familyUnitId || childMember?.familyUnitId || '';
+      if (!famId || !childMember) return prev;
+      return [
+        ...prev,
+        {
+          id: `vax-${childMemberId}`,
+          familyUnitId: famId,
+          childMemberId,
+          childName: childContext?.childName || childMember.name,
+          fatherName: childContext?.fatherName || childMember.fatherOrHusbandName || '—',
+          gender: childContext?.gender || childMember.gender || 'Other',
+          dob: childContext?.dob || childMember.dob || '—',
+          ageMonths: childContext?.ageMonths ?? (childMember.age != null ? childMember.age * 12 : 0),
+          phone: childContext?.phone || childMember.phone,
+          vaccines: { [vaccineName]: status },
+          updatedAt: nowIso,
+        },
+      ];
+    });
     await OfflineStorageService.updateVaccineStatus(childMemberId, vaccineName, status, childContext);
-    await refreshData();
-    syncIfOnline().catch(() => {});
+    scheduleSyncIfOnline();
+  };
+
+  const updatePregnancyCare = async (
+    memberId: string,
+    patch: {
+      lmpDate?: string;
+      expectedDeliveryDate?: string;
+      isHrp?: boolean;
+      pregnancyCare?: PregnancyCareRecord;
+    }
+  ) => {
+    const nowIso = new Date().toISOString();
+    setMembers((prev) =>
+      prev.map((m) =>
+        m.id === memberId
+          ? {
+              ...m,
+              ...(patch.lmpDate !== undefined ? { lmpDate: patch.lmpDate } : {}),
+              ...(patch.expectedDeliveryDate !== undefined ? { expectedDeliveryDate: patch.expectedDeliveryDate } : {}),
+              ...(patch.isHrp !== undefined ? { isHrp: patch.isHrp } : {}),
+              ...(patch.pregnancyCare !== undefined
+                ? { pregnancyCare: { ...patch.pregnancyCare, updatedAt: nowIso } }
+                : {}),
+              updatedAt: nowIso,
+            }
+          : m
+      )
+    );
+    await OfflineStorageService.updatePregnancyCare(memberId, patch);
+    scheduleSyncIfOnline();
   };
 
   const saveMeeting = async (
@@ -636,6 +713,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         updateFamily,
         deleteFamily,
         addMember,
+        updatePregnancyCare,
         deleteMember,
         submitSurvey,
         updateChildVaccine,

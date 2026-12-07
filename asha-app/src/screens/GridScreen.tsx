@@ -13,6 +13,7 @@ import { QrCode, X, Filter } from 'lucide-react-native';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { useLanguage } from '../context/LanguageContext';
 import { VoiceGuideBanner } from '../components/VoiceGuideBanner';
+import { calculatePregnancyMetrics } from '../services/maternalMath';
 import { useTr } from '../ui';
 
 interface GridScreenProps {
@@ -37,10 +38,10 @@ export const GridScreen: React.FC<GridScreenProps> = ({
   // Sub-filter options per category
   const subFilterOptions: Record<MainCategory, { key: string; labelEn: string; labelMr: string }[]> = {
     All: [
-      { key: 'all', labelEn: 'All Families', labelMr: 'सर्व कुटुंबे' },
-      { key: 'due7', labelEn: 'Urgent (High Priority)', labelMr: 'तातडीचे (उच्च प्राधान्य)' },
-      { key: 'due15', labelEn: 'Moderate (Review / ANC)', labelMr: 'मध्यम (आढावा / ANC)' },
-      { key: 'due30', labelEn: 'Routine Check-up', labelMr: 'नियमित तपासणी' },
+      { key: 'all', labelEn: 'All', labelMr: 'सर्व' },
+      { key: 'due7', labelEn: 'Urgent (7d)', labelMr: 'तातडीचे (७ दि)' },
+      { key: 'due15', labelEn: 'Due (15d)', labelMr: 'देय (१५ दि)' },
+      { key: 'due30', labelEn: 'Routine (30d)', labelMr: 'नियमित (३० दि)' },
     ],
     Pregnancy: [
       { key: 'all_preg', labelEn: 'All Pregnant', labelMr: 'सर्व गरोदर' },
@@ -105,7 +106,18 @@ export const GridScreen: React.FC<GridScreenProps> = ({
         return famSurveys.some((s) => s.answers?.ancVisitNumber === 'ANC 2' || s.answers?.trimester === '2nd Trimester');
       }
       if (selectedSubFilter === 'due_delivery') {
-        return fam.status === '7days' || fam.status === '15days';
+        return famMembers.some(
+          (m) =>
+            m.isPregnant &&
+            calculatePregnancyMetrics({
+              lmpDate: m.lmpDate,
+              expectedDeliveryDate: m.expectedDeliveryDate,
+              isHrp: m.isHrp,
+              hb: m.pregnancyCare?.hb,
+              bp: m.pregnancyCare?.bp,
+              age: m.age,
+            }).isDeliveryNear
+        );
       }
       return true;
     }
@@ -185,6 +197,10 @@ export const GridScreen: React.FC<GridScreenProps> = ({
         wing: fam.wing,
         floor: fam.floor,
         flatUnitNumber: fam.flatUnitNumber,
+        toiletType: fam.toiletType,
+        waterSource: fam.waterSource,
+        bplCard: fam.bplCard,
+        rationCardType: fam.rationCardType,
         membersList: famMembers.map((m) => ({
           id: m.id,
           name: m.name,

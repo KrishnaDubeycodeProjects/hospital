@@ -32,7 +32,7 @@ export const Header: React.FC<HeaderProps> = ({ onRolePress }) => {
           <Image source={logoSource} style={styles.logo} resizeMode="contain" />
         </View>
         <Text style={text.heading} numberOfLines={1}>
-          {tr('Aarogya Flow', 'आरोग्य फ्लो')}
+          {tr('AarogyaFlow', 'आरोग्यफ्लो')}
         </Text>
       </View>
 

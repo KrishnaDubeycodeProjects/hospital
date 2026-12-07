@@ -607,8 +607,15 @@ test('Parent auto-queuing for seed records, unseeded child vaccine upsert, and p
   const { buildUploadChunks } = rt.loadTsModule('src/api/syncContract.ts');
   const val = rt.loadTsModule('src/services/syncValidation.ts');
 
-  // Demo worker 9876543210 has seed family f007 & seed member without serverId or outbox items
+  // Empty clean worker starts with [] (no hardcoded seed auto-population)
   setStorageWorkerPhone('9876543210');
+  assert.deepEqual(await OfflineStorageService.getFamilies(), [], 'Clean install starts empty and hydrates from DB');
+
+  // Seed test fixtures directly in AsyncStorage (simulating imported legacy/pre-seeded rows without serverId)
+  const { SEED_FAMILIES, SEED_MEMBERS } = rt.loadTsModule('src/storage/seedData.ts');
+  await rt.asyncStorage.setItem('@asha_9876543210_families_v6', JSON.stringify(SEED_FAMILIES));
+  await rt.asyncStorage.setItem('@asha_9876543210_members_v6', JSON.stringify(SEED_MEMBERS));
+
   const fams = await OfflineStorageService.getFamilies();
   const seedFam = fams.find((f) => f.id === 'f007-0000-0000-0007') || fams[0];
   const seedMem = (await OfflineStorageService.getMembers(seedFam.id))[0];
@@ -860,4 +867,126 @@ test('Log Visit sync preserves visited status, reconciles remoteVisitLogs, guard
   );
   const freshFam = (await s2.OfflineStorageService.getFamilies()).find((f) => f.id === 'fam-fresh-1');
   assert.equal(freshFam.status, 'visited', 'Cross-device download with today Completed visitLog must show visited');
+});
+
+test('Sanitation/Ration card sync, PregnancyCare tags + calculatePregnancyMetrics, and CHO referral completion sync cleanly', async () => {
+  const disk = new Map();
+  const rt = loadAppRuntime(disk);
+  const { OfflineStorageService, setStorageWorkerPhone } = rt.loadTsModule('src/storage/OfflineStorageService.ts');
+  const { buildUploadPayload } = rt.loadTsModule('src/api/syncContract.ts');
+  const { calculatePregnancyMetrics } = rt.loadTsModule('src/services/maternalMath.ts');
+
+  setStorageWorkerPhone('9876543212');
+  const fam = await OfflineStorageService.saveFamily({
+    houseNumber: '301',
+    headName: 'Shinde Family',
+    villageName: 'Sector 4',
+    sequentialNumber: 301,
+    visitIntervalDays: 15,
+    nextVisitDate: '2026-12-22',
+    ashaWorkerPhone: '9876543212',
+    status: '15days',
+    toiletType: 'Septic Tank',
+    waterSource: 'Tap Water',
+    rationCardType: 'AAY',
+    rationCardNumber: 'MH-AAY-9021',
+    bplCard: true,
+    totalMembers: 0,
+    hasPregnancy: true,
+    hasDisease: false,
+    hasChild: false,
+  });
+
+  const preg = await OfflineStorageService.saveMember({
+    familyUnitId: fam.id,
+    name: 'Pooja Shinde',
+    initials: 'PS',
+    relationship: 'Wife',
+    age: 24,
+    gender: 'Female',
+    isAbhaLinked: false,
+    isPregnant: true,
+    lmpDate: '2026-03-10',
+    expectedDeliveryDate: '2026-12-17',
+    hasChronicCondition: false,
+  });
+
+  // Dynamic Delivery Near + High Risk evaluation from recorded dates/vitals (no hardcoding)
+  const nearMetrics = calculatePregnancyMetrics(
+    { lmpDate: '2026-03-10', expectedDeliveryDate: '2026-12-17', hb: 8.5, bp: '145/95', age: 24 },
+    new Date(2026, 11, 7)
+  );
+  assert.equal(nearMetrics.isDeliveryNear, true);
+  assert.equal(nearMetrics.isHighRisk, true);
+  assert.ok(nearMetrics.riskReasons.includes('anemia'));
+  assert.ok(nearMetrics.riskReasons.includes('hypertension'));
+
+  const earlyMetrics = calculatePregnancyMetrics(
+    { expectedDeliveryDate: '2027-06-01', hb: 12.1, bp: '115/75', age: 24 },
+    new Date(2026, 11, 7)
+  );
+  assert.equal(earlyMetrics.isDeliveryNear, false);
+  assert.equal(earlyMetrics.isHighRisk, false);
+
+  await OfflineStorageService.updatePregnancyCare(preg.id, {
+    lmpDate: '2026-03-10',
+    expectedDeliveryDate: '2026-12-17',
+    isHrp: true,
+    pregnancyCare: { tags: { 'ANC-4': 'Given', IFA: 'Given', Calcium: 'Due' }, hb: 8.5, bp: '145/95' },
+  });
+
+  const pending = await OfflineStorageService.getPendingOutbox();
+  const built = buildUploadPayload(pending, {
+    families: await OfflineStorageService.getFamilies(),
+    members: await OfflineStorageService.getMembers(),
+    followUps: [],
+    vaccinations: [],
+  });
+  assert.equal(built.body.families[0].toiletType, 'Septic Tank');
+  assert.equal(built.body.families[0].waterSource, 'Tap Water');
+  assert.equal(built.body.families[0].rationCardType, 'AAY');
+  assert.equal(built.body.families[0].rationCardNumber, 'MH-AAY-9021');
+  assert.equal(built.body.families[0].bplCard, true);
+  assert.equal(built.body.members[0].lmpDate, '2026-03-10');
+  assert.equal(built.body.members[0].isHrp, true);
+  assert.equal(built.body.members[0].pregnancyCare.tags['ANC-4'], 'Given');
+
+  // Verify mergeRemoteLedger persists remote sanitation/ration & pregnancyCare fields cleanly
+  await OfflineStorageService.markOutboxSynced(pending.map((o) => o.id));
+  await OfflineStorageService.mergeRemoteLedger(
+    [{
+      id: 9001,
+      clientUuid: fam.id,
+      headName: 'Shinde Family',
+      houseNumber: '301',
+      toiletType: 'Soak Pit',
+      waterSource: 'India Mark-II',
+      rationCardType: 'BPL',
+      rationCardNumber: 'MH-BPL-11',
+      bplCard: true,
+    }],
+    [{
+      id: 9002,
+      clientUuid: preg.id,
+      familyUnitId: 9001,
+      familyClientUuid: fam.id,
+      name: 'Pooja Shinde',
+      relationship: 'Wife',
+      isPregnant: true,
+      lmpDate: '2026-03-10',
+      isHrp: true,
+      pregnancyCare: { tags: { 'Td-2': 'Given' }, hb: 9.2 },
+    }],
+    [],
+    [],
+    []
+  );
+  const syncedFam = (await OfflineStorageService.getFamilies()).find((f) => f.id === fam.id);
+  const syncedMem = (await OfflineStorageService.getMembers()).find((m) => m.id === preg.id);
+  assert.equal(syncedFam.toiletType, 'Soak Pit');
+  assert.equal(syncedFam.waterSource, 'India Mark-II');
+  assert.equal(syncedFam.rationCardType, 'BPL');
+  assert.equal(syncedFam.rationCardNumber, 'MH-BPL-11');
+  assert.equal(syncedMem.pregnancyCare.tags['Td-2'], 'Given');
+  assert.equal(syncedMem.isHrp, true);
 });

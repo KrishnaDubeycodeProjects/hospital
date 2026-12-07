@@ -26,7 +26,7 @@ import { useOfflineData } from '../context/OfflineDataContext';
 import { FamilyMember, FamilyUnit } from '../types/storage';
 import { DotGrid, HouseholdDot } from '../components/DotGrid';
 import { formatLocationBreadcrumb } from '../services/locationHeatmap';
-import { parseClinicalDate } from '../services/maternalMath';
+import { calculatePregnancyMetrics } from '../services/maternalMath';
 import {
   Screen,
   Card,
@@ -129,14 +129,21 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
       });
     }
 
-    // 2. Pregnancies (EDD from the recorded date only)
+    // 2. Pregnancies (dynamic month, EDD & HRP metrics — zero hardcoded estimates)
     for (const m of members) {
       if (!m.isPregnant) continue;
       const fam = familyById.get(m.familyUnitId);
-      const edd = parseClinicalDate(m.expectedDeliveryDate);
-      const daysToEdd = edd ? Math.ceil((edd.getTime() - now) / DAY) : null;
-      const deliverySoon = daysToEdd != null && daysToEdd <= 30;
-      const high = m.isHrp === true;
+      const pm = calculatePregnancyMetrics({
+        lmpDate: m.lmpDate,
+        expectedDeliveryDate: m.expectedDeliveryDate,
+        isHrp: m.isHrp,
+        hb: m.pregnancyCare?.hb,
+        bp: m.pregnancyCare?.bp,
+        age: m.age,
+      });
+      const daysToEdd = pm.daysToEdd;
+      const deliverySoon = pm.isDeliveryNear;
+      const high = pm.isHighRisk;
       out.push({
         id: `pw-${m.id}`,
         patientId: m.id,
@@ -147,6 +154,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
         title: m.name,
         subtitle: [
           fam ? `${tr('House', 'घर')} ${houseOf(fam)}` : null,
+          pm.pregnancyMonth != null ? `${tr('Month', 'महिना')} ${pm.pregnancyMonth}/9` : null,
           daysToEdd != null ? (daysToEdd >= 0 ? `${daysToEdd} ${tr('days to delivery', 'दिवसांत प्रसूती')}` : tr('Delivery date passed', 'प्रसूती तारीख उलटली')) : null,
         ]
           .filter(Boolean)
@@ -231,6 +239,10 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
             wing: f.wing,
             floor: f.floor,
             flatUnitNumber: f.flatUnitNumber,
+            toiletType: f.toiletType,
+            waterSource: f.waterSource,
+            bplCard: f.bplCard,
+            rationCardType: f.rationCardType,
             membersList: fm.map((m) => ({
               id: m.id,
               name: m.name,
@@ -336,7 +348,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMe
             ]}
           />
 
-          <SectionTitle label={tr('Priority backlog', 'प्राधान्य यादी')} count={visible.length} />
+          <SectionTitle label={tr('Tasks', 'आजची कामे')} count={visible.length} />
 
           {isLoading && tasks.length === 0 ? (
             <SkeletonRows count={4} />

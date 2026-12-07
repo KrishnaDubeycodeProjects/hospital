@@ -17,9 +17,21 @@ const hasLatinWords = (s?: string) => /[A-Za-z]{3,}/.test(s || '');
 
 export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const tr = useTr();
-  const { followUps, families, toggleFollowUp, isLoading } = useOfflineData();
+  const { followUps, families, visitLogs, toggleFollowUp, isLoading } = useOfflineData();
   const [tab, setTab] = useState<'pending' | 'done'>('pending');
   const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
+
+  const latestVisitByTaskTarget = useMemo(() => {
+    const map = new Map<string, string>();
+    const sorted = visitLogs
+      .slice()
+      .sort((a, b) => String(b.endTime || b.createdAt).localeCompare(String(a.endTime || a.createdAt)));
+    for (const v of sorted) {
+      if (v.familyMemberId && !map.has(`m:${v.familyMemberId}`)) map.set(`m:${v.familyMemberId}`, v.visitStatus);
+      if (v.familyUnitId && !map.has(`f:${v.familyUnitId}`)) map.set(`f:${v.familyUnitId}`, v.visitStatus);
+    }
+    return map;
+  }, [visitLogs]);
 
   const uniqueFollowUps = useMemo(
     () =>
@@ -69,6 +81,10 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
           list.map((item) => {
             const st = statusOf(item);
             const reason = stripLatinPrefix(item.referralReason || item.taskType);
+            const lastAttempt = !item.isCompleted
+              ? (item.familyMemberId ? latestVisitByTaskTarget.get(`m:${item.familyMemberId}`) : undefined) ||
+                (item.familyUnitId ? latestVisitByTaskTarget.get(`f:${item.familyUnitId}`) : undefined)
+              : undefined;
             return (
               <Card key={item.id} tone={st.tone}>
                 <View style={styles.head}>
@@ -106,6 +122,20 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                   <View style={styles.meta}>
                     <ShieldCheck size={16} color={color.green} strokeWidth={2} />
                     <Text style={[text.caption, styles.flex, { color: color.greenText }]}>{item.choAdvice}</Text>
+                  </View>
+                ) : null}
+
+                {lastAttempt && lastAttempt !== 'Completed' ? (
+                  <View style={styles.meta}>
+                    <Clock size={16} color={color.amber} strokeWidth={2} />
+                    <Text style={[text.caption, styles.flex, { color: color.amberText }]}>
+                      {tr('Last visit', 'मागील भेट')}:{' '}
+                      {lastAttempt === 'House Locked'
+                        ? tr('House Locked', 'घर बंद')
+                        : lastAttempt === 'Follow-up Needed'
+                        ? tr('Follow-up Needed', 'पाठपुरावा')
+                        : tr('Not Available', 'उपलब्ध नाही')}
+                    </Text>
                   </View>
                 ) : null}
 
@@ -151,12 +181,12 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                     }}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: item.isCompleted }}
-                    accessibilityLabel={item.isCompleted ? tr('Remove completed', 'पूर्ण काढा') : tr('Log visit', 'भेट नोंदवा')}
+                    accessibilityLabel={item.isCompleted ? tr('Remove completed', 'पूर्ण काढा') : tr('Record visit', 'भेटीची नोंद')}
                     style={({ pressed }) => [styles.actionBtn, item.isCompleted && styles.actionDone, pressed && styles.pressed]}
                   >
                     <Check size={18} color={item.isCompleted ? color.white : color.green} strokeWidth={2.4} />
                     <Text style={[styles.actionText, { color: item.isCompleted ? color.white : color.greenText }]}>
-                      {item.isCompleted ? tr('Done', 'पूर्ण') : tr('Log visit', 'भेट नोंदवा')}
+                      {item.isCompleted ? tr('Done', 'पूर्ण') : tr('Record visit', 'भेटीची नोंद')}
                     </Text>
                   </Pressable>
                 </View>

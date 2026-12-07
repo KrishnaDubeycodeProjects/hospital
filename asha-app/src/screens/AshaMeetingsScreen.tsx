@@ -42,7 +42,7 @@ export const AshaMeetingsScreen: React.FC<{ onBack?: () => void }> = ({ onBack }
     t === 'VHSNC'
       ? tr('Village Health Committee', 'ग्राम आरोग्य समिती')
       : t === 'ASHA Cluster'
-      ? tr('ASHA cluster', 'आशा क्लस्टर')
+      ? tr('Sector Team Meet', 'विभाग आशा बैठक')
       : t === 'Sector Monthly'
       ? tr('Sector monthly', 'सेक्टर मासिक')
       : tr('Health day plan', 'आरोग्य दिन नियोजन');

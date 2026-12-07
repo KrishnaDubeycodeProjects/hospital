@@ -43,10 +43,12 @@ import {
 } from 'lucide-react-native';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
+import { PregnancyCareModal } from '../components/PregnancyCareModal';
 import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
 import { useOfflineData } from '../context/OfflineDataContext';
+import { calculatePregnancyMetrics } from '../services/maternalMath';
 import { formatTileLabel } from '../services/locationHeatmap';
-import { ChildVaccinationRecord, FamilyMember, VisitStatus } from '../types/storage';
+import { ChildVaccinationRecord, FamilyMember, FamilyUnit, VisitStatus } from '../types/storage';
 import {
   AppBar,
   Button,
@@ -174,8 +176,45 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     }
   };
 
-  // Immunisation card
-  const [vaxRecord, setVaxRecord] = useState<ChildVaccinationRecord | null>(null);
+  // Immunisation & Pregnancy Care cards (live-derived from offline store so 1-tap updates immediately)
+  const [vaxChildId, setVaxChildId] = useState<string | null>(null);
+  const [pregCareMemberId, setPregCareMemberId] = useState<string | null>(null);
+
+  const activeVaxRecord = useMemo<ChildVaccinationRecord | null>(() => {
+    if (!vaxChildId) return null;
+    const m = rawMembers.find((x) => x.id === vaxChildId);
+    if (!m) return null;
+    return (
+      childVaccinations.find((c) => c.childMemberId === m.id) ||
+      childVaccinations.find((c) => c.childName.toLowerCase() === m.name.toLowerCase()) || {
+        id: `vax-${m.id}`,
+        familyUnitId: currentFamily?.id || m.familyUnitId,
+        childMemberId: m.id,
+        childName: m.name,
+        fatherName: m.fatherOrHusbandName || currentFamily?.headName || '—',
+        gender: m.gender || 'Other',
+        dob: m.dob || '—',
+        ageMonths: m.age != null ? m.age * 12 : 0,
+        phone: m.phone || currentFamily?.primaryPhone,
+        vaccines: {},
+        updatedAt: new Date().toISOString(),
+      }
+    );
+  }, [vaxChildId, rawMembers, childVaccinations, currentFamily]);
+
+  const activePregCareMember = useMemo<FamilyMember | null>(() => {
+    if (!pregCareMemberId) return null;
+    return rawMembers.find((x) => x.id === pregCareMemberId) || null;
+  }, [pregCareMemberId, rawMembers]);
+
+  const openPregnancyCare = (m: FamilyMember) => {
+    if (m.id.startsWith('head-')) {
+      handleSelectMemberSafe(m);
+      return;
+    }
+    setPregCareMemberId(m.id);
+  };
+
   const openVaccination = (m: FamilyMember) => {
     if (m.id.startsWith('head-')) {
       setName('');
@@ -190,23 +229,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       setShowAdd(true);
       return;
     }
-    const record: ChildVaccinationRecord =
-      childVaccinations.find((c) => c.childMemberId === m.id) ||
-      childVaccinations.find((c) => c.childName.toLowerCase() === m.name.toLowerCase()) || {
-        // No record yet → empty card (every dose shows as not recorded; nothing is pre-marked "Given")
-        id: `vax-${m.id}`,
-        familyUnitId: currentFamily?.id || m.familyUnitId,
-        childMemberId: m.id,
-        childName: m.name,
-        fatherName: m.fatherOrHusbandName || currentFamily?.headName || '—',
-        gender: m.gender || 'Other',
-        dob: m.dob || '—',
-        ageMonths: m.age != null ? m.age * 12 : 0,
-        phone: m.phone || currentFamily?.primaryPhone,
-        vaccines: {},
-        updatedAt: new Date().toISOString(),
-      };
-    setVaxRecord(record);
+    setVaxChildId(m.id);
   };
 
   // Selecting a member: never pass a synthetic head-* id downstream; materialize a real member first.
@@ -378,6 +401,10 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
   const [editWing, setEditWing] = useState('');
   const [editFloor, setEditFloor] = useState('');
   const [editFlatUnitNumber, setEditFlatUnitNumber] = useState('');
+  const [editToiletType, setEditToiletType] = useState<FamilyUnit['toiletType'] | undefined>(undefined);
+  const [editWaterSource, setEditWaterSource] = useState<FamilyUnit['waterSource'] | undefined>(undefined);
+  const [editRationCardType, setEditRationCardType] = useState<FamilyUnit['rationCardType'] | undefined>(undefined);
+  const [editRationCardNumber, setEditRationCardNumber] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [savingFamily, setSavingFamily] = useState(false);
 
@@ -389,6 +416,13 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setEditWing(currentFamily.wing || '');
     setEditFloor(currentFamily.floor || '');
     setEditFlatUnitNumber(currentFamily.flatUnitNumber || '');
+    setEditToiletType(currentFamily.toiletType);
+    setEditWaterSource(currentFamily.waterSource);
+    setEditRationCardType(
+      currentFamily.rationCardType ||
+        (currentFamily.bplCard === true ? 'BPL' : currentFamily.bplCard === false ? 'APL' : undefined)
+    );
+    setEditRationCardNumber(currentFamily.rationCardNumber || '');
     setEditError(null);
     setShowEditFamily(true);
   };
@@ -418,6 +452,13 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         wing: editWing.trim().replace(/\s+/g, ' ') || undefined,
         floor: editFloor.trim().replace(/\s+/g, ' ') || undefined,
         flatUnitNumber: editFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
+        toiletType: editToiletType,
+        waterSource: editWaterSource,
+        rationCardType: editRationCardType,
+        rationCardNumber: editRationCardNumber.trim() || undefined,
+        bplCard: editRationCardType
+          ? editRationCardType === 'BPL' || editRationCardType === 'AAY'
+          : currentFamily.bplCard,
       });
       setShowEditFamily(false);
       flash(tr('Family details updated', 'कुटुंबाचा तपशील अपडेट झाला'));
@@ -483,15 +524,45 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     .filter(Boolean)
     .join(', ');
 
+  const toiletDisplay = (v?: FamilyUnit['toiletType']) =>
+    v === 'Septic Tank'
+      ? tr('Septic Tank', 'सेप्टिक टँक')
+      : v === 'Soak Pit'
+      ? tr('Soak Pit', 'शोष खड्डा')
+      : v === 'Open Defecation'
+      ? tr('Open', 'उघड्यावर')
+      : v === 'Other'
+      ? tr('Other', 'इतर')
+      : undefined;
+
+  const waterDisplay = (v?: FamilyUnit['waterSource']) =>
+    v === 'Tap Water'
+      ? tr('Tap Water', 'नळ पाणी')
+      : v === 'Handpump'
+      ? tr('Handpump', 'हातपंप')
+      : v === 'Well'
+      ? tr('Well', 'विहीर')
+      : v === 'Other'
+      ? tr('Other', 'इतर')
+      : v;
+
+  const rationDisplay = (() => {
+    const typeLabel =
+      currentFamily?.rationCardType === 'None'
+        ? tr('None', 'नाही')
+        : currentFamily?.rationCardType ||
+          (currentFamily?.bplCard == null ? undefined : currentFamily.bplCard ? 'BPL' : tr('Non-BPL', 'बिगर-BPL'));
+    if (!typeLabel) return undefined;
+    return currentFamily?.rationCardNumber
+      ? `${typeLabel} · ${currentFamily.rationCardNumber}`
+      : typeLabel;
+  })();
+
   const infoRows = [
     { icon: Building2, label: tr('Building / unit', 'पत्ता / इमारत'), value: structuredAddress || undefined },
-    { icon: Bath, label: tr('Toilet', 'शौचालय'), value: currentFamily?.toiletType },
-    { icon: Droplets, label: tr('Drinking water', 'पिण्याचे पाणी'), value: currentFamily?.waterSource },
-    {
-      icon: CreditCard,
-      label: tr('Ration card', 'रेशन कार्ड'),
-      value: currentFamily?.bplCard == null ? undefined : currentFamily.bplCard ? 'BPL' : tr('Non-BPL', 'बिगर-BPL'),
-    },
+    { icon: Bath, label: tr('Toilet', 'शौचालय'), value: toiletDisplay(currentFamily?.toiletType) },
+    { icon: Droplets, label: tr('Drinking water', 'पिण्याचे पाणी'), value: waterDisplay(currentFamily?.waterSource) },
+    { icon: CreditCard, label: tr('Ration card', 'रेशन कार्ड'), value: rationDisplay },
     {
       icon: Users,
       label: tr('Category', 'प्रवर्ग'),
@@ -577,7 +648,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
 
           <View style={styles.headAction}>
             <Button
-              label={tr('Log visit', 'भेट नोंदवा')}
+              label={tr('Record visit', 'भेटीची नोंद')}
               icon={UserCheck}
               variant="primary"
               onPress={() =>
@@ -705,6 +776,48 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                   <ChevronRight size={18} color={color.amberText} strokeWidth={2} />
                 </Pressable>
               ) : null}
+
+              {pregnant ? (() => {
+                const pm = calculatePregnancyMetrics({
+                  lmpDate: m.lmpDate,
+                  expectedDeliveryDate: m.expectedDeliveryDate,
+                  isHrp: m.isHrp,
+                  hb: m.pregnancyCare?.hb,
+                  bp: m.pregnancyCare?.bp,
+                  age: m.age,
+                });
+                const sub = [
+                  pm.pregnancyMonth != null ? `${tr('Mo', 'म')} ${pm.pregnancyMonth}/9` : null,
+                  pm.isDeliveryNear ? tr('Delivery near', 'प्रसूती जवळ') : null,
+                  pm.isHighRisk ? 'HRP' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <Pressable
+                    onPress={() => openPregnancyCare(m)}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.pregRow,
+                      pm.isHighRisk && styles.pregRowAlert,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Baby size={20} color={pm.isHighRisk ? color.redText : color.accentPressed} strokeWidth={2} />
+                    <View style={styles.flex}>
+                      <Text style={[text.label, { color: pm.isHighRisk ? color.redText : color.accentPressed }]}>
+                        {tr('Pregnancy care card', 'गर्भधारणा सेवा कार्ड')}
+                      </Text>
+                      {sub ? (
+                        <Text style={[text.caption, { color: pm.isHighRisk ? color.redText : color.muted }]}>
+                          {sub}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <ChevronRight size={18} color={pm.isHighRisk ? color.redText : color.accentPressed} strokeWidth={2} />
+                  </Pressable>
+                );
+              })() : null}
             </View>
           );
         })}
@@ -756,7 +869,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       <VisitLogSheet
         target={visitTarget}
         onClose={() => setVisitTarget(null)}
-        onLogged={() => flash(tr('Visit logged', 'भेट नोंदवली'))}
+        onLogged={() => flash(tr('Visit recorded', 'भेटीची नोंद झाली'))}
       />
 
       {/* Delete member confirmation */}
@@ -862,6 +975,48 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                 : undefined
             }
           />
+          <Text style={text.label}>{tr('Toilet / sanitation', 'शौचालय सुविधा')}</Text>
+          <Chips
+            value={editToiletType || ''}
+            onChange={(v) => setEditToiletType((v === editToiletType ? undefined : v) as FamilyUnit['toiletType'])}
+            options={[
+              { key: 'Septic Tank', label: tr('Septic Tank', 'सेप्टिक टँक') },
+              { key: 'Soak Pit', label: tr('Soak Pit', 'शोष खड्डा') },
+              { key: 'Open Defecation', label: tr('Open', 'उघड्यावर') },
+              { key: 'Other', label: tr('Other', 'इतर') },
+            ]}
+          />
+          <Text style={text.label}>{tr('Drinking water', 'पिण्याचे पाणी')}</Text>
+          <Chips
+            value={editWaterSource || ''}
+            onChange={(v) => setEditWaterSource((v === editWaterSource ? undefined : v) as FamilyUnit['waterSource'])}
+            options={[
+              { key: 'Tap Water', label: tr('Tap Water', 'नळ पाणी') },
+              { key: 'Handpump', label: tr('Handpump', 'हातपंप') },
+              { key: 'India Mark-II', label: 'India Mark-II' },
+              { key: 'Well', label: tr('Well', 'विहीर') },
+              { key: 'Other', label: tr('Other', 'इतर') },
+            ]}
+          />
+          <Text style={text.label}>{tr('Ration card', 'रेशन कार्ड')}</Text>
+          <Chips
+            value={editRationCardType || ''}
+            onChange={(v) => setEditRationCardType((v === editRationCardType ? undefined : v) as FamilyUnit['rationCardType'])}
+            options={[
+              { key: 'BPL', label: 'BPL' },
+              { key: 'AAY', label: 'AAY' },
+              { key: 'APL', label: 'APL' },
+              { key: 'None', label: tr('None', 'नाही') },
+            ]}
+          />
+          {editRationCardType && editRationCardType !== 'None' ? (
+            <Field
+              label={tr('Ration card number (optional)', 'रेशन कार्ड क्रमांक (ऐच्छिक)')}
+              value={editRationCardNumber}
+              onChangeText={(v) => setEditRationCardNumber(v.replace(/[^0-9A-Za-z/-]/g, ''))}
+              maxLength={30}
+            />
+          ) : null}
           {editError ? (
             <Card tone="red">
               <Text style={[text.label, { color: color.redText }]}>{editError}</Text>
@@ -964,7 +1119,8 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         </ScrollView>
       </Sheet>
 
-      <ChildVaccinationModal visible={!!vaxRecord} childRecord={vaxRecord} onClose={() => setVaxRecord(null)} />
+      <ChildVaccinationModal visible={!!activeVaxRecord} childRecord={activeVaxRecord} onClose={() => setVaxChildId(null)} />
+      <PregnancyCareModal visible={!!activePregCareMember} member={activePregCareMember} onClose={() => setPregCareMemberId(null)} />
     </View>
   );
 };
@@ -1043,6 +1199,23 @@ const styles = StyleSheet.create({
     backgroundColor: color.amberSoft,
     borderWidth: 1,
     borderColor: color.amberLine,
+  },
+  pregRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    minHeight: touch,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.xs,
+    marginLeft: space.lg,
+    borderRadius: radius.control,
+    backgroundColor: color.accentSoft,
+    borderWidth: 1,
+    borderColor: color.accentLine,
+  },
+  pregRowAlert: {
+    backgroundColor: color.redSoft,
+    borderColor: color.redLine,
   },
   toast: {
     position: 'absolute',

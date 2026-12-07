@@ -118,6 +118,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         wing: fam.wing,
         floor: fam.floor,
         flatUnitNumber: fam.flatUnitNumber,
+        toiletType: fam.toiletType,
+        waterSource: fam.waterSource,
+        bplCard: fam.bplCard,
+        rationCardType: fam.rationCardType,
         membersList: famMembers.map((m) => ({
           id: m.id,
           name: m.name,
@@ -297,7 +301,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </View>
                 <View style={styles.pendingBadge}>
                   <Text style={styles.pendingBadgeText}>
-                    {(pendingSyncCount || (outbox && outbox.length) || 3)} {t('pendingLabel')}
+                    {pendingSyncCount} {t('pendingLabel')}
                   </Text>
                 </View>
               </View>
@@ -306,20 +310,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <View style={styles.senderMetricsRow}>
                 <View style={styles.senderMetricItem}>
                   <Syringe size={14} color={Colors.primary} />
-                  <Text style={styles.senderMetricVal}>{childVaccinations?.length || 4}</Text>
+                  <Text style={styles.senderMetricVal}>{childVaccinations?.length || 0}</Text>
                   <Text style={styles.senderMetricLabel}>{t('vaccination')}</Text>
                 </View>
                 <View style={styles.senderMetricItem}>
                   <Baby size={14} color="#D97706" />
                   <Text style={styles.senderMetricVal}>
-                    {surveys.filter((s) => s.categoryCode === 'PREGNANCY').length || 2}
+                    {surveys.filter((s) => s.categoryCode === 'PREGNANCY').length}
                   </Text>
                   <Text style={styles.senderMetricLabel}>{t('pregnant')}</Text>
                 </View>
                 <View style={styles.senderMetricItem}>
                   <HeartPulse size={14} color="#DC2626" />
                   <Text style={styles.senderMetricVal}>
-                    {surveys.filter((s) => s.categoryCode === 'DISEASE').length || 3}
+                    {surveys.filter((s) => s.categoryCode === 'DISEASE').length}
                   </Text>
                   <Text style={styles.senderMetricLabel}>{t('ncdDisease')}</Text>
                 </View>
@@ -410,13 +414,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           <ShieldAlert size={12} color="#DC2626" style={{ marginRight: 3 }} />
                           <Text style={styles.hrpBadgeText}>HRP</Text>
                         </View>
-                      ) : (
+                      ) : answers.ancVisitNumber ? (
                         <View style={styles.dueBadge}>
-                          <Text style={styles.dueBadgeText}>
-                            {answers.ancVisitNumber || 'ANC 2'}
-                          </Text>
+                          <Text style={styles.dueBadgeText}>{answers.ancVisitNumber}</Text>
                         </View>
-                      )}
+                      ) : null}
                     </View>
 
                     <TouchableOpacity
@@ -602,13 +604,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         <ShieldAlert size={12} color="#DC2626" style={{ marginRight: 3 }} />
                         <Text style={styles.hrpBadgeText}>HRP</Text>
                       </View>
-                    ) : (
+                    ) : answers.ancVisitNumber ? (
                       <View style={styles.dueBadge}>
-                        <Text style={styles.dueBadgeText}>
-                          {answers.ancVisitNumber || 'ANC 2'}
-                        </Text>
+                        <Text style={styles.dueBadgeText}>{answers.ancVisitNumber}</Text>
                       </View>
-                    )}
+                    ) : null}
                   </View>
 
                   <View style={styles.chipsRow}>
@@ -619,12 +619,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </View>
                     <View style={styles.infoChip}>
                       <Text style={styles.infoChipText}>
-                        BP: {answers.bp || '120/80'}
+                        BP: {answers.bp || '—'}
                       </Text>
                     </View>
                     <View style={styles.infoChip}>
                       <Text style={styles.infoChipText}>
-                        Hb: {answers.hemoglobin || '10.4'}
+                        Hb: {answers.hemoglobin || '—'}
                       </Text>
                     </View>
                   </View>
@@ -852,9 +852,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <View style={styles.listHeaderRow}>
               <Text style={styles.listHeaderTitle}>
-                {tr(`Total ${families.length} families & ${members.length} members in village`, `गावातील एकूण ${families.length} कुटुंबे व ${members.length} सदस्य`)}
+                {tr(`${families.length} families • ${members.length} members`, `${families.length} कुटुंबे • ${members.length} सदस्य`)}
               </Text>
-              <Text style={styles.listHeaderBadge}>{tr('Master Register', 'मास्टर रजिस्टर')}</Text>
+              <Text style={styles.listHeaderBadge}>{tr('Register', 'नोंदवही')}</Text>
             </View>
 
             {families

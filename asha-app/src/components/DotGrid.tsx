@@ -78,6 +78,10 @@ export interface HouseholdDot {
   wing?: string;
   floor?: string;
   flatUnitNumber?: string;
+  toiletType?: string;
+  waterSource?: string;
+  bplCard?: boolean;
+  rationCardType?: string;
   membersList?: HouseholdMemberPreview[];
 }
 
@@ -549,7 +553,7 @@ export const DotGrid: React.FC<DotGridProps> = ({
             />
             {onMarkVisited && activeDot.familyUnitId ? (
               <Button
-                label={tr('Log visit', 'भेट नोंदवा')}
+                label={tr('Record visit', 'भेटीची नोंद')}
                 icon={CircleCheck}
                 variant="secondary"
                 onPress={() => onMarkVisited(activeDot.familyUnitId as string)}

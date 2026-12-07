@@ -7,6 +7,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Map;
 
 @Data
 @Builder
@@ -32,6 +33,9 @@ public class MemberDto {
     // Health flags
     private Boolean isPregnant;
     private LocalDate expectedDeliveryDate;
+    private LocalDate lmpDate;
+    private Boolean isHrp;
+    private Map<String, Object> pregnancyCare;
     private Boolean hasChronicCondition;
     private String chronicConditionType;
     private LocalDateTime lastSurveyDate;

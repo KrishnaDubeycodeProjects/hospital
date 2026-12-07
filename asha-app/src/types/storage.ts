@@ -26,10 +26,23 @@ export interface FamilyUnit {
   toiletType?: 'Septic Tank' | 'Soak Pit' | 'Open Defecation' | 'Other';
   waterSource?: 'Handpump' | 'India Mark-II' | 'Well' | 'Tap Water' | 'Other';
   bplCard?: boolean;
+  rationCardType?: 'BPL' | 'AAY' | 'APL' | 'None';
+  rationCardNumber?: string;
   religion?: 'Hindu' | 'Muslim' | 'Sikh' | 'Christian' | 'Other';
   casteCategory?: 'SC' | 'ST' | 'OBC' | 'General' | 'Other';
   markedForHomeVisit?: boolean;
   updatedAt: string;
+}
+
+export type CareTagStatus = 'Given' | 'Due' | 'Not Given';
+
+export interface PregnancyCareRecord {
+  tags: Record<string, CareTagStatus>;
+  hb?: number;
+  bp?: string;
+  weight?: number;
+  highRiskFactors?: string[];
+  updatedAt?: string;
 }
 
 export interface FamilyMember {
@@ -50,7 +63,9 @@ export interface FamilyMember {
   isAbhaLinked: boolean;
   isPregnant: boolean;
   expectedDeliveryDate?: string;
+  lmpDate?: string;
   isHrp?: boolean; // High Risk Pregnancy (HRP)
+  pregnancyCare?: PregnancyCareRecord;
   hasChronicCondition: boolean;
   chronicConditionType?: string;
   isNcdPatient?: boolean;

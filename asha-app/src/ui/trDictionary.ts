@@ -4,7 +4,7 @@
  * bilingual `tr(en, mr)` pairs via `useTr()`.
  */
 export const EN_MR_GLOSSARY: Record<string, string> = {
-    'Aarogya Flow': 'आरोग्य फ्लो',
+    'AarogyaFlow': 'आरोग्यफ्लो',
     'All': 'सर्व',
     'ANM': 'एएनएम',
     'ASHA': 'आशा',

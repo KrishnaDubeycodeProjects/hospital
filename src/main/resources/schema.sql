@@ -656,6 +656,11 @@ ALTER TABLE family_units ADD COLUMN IF NOT EXISTS building_name VARCHAR(100);
 ALTER TABLE family_units ADD COLUMN IF NOT EXISTS wing VARCHAR(50);
 ALTER TABLE family_units ADD COLUMN IF NOT EXISTS floor VARCHAR(20);
 ALTER TABLE family_units ADD COLUMN IF NOT EXISTS flat_unit_number VARCHAR(50);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS toilet_type VARCHAR(50);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS water_source VARCHAR(50);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS bpl_card BOOLEAN;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS ration_card_type VARCHAR(30);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS ration_card_number VARCHAR(30);
 
 CREATE INDEX IF NOT EXISTS idx_fu_asha ON family_units (asha_worker_phone);
 CREATE INDEX IF NOT EXISTS idx_fu_seq ON family_units (sequential_number);
@@ -664,6 +669,9 @@ CREATE INDEX IF NOT EXISTS idx_fu_next ON family_units (next_visit_date);
 -- Alterations for family_members in ASHA context
 ALTER TABLE family_members ADD COLUMN IF NOT EXISTS is_pregnant BOOLEAN DEFAULT FALSE;
 ALTER TABLE family_members ADD COLUMN IF NOT EXISTS expected_delivery_date DATE;
+ALTER TABLE family_members ADD COLUMN IF NOT EXISTS lmp_date DATE;
+ALTER TABLE family_members ADD COLUMN IF NOT EXISTS is_hrp BOOLEAN DEFAULT FALSE;
+ALTER TABLE family_members ADD COLUMN IF NOT EXISTS pregnancy_care JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE family_members ADD COLUMN IF NOT EXISTS has_chronic_condition BOOLEAN DEFAULT FALSE;
 ALTER TABLE family_members ADD COLUMN IF NOT EXISTS chronic_condition_type VARCHAR(100);
 ALTER TABLE family_members ADD COLUMN IF NOT EXISTS last_survey_date TIMESTAMP;
@@ -704,6 +712,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_fu_phone_hospital ON family_units (primary
 ALTER TABLE follow_up_tasks ADD COLUMN IF NOT EXISTS cho_approved_by VARCHAR(50);
 ALTER TABLE follow_up_tasks ADD COLUMN IF NOT EXISTS cho_approved_at TIMESTAMP;
 ALTER TABLE follow_up_tasks ADD COLUMN IF NOT EXISTS cho_note TEXT;
+ALTER TABLE follow_up_tasks ALTER COLUMN family_member_id DROP NOT NULL;
 
 -- Worker identity: cadre recorded at CHO registration (ASHA / ANM), and provisioned CHO officers
 ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS role VARCHAR(10);

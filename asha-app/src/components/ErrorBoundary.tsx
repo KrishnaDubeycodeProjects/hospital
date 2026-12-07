@@ -57,7 +57,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <View style={styles.iconCircle}>
                 <Text style={{ fontSize: 32 }}>⚠️</Text>
               </View>
-              <Text style={styles.title}>{tr('Aarogya Flow - Health Worker', 'आरोग्य फ्लो - आरोग्य कार्यकर्ती')}</Text>
+              <Text style={styles.title}>{tr('AarogyaFlow - Health Worker', 'आरोग्यफ्लो - आरोग्य कार्यकर्ती')}</Text>
               <Text style={styles.subtitle}>{tr('Safe recovery from a technical error', 'तांत्रिक त्रुटीपासून सुरक्षित पुनर्प्राप्ती')}</Text>
 
               <View style={styles.errorBox}>

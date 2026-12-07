@@ -156,6 +156,7 @@ const msg = (lang: SyncLang, en: string, mr: string) => (lang === 'mr' ? mr : en
  *   failing server is not hammered every 5 s by the heartbeat.
  */
 let inFlightSync: Promise<SyncResult> | null = null;
+let resyncQueued = false;
 let consecutiveFailures = 0;
 let nextAttemptAt = 0;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
@@ -384,9 +385,21 @@ export class SyncApi {
       };
     }
 
-    inFlightSync = this.runSyncOutbox(ashaPhone, sectionFilter, lang, role, Boolean(options.skipPing)).finally(() => {
-      inFlightSync = null;
-    });
+    let shouldFollowUp = false;
+    inFlightSync = this.runSyncOutbox(ashaPhone, sectionFilter, lang, role, Boolean(options.skipPing))
+      .then((res) => {
+        if (resyncQueued && !res.requiresLogin) {
+          shouldFollowUp = true;
+        }
+        resyncQueued = false;
+        return res;
+      })
+      .finally(() => {
+        inFlightSync = null;
+        if (shouldFollowUp) {
+          SyncApi.syncOutbox(ashaPhone, sectionFilter, { lang, role, force: false, skipPing: true }).catch(() => {});
+        }
+      });
     return inFlightSync;
   }
 
@@ -396,6 +409,9 @@ export class SyncApi {
    */
   static resetBackoff(): void {
     registerSuccess();
+    if (inFlightSync !== null) {
+      resyncQueued = true;
+    }
   }
 
   /** True while an outbox sync is running (lets callers skip redundant triggers). */

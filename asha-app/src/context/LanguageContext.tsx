@@ -17,7 +17,7 @@ interface LanguageContextType {
 const translations: Record<LanguageCode, Record<string, string>> = {
     en: {
       // Branding & Navigation
-      appTitle: 'Aarogya Flow',
+      appTitle: 'AarogyaFlow',
       appSubtitle: 'Care close to home, a healthier tomorrow.',
       grid: 'Grid',
       families: 'Families',
@@ -46,7 +46,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
       pregnancy: 'Pregnancy',
       disease: 'NCD Screening',
       child: 'Child Health',
-      selectFilter: 'Select Care Filter',
+      selectFilter: 'Filter',
       sendDataToAnm: 'Send Data to ANM',
       sevenDays: 'Urgent (High Priority)',
       fifteenDays: 'Moderate (Review / ANC)',
@@ -58,7 +58,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
       nextVisit: 'Next Visit',
 
       // Rural Heatmap & Home Navigation
-      allHouses: 'All (24 Houses)',
+      allHouses: 'All',
       suchi: 'List View',
       childHealth: 'Child Health',
       otherServices: 'Other Services',
@@ -187,7 +187,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     },
     mr: {
       // Branding & Navigation
-      appTitle: 'आरोग्य फ्लो',
+      appTitle: 'आरोग्यफ्लो',
       appSubtitle: 'घराजवळ काळजी, निरोगी उद्या.',
       grid: 'ग्रिड',
       families: 'कुटुंबे',
@@ -216,7 +216,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
       pregnancy: 'गरोदरपण',
       disease: 'आजारी तपासणी',
       child: 'बाल आरोग्य',
-      selectFilter: 'विभाग फिल्टर निवडा',
+      selectFilter: 'फिल्टर',
       sendDataToAnm: 'एएनएमला डेटा पाठवा',
       sevenDays: 'गंभीर (उच्च प्राधान्य)',
       fifteenDays: 'मध्यम (तपासणी / ANC)',
@@ -228,7 +228,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
       nextVisit: 'पुढील भेट',
 
       // Rural Heatmap & Home Navigation
-      allHouses: 'सर्व (२४ घरे)',
+      allHouses: 'सर्व',
       suchi: 'सूची',
       childHealth: 'बाल आरोग्य',
       otherServices: 'इतर सेवा',

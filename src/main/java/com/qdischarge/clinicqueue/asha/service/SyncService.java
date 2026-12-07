@@ -103,7 +103,16 @@ public class SyncService {
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS wing VARCHAR(50)",
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS floor VARCHAR(20)",
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS flat_unit_number VARCHAR(50)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS toilet_type VARCHAR(50)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS water_source VARCHAR(50)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS bpl_card BOOLEAN",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS ration_card_type VARCHAR(30)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS ration_card_number VARCHAR(30)",
             "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS client_uuid VARCHAR(64)",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS lmp_date DATE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS is_hrp BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS pregnancy_care JSONB DEFAULT '{}'::jsonb",
+            "ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_member_id DROP NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_fu_client_uuid ON clinicqueue.family_units (client_uuid) WHERE client_uuid IS NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_fm_client_uuid ON clinicqueue.family_members (client_uuid) WHERE client_uuid IS NOT NULL",
             "CREATE TABLE IF NOT EXISTS clinicqueue.asha_meetings (" +
@@ -400,6 +409,15 @@ public class SyncService {
             String floor,
             boolean hasFlatUnitNumber,
             String flatUnitNumber,
+            boolean hasToiletType,
+            String toiletType,
+            boolean hasWaterSource,
+            String waterSource,
+            Boolean bplCard,
+            boolean hasRationCardType,
+            String rationCardType,
+            boolean hasRationCardNumber,
+            String rationCardNumber,
             Integer seq,
             Integer interval,
             String nextVisit,
@@ -411,6 +429,11 @@ public class SyncService {
                 .addValue("hasWing", hasWing).addValue("wing", wing)
                 .addValue("hasFloor", hasFloor).addValue("floor", floor)
                 .addValue("hasFlatUnitNumber", hasFlatUnitNumber).addValue("flatUnitNumber", flatUnitNumber)
+                .addValue("hasToiletType", hasToiletType).addValue("toiletType", toiletType)
+                .addValue("hasWaterSource", hasWaterSource).addValue("waterSource", waterSource)
+                .addValue("bplCard", bplCard)
+                .addValue("hasRationCardType", hasRationCardType).addValue("rationCardType", rationCardType)
+                .addValue("hasRationCardNumber", hasRationCardNumber).addValue("rationCardNumber", rationCardNumber)
                 .addValue("seq", seq).addValue("interval", interval).addValue("nextVisit", nextVisit);
         jdbcTemplate.update("UPDATE clinicqueue.family_units SET " +
                 "head_name = COALESCE(:headName, head_name), village_name = COALESCE(:village, village_name), " +
@@ -419,6 +442,11 @@ public class SyncService {
                 "wing = CASE WHEN :hasWing THEN CAST(:wing AS varchar(50)) ELSE wing END, " +
                 "floor = CASE WHEN :hasFloor THEN CAST(:floor AS varchar(20)) ELSE floor END, " +
                 "flat_unit_number = CASE WHEN :hasFlatUnitNumber THEN CAST(:flatUnitNumber AS varchar(50)) ELSE flat_unit_number END, " +
+                "toilet_type = CASE WHEN :hasToiletType THEN CAST(:toiletType AS varchar(50)) ELSE toilet_type END, " +
+                "water_source = CASE WHEN :hasWaterSource THEN CAST(:waterSource AS varchar(50)) ELSE water_source END, " +
+                "bpl_card = COALESCE(CAST(:bplCard AS boolean), bpl_card), " +
+                "ration_card_type = CASE WHEN :hasRationCardType THEN CAST(:rationCardType AS varchar(30)) ELSE ration_card_type END, " +
+                "ration_card_number = CASE WHEN :hasRationCardNumber THEN CAST(:rationCardNumber AS varchar(30)) ELSE ration_card_number END, " +
                 "visit_interval_days = COALESCE(:interval, visit_interval_days), " +
                 "next_visit_date = COALESCE(CAST(:nextVisit AS date), next_visit_date), " +
                 "last_visited_at = NOW(), updated_at = NOW() WHERE id = :id", p);
@@ -450,6 +478,19 @@ public class SyncService {
         String floor = truncate(str(rec.get("floor")), 20);
         boolean hasFlatUnitNumber = rec.get("flatUnitNumber") != null;
         String flatUnitNumber = truncate(str(rec.get("flatUnitNumber")), 50);
+        boolean hasToiletType = rec.get("toiletType") != null;
+        String toiletType = truncate(str(rec.get("toiletType")), 50);
+        boolean hasWaterSource = rec.get("waterSource") != null;
+        String waterSource = truncate(str(rec.get("waterSource")), 50);
+        boolean hasRationCardType = rec.get("rationCardType") != null;
+        String rationCardType = truncate(str(rec.get("rationCardType")), 30);
+        boolean hasRationCardNumber = rec.get("rationCardNumber") != null;
+        String rationCardNumber = truncate(str(rec.get("rationCardNumber")), 30);
+        Boolean bplCard = ClinicalValueNormalizer.affirmative(rec.get("bplCard"));
+        if (bplCard == null && rationCardType != null) {
+            if ("BPL".equalsIgnoreCase(rationCardType) || "AAY".equalsIgnoreCase(rationCardType)) bplCard = true;
+            else if ("APL".equalsIgnoreCase(rationCardType) || "None".equalsIgnoreCase(rationCardType)) bplCard = false;
+        }
         String phone = str(rec.get("primaryPhone"));
         if (phone != null && phone.replaceAll("[^0-9]", "").equals(LEGACY_PLACEHOLDER_DIGITS)) phone = null;
 
@@ -458,7 +499,10 @@ public class SyncService {
         if (existing != null) {
             String reason = updateExistingFamily(existing, headName, village, house,
                     hasBuildingName, buildingName, hasWing, wing, hasFloor, floor,
-                    hasFlatUnitNumber, flatUnitNumber, seq, interval, nextVisit, phone);
+                    hasFlatUnitNumber, flatUnitNumber,
+                    hasToiletType, toiletType, hasWaterSource, waterSource, bplCard,
+                    hasRationCardType, rationCardType, hasRationCardNumber, rationCardNumber,
+                    seq, interval, nextVisit, phone);
             return SyncRecordResult.accepted(outboxId, uuid, "FAMILY", existing, reason);
         }
 
@@ -468,13 +512,17 @@ public class SyncService {
         try {
             Integer id = jdbcTemplate.queryForObject(
                     "INSERT INTO clinicqueue.family_units (primary_phone, head_name, village_name, house_number, " +
-                    "building_name, wing, floor, flat_unit_number, sequential_number, " +
-                    "visit_interval_days, next_visit_date, asha_worker_phone, client_uuid, is_deleted, created_at, updated_at) " +
-                    "VALUES (:phone, :headName, :village, :house, :buildingName, :wing, :floor, :flatUnitNumber, :seq, " +
-                    ":interval, CAST(:nextVisit AS date), :ashaPhone, :uuid, FALSE, NOW(), NOW()) RETURNING id",
+                    "building_name, wing, floor, flat_unit_number, toilet_type, water_source, bpl_card, ration_card_type, ration_card_number, " +
+                    "sequential_number, visit_interval_days, next_visit_date, asha_worker_phone, client_uuid, is_deleted, created_at, updated_at) " +
+                    "VALUES (:phone, :headName, :village, :house, :buildingName, :wing, :floor, :flatUnitNumber, " +
+                    ":toiletType, :waterSource, CAST(:bplCard AS boolean), :rationCardType, :rationCardNumber, " +
+                    ":seq, :interval, CAST(:nextVisit AS date), :ashaPhone, :uuid, FALSE, NOW(), NOW()) RETURNING id",
                     new MapSqlParameterSource("phone", storedPhone).addValue("headName", headName).addValue("village", village)
                             .addValue("house", house).addValue("buildingName", buildingName).addValue("wing", wing)
                             .addValue("floor", floor).addValue("flatUnitNumber", flatUnitNumber)
+                            .addValue("toiletType", toiletType).addValue("waterSource", waterSource)
+                            .addValue("bplCard", bplCard).addValue("rationCardType", rationCardType)
+                            .addValue("rationCardNumber", rationCardNumber)
                             .addValue("seq", seq).addValue("interval", interval)
                             .addValue("nextVisit", nextVisit).addValue("ashaPhone", ashaPhone).addValue("uuid", uuid),
                     Integer.class);
@@ -500,7 +548,10 @@ public class SyncService {
                     int existingId = ((Number) byUuid.get(0).get("id")).intValue();
                     String reason = updateExistingFamily(existingId, headName, village, house,
                             hasBuildingName, buildingName, hasWing, wing, hasFloor, floor,
-                            hasFlatUnitNumber, flatUnitNumber, seq, interval, nextVisit, phone);
+                            hasFlatUnitNumber, flatUnitNumber,
+                            hasToiletType, toiletType, hasWaterSource, waterSource, bplCard,
+                            hasRationCardType, rationCardType, hasRationCardNumber, rationCardNumber,
+                            seq, interval, nextVisit, phone);
                     return SyncRecordResult.accepted(outboxId, uuid, "FAMILY", existingId, reason);
                 }
             }
@@ -520,6 +571,13 @@ public class SyncService {
         if (name == null) return SyncRecordResult.rejected(outboxId, uuid, "MEMBER", "MISSING_NAME", false);
         if (relationship == null) return SyncRecordResult.rejected(outboxId, uuid, "MEMBER", "MISSING_RELATIONSHIP", false);
 
+        String pregCareJson = null;
+        if (rec.get("pregnancyCare") instanceof Map<?, ?>) {
+            try {
+                pregCareJson = objectMapper.writeValueAsString(rec.get("pregnancyCare"));
+            } catch (Exception ignored) {}
+        }
+
         MapSqlParameterSource p = new MapSqlParameterSource("fid", famId)
                 .addValue("uuid", uuid)
                 .addValue("name", name)
@@ -530,6 +588,9 @@ public class SyncService {
                 .addValue("phone", truncate(str(rec.get("phone")), 50))
                 .addValue("preg", ClinicalValueNormalizer.affirmative(rec.get("isPregnant")))
                 .addValue("edd", isoDate(rec.get("expectedDeliveryDate")))
+                .addValue("lmpDate", isoDate(rec.get("lmpDate")))
+                .addValue("isHrp", ClinicalValueNormalizer.affirmative(rec.get("isHrp")))
+                .addValue("pregCare", pregCareJson)
                 .addValue("chronic", ClinicalValueNormalizer.affirmative(rec.get("hasChronicCondition")))
                 .addValue("ctype", truncate(str(rec.get("chronicConditionType")), 100));
 
@@ -539,6 +600,9 @@ public class SyncService {
                     "dob = COALESCE(CAST(:dob AS date), dob), age = COALESCE(:age, age), gender = COALESCE(:gender, gender), " +
                     "phone = COALESCE(:phone, phone), is_pregnant = COALESCE(CAST(:preg AS boolean), is_pregnant), " +
                     "expected_delivery_date = COALESCE(CAST(:edd AS date), expected_delivery_date), " +
+                    "lmp_date = COALESCE(CAST(:lmpDate AS date), lmp_date), " +
+                    "is_hrp = COALESCE(CAST(:isHrp AS boolean), is_hrp), " +
+                    "pregnancy_care = COALESCE(CAST(:pregCare AS jsonb), pregnancy_care), " +
                     "has_chronic_condition = COALESCE(CAST(:chronic AS boolean), has_chronic_condition), " +
                     "chronic_condition_type = COALESCE(:ctype, chronic_condition_type), is_deleted = FALSE, updated_at = NOW() WHERE id = :id",
                     p.addValue("id", existing));
@@ -547,8 +611,9 @@ public class SyncService {
 
         Integer id = jdbcTemplate.queryForObject(
                 "INSERT INTO clinicqueue.family_members (family_unit_id, client_uuid, name, dob, age, gender, relationship, phone, " +
-                "is_pregnant, expected_delivery_date, has_chronic_condition, chronic_condition_type, is_deleted, created_at, updated_at) " +
+                "is_pregnant, expected_delivery_date, lmp_date, is_hrp, pregnancy_care, has_chronic_condition, chronic_condition_type, is_deleted, created_at, updated_at) " +
                 "VALUES (:fid, :uuid, :name, CAST(:dob AS date), :age, :gender, :rel, :phone, CAST(:preg AS boolean), CAST(:edd AS date), " +
+                "CAST(:lmpDate AS date), COALESCE(CAST(:isHrp AS boolean), FALSE), COALESCE(CAST(:pregCare AS jsonb), '{}'::jsonb), " +
                 "CAST(:chronic AS boolean), :ctype, FALSE, NOW(), NOW()) " +
                 "ON CONFLICT (family_unit_id, name, relationship) DO UPDATE SET " +
                 "client_uuid = COALESCE(clinicqueue.family_members.client_uuid, EXCLUDED.client_uuid), " +
@@ -558,6 +623,9 @@ public class SyncService {
                 "phone = COALESCE(EXCLUDED.phone, clinicqueue.family_members.phone), " +
                 "is_pregnant = COALESCE(EXCLUDED.is_pregnant, clinicqueue.family_members.is_pregnant), " +
                 "expected_delivery_date = COALESCE(EXCLUDED.expected_delivery_date, clinicqueue.family_members.expected_delivery_date), " +
+                "lmp_date = COALESCE(EXCLUDED.lmp_date, clinicqueue.family_members.lmp_date), " +
+                "is_hrp = COALESCE(EXCLUDED.is_hrp, clinicqueue.family_members.is_hrp), " +
+                "pregnancy_care = CASE WHEN :pregCare IS NOT NULL THEN CAST(:pregCare AS jsonb) ELSE clinicqueue.family_members.pregnancy_care END, " +
                 "has_chronic_condition = COALESCE(EXCLUDED.has_chronic_condition, clinicqueue.family_members.has_chronic_condition), " +
                 "chronic_condition_type = COALESCE(EXCLUDED.chronic_condition_type, clinicqueue.family_members.chronic_condition_type), " +
                 "is_deleted = FALSE, updated_at = NOW() RETURNING id",
@@ -628,7 +696,12 @@ public class SyncService {
         if (famId == null) return SyncRecordResult.rejected(outboxId, offlineId, "FOLLOW_UP", "FAMILY_NOT_FOUND", true);
         Integer memId = resolveMemberId(firstNonNull(str(rec.get("memberClientUuid")), str(rec.get("familyMemberId"))),
                 famId, str(rec.get("memberName")), ashaPhone, rawPhone);
-        if (memId == null) return SyncRecordResult.rejected(outboxId, offlineId, "FOLLOW_UP", "MEMBER_NOT_FOUND", true);
+        if (memId == null) {
+            List<Integer> firstMem = ids(
+                    "SELECT id FROM clinicqueue.family_members WHERE family_unit_id = :fid AND " + NOT_DELETED + " ORDER BY id LIMIT 1",
+                    new MapSqlParameterSource("fid", famId));
+            if (!firstMem.isEmpty()) memId = firstMem.get(0);
+        }
 
         String taskType = truncate(firstNonNull(str(rec.get("taskType")), "FOLLOW_UP"), 50);
         String title = truncate(firstNonNull(str(rec.get("title")), taskType), 200);
@@ -882,6 +955,11 @@ public class SyncService {
             dto.setWing(rs.getString("wing"));
             dto.setFloor(rs.getString("floor"));
             dto.setFlatUnitNumber(rs.getString("flat_unit_number"));
+            dto.setToiletType(rs.getString("toilet_type"));
+            dto.setWaterSource(rs.getString("water_source"));
+            dto.setBplCard(rs.getObject("bpl_card", Boolean.class));
+            dto.setRationCardType(rs.getString("ration_card_type"));
+            dto.setRationCardNumber(rs.getString("ration_card_number"));
             dto.setSequentialNumber(rs.getObject("sequential_number", Integer.class));
             dto.setVisitIntervalDays(rs.getObject("visit_interval_days", Integer.class));
             java.sql.Date nvd = rs.getDate("next_visit_date");
@@ -912,6 +990,15 @@ public class SyncService {
             dto.setIsPregnant(rs.getBoolean("is_pregnant"));
             java.sql.Date edd = rs.getDate("expected_delivery_date");
             if (edd != null) dto.setExpectedDeliveryDate(edd.toLocalDate());
+            java.sql.Date lmp = rs.getDate("lmp_date");
+            if (lmp != null) dto.setLmpDate(lmp.toLocalDate());
+            dto.setIsHrp(rs.getObject("is_hrp", Boolean.class));
+            try {
+                String careRaw = rs.getString("pregnancy_care");
+                if (careRaw != null && !careRaw.isBlank()) {
+                    dto.setPregnancyCare(objectMapper.readValue(careRaw, new TypeReference<Map<String, Object>>() {}));
+                }
+            } catch (Exception ignored) {}
             dto.setHasChronicCondition(rs.getBoolean("has_chronic_condition"));
             dto.setChronicConditionType(rs.getString("chronic_condition_type"));
             dto.setFollowUpReason(rs.getString("follow_up_reason"));

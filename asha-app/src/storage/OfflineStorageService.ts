@@ -9,18 +9,10 @@ import {
   AnmSessionFolder,
   VisitLog,
   VisitStatus,
+  PregnancyCareRecord,
   OutboxItem,
   OutboxAction,
 } from '../types/storage';
-import {
-  SEED_FAMILIES,
-  SEED_MEMBERS,
-  SEED_FOLLOWUPS,
-  SEED_SURVEYS,
-  SEED_CHILD_VACCINATIONS,
-  SEED_MEETINGS,
-  SEED_ANM_SESSIONS,
-} from './seedData';
 import { generateUUID } from './uuid';
 import { calculateEdd, formatClinicalDate, parseAffirmative, parseClinicalDate, toIsoDate } from '../services/maternalMath';
 import {
@@ -114,48 +106,17 @@ class OfflineStorageServiceImpl {
       const initialized = await AsyncStorage.getItem(STORAGE_KEYS.INITIALIZED);
       this.isInitialized = true;
       if (!initialized) {
-        const isDemoWorker = currentWorkerPhone === '9876543210';
-        let initialFamilies = isDemoWorker ? SEED_FAMILIES : [];
-        let initialMembers = isDemoWorker ? SEED_MEMBERS : [];
-        let initialFollowups = isDemoWorker ? SEED_FOLLOWUPS : [];
-        let initialSurveys = isDemoWorker ? SEED_SURVEYS : [];
-        let initialVaccinations = isDemoWorker ? SEED_CHILD_VACCINATIONS : [];
-        let initialMeetings = isDemoWorker ? SEED_MEETINGS : [];
-        let initialAnmSessions = isDemoWorker ? SEED_ANM_SESSIONS : [];
-
-        // Graceful migration from legacy v5 for default demo worker
-        if (isDemoWorker) {
-          try {
-            const legacyFamilies = await AsyncStorage.getItem('@asha_families_v5');
-            if (legacyFamilies) initialFamilies = JSON.parse(legacyFamilies);
-            const legacyMembers = await AsyncStorage.getItem('@asha_members_v5');
-            if (legacyMembers) initialMembers = JSON.parse(legacyMembers);
-            const legacyFollowups = await AsyncStorage.getItem('@asha_followups_v5');
-            if (legacyFollowups) initialFollowups = JSON.parse(legacyFollowups);
-            const legacySurveys = await AsyncStorage.getItem('@asha_surveys_v5');
-            if (legacySurveys) initialSurveys = JSON.parse(legacySurveys);
-          } catch {}
-        }
-
         await Promise.all([
-          AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(initialFamilies)),
-          AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(initialMembers)),
-          AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(initialSurveys)),
-          AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(initialFollowups)),
-          AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(initialVaccinations)),
-          AsyncStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(initialMeetings)),
-          AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify(initialAnmSessions)),
+          AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify([])),
+          AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify([])),
           AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify([])),
           AsyncStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true'),
         ]);
-      } else {
-        if (currentWorkerPhone === '9876543210') {
-          // Ensure ANM sessions are initialized even if other keys exist
-          const existingSessions = await AsyncStorage.getItem(STORAGE_KEYS.ANM_SESSIONS);
-          if (!existingSessions) {
-            await AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify(SEED_ANM_SESSIONS));
-          }
-        }
       }
     } catch (error) {
       console.error('Failed to initialize local offline storage:', error);
@@ -163,22 +124,17 @@ class OfflineStorageServiceImpl {
   }
 
   // ----------------------------------------------------
-  // FAMILIES CRUD (Complete 24-Household 3x8 Grid)
+  // FAMILIES CRUD
   // ----------------------------------------------------
 
   async getFamilies(): Promise<FamilyUnit[]> {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.FAMILIES);
-      const parsed: FamilyUnit[] = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210' && parsed.length === 0) {
-        await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(SEED_FAMILIES));
-        return SEED_FAMILIES;
-      }
-      return parsed;
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading families from storage:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_FAMILIES : [];
+      return [];
     }
   }
 
@@ -295,29 +251,14 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.MEMBERS);
-      let members: FamilyMember[] = raw ? JSON.parse(raw) : [];
-
-      // Auto-heal / self-heal ONLY for demo test number 9876543210
-      if (currentWorkerPhone === '9876543210') {
-        const existingFamIds = new Set(members.map((m) => m.familyUnitId));
-        const missingSeedMembers = SEED_MEMBERS.filter((sm) => !existingFamIds.has(sm.familyUnitId));
-        if (missingSeedMembers.length > 0 || members.length < SEED_MEMBERS.length) {
-          const existingIds = new Set(members.map((m) => m.id));
-          const toAdd = SEED_MEMBERS.filter((sm) => !existingIds.has(sm.id));
-          if (toAdd.length > 0) {
-            members = [...members, ...toAdd];
-            await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
-          }
-        }
-      }
-
+      const members: FamilyMember[] = raw ? JSON.parse(raw) : [];
       if (familyUnitId) {
         return members.filter((m) => m.familyUnitId === familyUnitId);
       }
       return members;
     } catch (e) {
       console.error('Error reading members from storage:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_MEMBERS : [];
+      return [];
     }
   }
 
@@ -390,6 +331,39 @@ class OfflineStorageServiceImpl {
     });
   }
 
+  async updatePregnancyCare(
+    memberId: string,
+    patch: {
+      lmpDate?: string;
+      expectedDeliveryDate?: string;
+      isHrp?: boolean;
+      pregnancyCare?: PregnancyCareRecord;
+    }
+  ): Promise<FamilyMember | null> {
+    await this.initialize();
+    const members = await this.getMembers();
+    const idx = members.findIndex((m) => m.id === memberId);
+    if (idx < 0) return null;
+    const nowIso = new Date().toISOString();
+    const updated: FamilyMember = {
+      ...members[idx],
+      ...(patch.lmpDate !== undefined ? { lmpDate: patch.lmpDate } : {}),
+      ...(patch.expectedDeliveryDate !== undefined ? { expectedDeliveryDate: patch.expectedDeliveryDate } : {}),
+      ...(patch.isHrp !== undefined ? { isHrp: patch.isHrp } : {}),
+      ...(patch.pregnancyCare !== undefined
+        ? { pregnancyCare: { ...patch.pregnancyCare, updatedAt: nowIso } }
+        : {}),
+      updatedAt: nowIso,
+    };
+    members[idx] = updated;
+    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
+    if (updated.familyUnitId) {
+      await this.ensureFamilyAndMemberQueued(updated.familyUnitId);
+    }
+    await this.addToOutbox('ADD_MEMBER', updated);
+    return updated;
+  }
+
   // ----------------------------------------------------
   // SURVEY RESPONSES
   // ----------------------------------------------------
@@ -398,15 +372,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.SURVEYS);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210' && parsed.length === 0) {
-        await AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(SEED_SURVEYS));
-        return SEED_SURVEYS;
-      }
-      return parsed;
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading surveys from storage:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_SURVEYS : [];
+      return [];
     }
   }
 
@@ -989,15 +958,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.VACCINATIONS);
-      const parsed: ChildVaccinationRecord[] = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210' && parsed.length === 0) {
-        await AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(SEED_CHILD_VACCINATIONS));
-        return SEED_CHILD_VACCINATIONS;
-      }
-      return parsed;
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading vaccinations:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_CHILD_VACCINATIONS : [];
+      return [];
     }
   }
 
@@ -1077,15 +1041,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.MEETINGS);
-      const parsed: AshaMeetingRecord[] = raw ? JSON.parse(raw) : [];
-      if (currentWorkerPhone === '9876543210' && parsed.length === 0) {
-        await AsyncStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(SEED_MEETINGS));
-        return SEED_MEETINGS;
-      }
-      return parsed;
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading meetings:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_MEETINGS : [];
+      return [];
     }
   }
 
@@ -1203,11 +1162,15 @@ class OfflineStorageServiceImpl {
       }
     }
 
-    if (input.visitStatus === 'Completed' && input.followUpId && !input.followUpId.startsWith(CHO_SECTOR_PREFIX)) {
-      const followUps = await this.getFollowUps();
-      const target = followUps.find((t) => t.id === input.followUpId);
-      if (target && !target.isCompleted) {
-        await this.toggleFollowUp(target.id);
+    if (input.visitStatus === 'Completed' && input.followUpId) {
+      if (input.followUpId.startsWith(CHO_SECTOR_PREFIX)) {
+        await this.approveReferralByCho(input.followUpId);
+      } else {
+        const followUps = await this.getFollowUps();
+        const target = followUps.find((t) => t.id === input.followUpId);
+        if (target && !target.isCompleted) {
+          await this.toggleFollowUp(target.id);
+        }
       }
     }
 
@@ -1313,13 +1276,10 @@ class OfflineStorageServiceImpl {
     await this.initialize();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.ANM_SESSIONS);
-      if (raw) {
-        return JSON.parse(raw);
-      }
-      return currentWorkerPhone === '9876543210' ? SEED_ANM_SESSIONS : [];
+      return raw ? JSON.parse(raw) : [];
     } catch (e) {
       console.error('Error reading ANM sessions from storage:', e);
-      return currentWorkerPhone === '9876543210' ? SEED_ANM_SESSIONS : [];
+      return [];
     }
   }
 
@@ -1502,6 +1462,11 @@ class OfflineStorageServiceImpl {
         wing: remFam.wing ? String(remFam.wing) : undefined,
         floor: remFam.floor ? String(remFam.floor) : undefined,
         flatUnitNumber: remFam.flatUnitNumber ? String(remFam.flatUnitNumber) : undefined,
+        toiletType: remFam.toiletType || undefined,
+        waterSource: remFam.waterSource || undefined,
+        bplCard: remFam.bplCard != null ? Boolean(remFam.bplCard) : undefined,
+        rationCardType: remFam.rationCardType || undefined,
+        rationCardNumber: remFam.rationCardNumber || undefined,
         visitIntervalDays: intervalDays,
         nextVisitDate: remFam.nextVisitDate || '',
         lastVisitedAt: remFam.lastVisitedAt || null,
@@ -1560,6 +1525,11 @@ class OfflineStorageServiceImpl {
             wing: resolveAddressField(remFam, 'wing', local.wing, false),
             floor: resolveAddressField(remFam, 'floor', local.floor, false),
             flatUnitNumber: resolveAddressField(remFam, 'flatUnitNumber', local.flatUnitNumber, false),
+            toiletType: remFam.toiletType ?? local.toiletType,
+            waterSource: remFam.waterSource ?? local.waterSource,
+            bplCard: remFam.bplCard != null ? Boolean(remFam.bplCard) : local.bplCard,
+            rationCardType: remFam.rationCardType ?? local.rationCardType,
+            rationCardNumber: remFam.rationCardNumber ?? local.rationCardNumber,
           };
         }
       } else {
@@ -1606,7 +1576,9 @@ class OfflineStorageServiceImpl {
         isAbhaLinked: Boolean(remMem.isAbhaLinked),
         isPregnant: Boolean(remMem.isPregnant),
         expectedDeliveryDate: remMem.expectedDeliveryDate ? String(remMem.expectedDeliveryDate) : undefined,
+        lmpDate: remMem.lmpDate ? String(remMem.lmpDate) : undefined,
         isHrp: Boolean(remMem.isHrp),
+        pregnancyCare: remMem.pregnancyCare && typeof remMem.pregnancyCare === 'object' ? remMem.pregnancyCare : undefined,
         hasChronicCondition: Boolean(remMem.hasChronicCondition),
         chronicConditionType: remMem.chronicConditionType || '',
         isChild: Boolean((remMem.age != null && remMem.age <= 5)),
@@ -1643,7 +1615,9 @@ class OfflineStorageServiceImpl {
             isAbhaLinked: remMem.isAbhaLinked != null ? Boolean(remMem.isAbhaLinked) : local.isAbhaLinked,
             isPregnant: remMem.isPregnant != null ? Boolean(remMem.isPregnant) : local.isPregnant,
             expectedDeliveryDate: mappedMember.expectedDeliveryDate ?? local.expectedDeliveryDate,
+            lmpDate: mappedMember.lmpDate ?? local.lmpDate,
             isHrp: remMem.isHrp != null ? Boolean(remMem.isHrp) : local.isHrp,
+            pregnancyCare: mappedMember.pregnancyCare ?? local.pregnancyCare,
             hasChronicCondition: remMem.hasChronicCondition != null ? Boolean(remMem.hasChronicCondition) : local.hasChronicCondition,
             chronicConditionType: mappedMember.chronicConditionType || local.chronicConditionType,
             followUpReason: mappedMember.followUpReason || local.followUpReason,

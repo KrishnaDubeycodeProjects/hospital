@@ -228,6 +228,16 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           wing: p.wing ?? '',
           floor: p.floor ?? '',
           flatUnitNumber: p.flatUnitNumber ?? '',
+          toiletType: p.toiletType ?? '',
+          waterSource: p.waterSource ?? '',
+          rationCardType: p.rationCardType ?? '',
+          rationCardNumber: p.rationCardNumber ?? '',
+          bplCard:
+            p.bplCard != null
+              ? Boolean(p.bplCard)
+              : p.rationCardType
+              ? p.rationCardType === 'BPL' || p.rationCardType === 'AAY'
+              : null,
           sequentialNumber: p.sequentialNumber ?? null,
           visitIntervalDays: days,
           nextVisitDate:
@@ -252,6 +262,9 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           phone: p.phone || null,
           isPregnant: parseAffirmative(p.isPregnant),
           expectedDeliveryDate: toIsoDate(p.expectedDeliveryDate),
+          lmpDate: toIsoDate(p.lmpDate),
+          isHrp: p.isHrp != null ? parseAffirmative(p.isHrp) : null,
+          pregnancyCare: p.pregnancyCare || null,
           hasChronicCondition: parseAffirmative(p.hasChronicCondition),
           chronicConditionType: p.chronicConditionType || null,
         });

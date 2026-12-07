@@ -106,15 +106,21 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
   const { language, localeCode, ttsEnabled } = useLanguage();
   const { updateChildVaccine } = useOfflineData();
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [localVaccines, setLocalVaccines] = useState<Record<string, 'Given' | 'Due' | 'Not Given'>>({});
   const tr = useTr();
   const isMr = language === 'mr';
   const ageLabel = (grp: VaccineGroup) => (isMr ? grp.ageLabelMr : grp.ageLabelEn);
 
   useEffect(() => () => SpeechEngine.stop(), []);
 
+  useEffect(() => {
+    if (!visible || !childRecord) return;
+    setLocalVaccines({ ...(childRecord.vaccines || {}) });
+  }, [visible, childRecord?.childMemberId, childRecord?.vaccines]);
+
   if (!childRecord) return null;
 
-  const currentVaccines = childRecord.vaccines || {};
+  const currentVaccines = localVaccines;
 
   const handleSpeakOverview = () => {
     if (isSpeaking) {
@@ -151,14 +157,15 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
       );
     };
 
-    const handleToggleStatus = async (vaccineCode: string) => {
+    const handleToggleStatus = (vaccineCode: string) => {
       const currentStatus = currentVaccines[vaccineCode] || 'Not Given';
       let nextStatus: 'Given' | 'Due' | 'Not Given' = 'Given';
       if (currentStatus === 'Given') nextStatus = 'Due';
       else if (currentStatus === 'Due') nextStatus = 'Not Given';
       else nextStatus = 'Given';
 
-      await updateChildVaccine(childRecord.childMemberId, vaccineCode, nextStatus, {
+      setLocalVaccines((prev) => ({ ...prev, [vaccineCode]: nextStatus }));
+      updateChildVaccine(childRecord.childMemberId, vaccineCode, nextStatus, {
         familyUnitId: childRecord.familyUnitId,
         childName: childRecord.childName,
         fatherName: childRecord.fatherName,
@@ -166,7 +173,7 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
         dob: childRecord.dob,
         ageMonths: childRecord.ageMonths,
         phone: childRecord.phone,
-      });
+      }).catch(() => {});
     };
 
     return (

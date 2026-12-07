@@ -10,8 +10,6 @@ import {
   Square,
   CircleCheck,
   CalendarClock,
-  ChevronDown,
-  ChevronUp,
   AlertTriangle,
   Building2,
   Mic,
@@ -43,7 +41,6 @@ export const BroadcastInbox: React.FC<{ refreshKey?: unknown; onLoaded?: (rows: 
   const locale = language === 'mr' ? 'mr-IN' : 'en-IN';
   const [rows, setRows] = useState<Broadcast[]>([]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
-  const [showDone, setShowDone] = useState(false);
   const [speakingId, setSpeakingId] = useState<number | null>(null);
   const [audioPlayingId, setAudioPlayingId] = useState<number | null>(null);
   const speakToken = useRef(0);
@@ -155,10 +152,8 @@ export const BroadcastInbox: React.FC<{ refreshKey?: unknown; onLoaded?: (rows: 
     BroadcastApi.acknowledge(b.id, true).catch(() => {});
   };
 
-  if (rows.length === 0) return null;
-
   const open = rows.filter((b) => !b.doneAt);
-  const done = rows.filter((b) => b.doneAt);
+  if (open.length === 0) return null;
   const unread = open.filter((b) => !b.readAt).length;
 
   const renderCard = (b: Broadcast) => {
@@ -250,24 +245,6 @@ export const BroadcastInbox: React.FC<{ refreshKey?: unknown; onLoaded?: (rows: 
       </View>
 
       {open.map(renderCard)}
-
-      {done.length > 0 ? (
-        <Pressable
-          onPress={() => setShowDone((v) => !v)}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.doneToggle, pressed && { opacity: 0.7 }]}
-        >
-          <Text style={[text.label, { color: color.muted }]}>
-            {tr('Completed', 'पूर्ण झालेले')} ({done.length})
-          </Text>
-          {showDone ? (
-            <ChevronUp size={18} color={color.muted} strokeWidth={2} />
-          ) : (
-            <ChevronDown size={18} color={color.muted} strokeWidth={2} />
-          )}
-        </Pressable>
-      ) : null}
-      {showDone ? done.map(renderCard) : null}
     </View>
   );
 };

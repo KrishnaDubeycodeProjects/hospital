@@ -163,8 +163,8 @@ export const StartingAnimation: React.FC<StartingAnimationProps> = ({
 
         {/* Brand Titles & Indian Flag NHM Line */}
         <Animated.View style={[styles.textContainer, { opacity: contentFadeAnim }]}>
-          <Text style={styles.appTitle}>{tr('Aarogya Flow', 'आरोग्य फ्लो')}</Text>
-          {language !== 'en' ? <Text style={styles.appTitleEn}>Aarogya Flow</Text> : null}
+          <Text style={styles.appTitle}>{tr('AarogyaFlow', 'आरोग्यफ्लो')}</Text>
+          {language !== 'en' ? <Text style={styles.appTitleEn}>AarogyaFlow</Text> : null}
 
           <View style={styles.badgeRow}>
             <View style={styles.nhmBadge}>

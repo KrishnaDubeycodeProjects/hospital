@@ -273,4 +273,47 @@ class SyncServiceContractTest {
         SyncDownloadResponse dl = service.download("9876543210", null);
         assertEquals("2026-12-07T11:30:00Z", dl.getServerTimestamp());
     }
+
+    @Test
+    void upsertFamilyAndMemberPersistSanitationRationAndPregnancyCareAndFollowUpFallsBackWithoutMember() {
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_units"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(501);
+        SyncUploadRequest famReq = new SyncUploadRequest();
+        famReq.setFamilies(List.of(Map.of(
+                "outboxId", "ob-fam-1",
+                "clientUuid", "fam-san-uuid",
+                "headName", "Kamble",
+                "houseNumber", "77",
+                "toiletType", "Septic Tank",
+                "waterSource", "Tap Water",
+                "rationCardType", "AAY",
+                "rationCardNumber", "MH-99")));
+        SyncRecordResult fr = results(service.upload("9876543210", famReq)).get(0);
+        assertEquals(SyncRecordResult.ACCEPTED, fr.status());
+        assertEquals(501, fr.serverId());
+
+        ArgumentCaptor<SqlParameterSource> famParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc).queryForObject(contains("toilet_type, water_source, bpl_card, ration_card_type, ration_card_number"),
+                famParams.capture(), eq(Integer.class));
+        MapSqlParameterSource fp = (MapSqlParameterSource) famParams.getValue();
+        assertEquals("Septic Tank", fp.getValue("toiletType"));
+        assertEquals("Tap Water", fp.getValue("waterSource"));
+        assertEquals("AAY", fp.getValue("rationCardType"));
+        assertEquals(Boolean.TRUE, fp.getValue("bplCard"));
+
+        // Follow-up task for a family with no resolved member falls back instead of rejecting MEMBER_NOT_FOUND
+        when(jdbc.query(contains("WHERE client_uuid = :uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(501));
+        when(jdbc.query(contains("INSERT INTO clinicqueue.follow_up_tasks"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(801));
+        SyncUploadRequest flwReq = new SyncUploadRequest();
+        flwReq.setFollowUps(List.of(Map.of(
+                "outboxId", "ob-flw-nomem",
+                "offlineId", "flw-nomem-1",
+                "familyClientUuid", "fam-san-uuid",
+                "status", "COMPLETED")));
+        SyncRecordResult flr = results(service.upload("9876543210", flwReq)).get(0);
+        assertEquals(SyncRecordResult.ACCEPTED, flr.status());
+        assertEquals(801, flr.serverId());
+    }
 }

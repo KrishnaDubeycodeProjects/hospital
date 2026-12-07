@@ -134,7 +134,7 @@ export const LoginScreen: React.FC = () => {
           <View style={styles.logoSquircle}>
             <Image source={logoSource} style={styles.logo} resizeMode="contain" />
           </View>
-          <Text style={text.title}>{tr('Aarogya Flow', 'आरोग्य फ्लो')}</Text>
+          <Text style={text.title}>{tr('AarogyaFlow', 'आरोग्यफ्लो')}</Text>
           <Text style={text.caption}>{tr('ASHA • ANM • CHO', 'आशा • एएनएम • सीएचओ')}</Text>
         </View>
 

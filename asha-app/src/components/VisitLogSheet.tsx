@@ -132,7 +132,7 @@ export const VisitLogSheet: React.FC<{
     <Sheet
       visible={!!target}
       onClose={handleClose}
-      title={tr('Log field visit', 'भेट नोंदवा')}
+      title={tr('Record visit', 'भेटीची नोंद')}
       closeLabel={tr('Close', 'बंद करा')}
     >
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
