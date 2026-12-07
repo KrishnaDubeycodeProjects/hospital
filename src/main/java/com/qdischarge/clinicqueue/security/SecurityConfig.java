@@ -109,6 +109,8 @@ public class SecurityConfig {
                         // doctor JWT yet -- everything else a doctor does needs the token that returns.
                         .requestMatchers(HttpMethod.POST, "/api/doctors/register", "/api/doctors/login").permitAll()
                         .requestMatchers("/api/doctors/**").hasRole("DOCTOR")
+                        // Blood Connect donor registration and contact requests are bound to the PATIENT JWT subject.
+                        .requestMatchers("/api/blood-connect/**").hasRole("PATIENT")
                         // Patient self-service requires PATIENT token
                         // Doctor QR access codes are looked up/claimed by code, not phone.
                         .requestMatchers("/api/patients/public/access/**").permitAll()

@@ -50,6 +50,7 @@ export default function AppHeader({
     { to: '/find-hospital', label: headerCopy.bookToken, id: 'hospitals' },
     { to: '/track', label: headerCopy.myToken, id: 'track' },
     { to: patient ? '/patient' : '/login/patient', label: headerCopy.myRecords, id: 'patient' },
+    { to: '/blood-connect', label: headerCopy.bloodConnect || 'Blood Connect', id: 'blood-connect' },
   ];
 
   return (

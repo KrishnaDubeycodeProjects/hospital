@@ -10,6 +10,7 @@ import Login from './pages/Login';
 import Book from './pages/Book';
 import SelectPatient from './pages/SelectPatient';
 import FindHospital from './pages/FindHospital';
+import BloodConnect from './pages/BloodConnect';
 import Track from './pages/Track';
 import TokenDetail from './pages/TokenDetail';
 
@@ -47,6 +48,7 @@ export default function App() {
               <Route path="/book" element={<Book />} />
               <Route path="/select-patient" element={<SelectPatient />} />
               <Route path="/find-hospital" element={<FindHospital />} />
+              <Route path="/blood-connect" element={<BloodConnect />} />
               <Route path="/hospitals" element={<FindHospital />} />
               <Route path="/hospital" element={<FindHospital />} />
               <Route path="/hospital-view" element={<FindHospital />} />
