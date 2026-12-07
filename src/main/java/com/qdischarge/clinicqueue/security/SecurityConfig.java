@@ -101,8 +101,8 @@ public class SecurityConfig {
                         // Staff admin login
                         .requestMatchers(HttpMethod.POST, "/api/queue/login").permitAll()
                         // Public queue display & booking queries
-                        .requestMatchers(HttpMethod.GET, "/api/queue", "/api/queue/current", "/api/queue/position/**", "/api/queue/token/**", "/api/queue/travel-range", "/api/queue/frozen", "/api/queue/qr/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/queue", "/api/queue/*/location").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/queue", "/api/queue/current", "/api/queue/position/**", "/api/queue/token/**", "/api/queue/travel-range", "/api/queue/frozen", "/api/queue/qr/**", "/api/queue/timing-tick").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/queue", "/api/queue/*/location", "/api/queue/timing-tick").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/hospitals", "/api/hospitals/*", "/api/hospitals/*/departments", "/api/hospitals/*/time-slots").permitAll()
                         .requestMatchers("/api/location/**").permitAll()
                         // Doctor registration/login prove identity via OTP (see OtpController), not a

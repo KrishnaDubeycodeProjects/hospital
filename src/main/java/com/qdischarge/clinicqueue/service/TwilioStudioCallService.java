@@ -17,6 +17,7 @@ import org.springframework.web.client.RestTemplate;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 
@@ -149,25 +150,109 @@ public class TwilioStudioCallService {
             String url = "https://api.twilio.com/2010-04-01/Accounts/%s/Calls.json"
                     .formatted(appProperties.getTwilioAccountSid());
 
-            MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
-            body.add("To", e164ToPhone);
-            body.add("From", appProperties.getTwilioCallerNumber());
             String twiml = buildTwiml(message, lang);
+            // Twilio Trial accounts reject the inline `Twiml` parameter on Calls.json (code 0),
+            // so pass the encoded TwiML via `Url` (twimlets.com/echo) which works on both Trial and paid accounts.
             String twimletUrl = "https://twimlets.com/echo?Twiml=" + URLEncoder.encode(twiml, StandardCharsets.UTF_8);
-            body.add("Url", twimletUrl);
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
             headers.setBasicAuth(appProperties.getTwilioAccountSid(), appProperties.getTwilioAuthToken());
 
-            ResponseEntity<Map> resp = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), Map.class);
-            log.info("📞 Twilio voice call placed successfully to {} (status: {}, sid: {})",
-                    e164ToPhone, resp.getStatusCode(), resp.getBody() != null ? resp.getBody().get("sid") : "n/a");
-        } catch (RestClientException e) {
-            log.error("❌ Twilio Call error for {}: {}", e164ToPhone, extractError(e));
+            List<String> candidates = parseCallerNumbers(appProperties.getTwilioCallerNumber());
+            RestClientException lastError = null;
+            for (int i = 0; i < candidates.size(); i++) {
+                String fromNumber = candidates.get(i);
+                try {
+                    dispatchCall(url, e164ToPhone, fromNumber, twimletUrl, twiml.length(), headers);
+                    return;
+                } catch (RestClientException e) {
+                    lastError = e;
+                    String detail = extractError(e);
+                    if (!detail.contains("573003")) {
+                        log.error("❌ Twilio Call error for {} (from={}): {}", e164ToPhone, fromNumber, detail);
+                        return;
+                    }
+                    log.warn("⚠️ Twilio Trial caller {} not assigned to {} (573003); discovering assigned Trial caller.",
+                            fromNumber, e164ToPhone);
+                    // On Trial accounts with multiple sandbox caller numbers, discover any paired `from` in Twilio call logs
+                    if (i == candidates.size() - 1) {
+                        for (String discovered : discoverTrialCallersForRecipient(e164ToPhone, headers)) {
+                            if (!candidates.contains(discovered)) {
+                                candidates.add(discovered);
+                            }
+                        }
+                    }
+                }
+            }
+            if (lastError != null) {
+                log.error("❌ Twilio Call error for {} after trying {} caller(s): {}",
+                        e164ToPhone, candidates.size(), extractError(lastError));
+            }
         } catch (Exception e) {
             log.error("❌ Could not trigger Twilio call for {}: {}", e164ToPhone, e.getMessage());
         }
+    }
+
+    private void dispatchCall(String url, String e164ToPhone, String fromNumber,
+                              String twimletUrl, int twimlLength, HttpHeaders headers) {
+        MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
+        body.add("To", e164ToPhone);
+        body.add("From", fromNumber);
+        body.add("Url", twimletUrl);
+
+        log.info("📞 Dispatching Twilio voice call to {} from {} (twimlChars={})",
+                e164ToPhone, fromNumber, twimlLength);
+        ResponseEntity<Map> resp = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), Map.class);
+        Object sid = resp.getBody() != null ? resp.getBody().get("sid") : "n/a";
+        Object callStatus = resp.getBody() != null ? resp.getBody().get("status") : "n/a";
+        log.info("📞 Twilio voice call placed successfully to {} from {} (http: {}, callStatus: {}, sid: {})",
+                e164ToPhone, fromNumber, resp.getStatusCode(), callStatus, sid);
+    }
+
+    private List<String> parseCallerNumbers(String configured) {
+        List<String> list = new java.util.ArrayList<>();
+        if (configured == null) {
+            return list;
+        }
+        for (String part : configured.split(",")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty() && !list.contains(trimmed)) {
+                list.add(trimmed);
+            }
+        }
+        return list;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> discoverTrialCallersForRecipient(String e164ToPhone, HttpHeaders headers) {
+        java.util.LinkedHashSet<String> found = new java.util.LinkedHashSet<>();
+        String baseUrl = "https://api.twilio.com/2010-04-01/Accounts/%s/Calls.json"
+                .formatted(appProperties.getTwilioAccountSid());
+        String[] queries = {
+                baseUrl + "?To=" + URLEncoder.encode(e164ToPhone, StandardCharsets.UTF_8) + "&PageSize=5",
+                baseUrl + "?PageSize=15"
+        };
+        for (String queryUrl : queries) {
+            try {
+                ResponseEntity<Map> resp = restTemplate.exchange(
+                        queryUrl, org.springframework.http.HttpMethod.GET, new HttpEntity<>(headers), Map.class);
+                Object callsObj = resp.getBody() != null ? resp.getBody().get("calls") : null;
+                if (callsObj instanceof List<?> calls) {
+                    for (Object item : calls) {
+                        if (item instanceof Map<?, ?> call) {
+                            Object fromVal = call.get("from");
+                            if (fromVal instanceof String s && !s.isBlank()) {
+                                found.add(s.trim());
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("Could not query Twilio Calls.json for trial caller discovery: {}", ex.getMessage());
+            }
+        }
+        return new java.util.ArrayList<>(found);
     }
 
     /**

@@ -2,6 +2,7 @@ package com.qdischarge.clinicqueue.controller;
 
 import com.qdischarge.clinicqueue.catalog.MedicalCategory;
 import com.qdischarge.clinicqueue.service.CounterAssignmentService;
+import com.qdischarge.clinicqueue.service.QueueManagerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -26,6 +27,7 @@ import java.util.Map;
 public class CounterController {
 
     private final CounterAssignmentService counterAssignmentService;
+    private final QueueManagerService queueManagerService;
 
     @GetMapping
     public ResponseEntity<Map<String, Object>> board(@RequestParam int hospitalId, @RequestParam String category) {
@@ -33,6 +35,7 @@ public class CounterController {
         if (canonical == null) {
             return ResponseEntity.badRequest().body(msg("Unknown category: \"" + category + "\"."));
         }
+        queueManagerService.runTreatmentTimingTickIfDue();
         return ResponseEntity.ok(ok(counterAssignmentService.getBoard(hospitalId, canonical)));
     }
 
@@ -43,7 +46,9 @@ public class CounterController {
         if (canonical == null) {
             return ResponseEntity.badRequest().body(msg("Unknown category: \"" + category + "\"."));
         }
-        return ResponseEntity.ok(ok(counterAssignmentService.completeAtCounter(hospitalId, canonical, counterId)));
+        CounterAssignmentService.CounterBoard result = counterAssignmentService.completeAtCounter(hospitalId, canonical, counterId);
+        queueManagerService.runTreatmentTimingTick();
+        return ResponseEntity.ok(ok(result));
     }
 
     @PostMapping("/{counterId}/miss")
@@ -53,7 +58,9 @@ public class CounterController {
         if (canonical == null) {
             return ResponseEntity.badRequest().body(msg("Unknown category: \"" + category + "\"."));
         }
-        return ResponseEntity.ok(ok(counterAssignmentService.missAtCounter(hospitalId, canonical, counterId)));
+        CounterAssignmentService.CounterBoard result = counterAssignmentService.missAtCounter(hospitalId, canonical, counterId);
+        queueManagerService.runTreatmentTimingTick();
+        return ResponseEntity.ok(ok(result));
     }
 
     private String canonicalOrNull(String category) {

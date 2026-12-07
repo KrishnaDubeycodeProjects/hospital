@@ -66,6 +66,7 @@ public class QueueController {
     public ResponseEntity<Map<String, Object>> getQueue(@RequestParam(required = false) Integer hospitalId,
                                                           @RequestParam(required = false) String category) {
         try {
+            queueManagerService.runTreatmentTimingTickIfDue();
             QueueData data = queueManagerService.getQueue(hospitalId, category);
             return ResponseEntity.ok(ok(data));
         } catch (Exception e) {
@@ -77,6 +78,7 @@ public class QueueController {
     public ResponseEntity<Map<String, Object>> current(@RequestParam(required = false) Integer hospitalId,
                                                          @RequestParam(required = false) String category) {
         try {
+            queueManagerService.runTreatmentTimingTickIfDue();
             return ResponseEntity.ok(ok(queueManagerService.getCurrentServingToken(hospitalId, category)));
         } catch (Exception e) {
             return ResponseEntity.status(500).body(err(e));
@@ -92,6 +94,7 @@ public class QueueController {
             return ResponseEntity.badRequest().body(msg("Phone number is required"));
         }
         try {
+            queueManagerService.runTreatmentTimingTickIfDue();
             TokenDto data = queueManagerService.getPatientPosition(effectivePhone);
             if (data == null) {
                 TokenDto active = queueManagerService.getActiveToken(effectivePhone);
@@ -226,6 +229,7 @@ public class QueueController {
     public ResponseEntity<Map<String, Object>> noShow(@PathVariable int id) {
         try {
             TokenDto token = queueManagerService.pushBackNoShow(id);
+            queueManagerService.runTreatmentTimingTick();
             return ResponseEntity.ok(ok(token));
         } catch (IllegalStateException e) {
             return ResponseEntity.badRequest().body(msg(e.getMessage()));
@@ -241,6 +245,7 @@ public class QueueController {
     @GetMapping("/anomaly-control")
     public ResponseEntity<Map<String, Object>> anomalyControlQueue(@RequestParam(required = false) Integer hospitalId,
                                                                      @RequestParam(required = false) String category) {
+        queueManagerService.runTreatmentTimingTickIfDue();
         return ResponseEntity.ok(ok(queueManagerService.getAnomalyControlQueue(hospitalId, category)));
     }
 
@@ -248,6 +253,7 @@ public class QueueController {
     @GetMapping("/reserved")
     public ResponseEntity<Map<String, Object>> reservedQueue(@RequestParam(required = false) Integer hospitalId,
                                                              @RequestParam(required = false) String category) {
+        queueManagerService.runTreatmentTimingTickIfDue();
         return ResponseEntity.ok(ok(queueManagerService.getReservedQueue(hospitalId, category)));
     }
 
@@ -356,6 +362,7 @@ public class QueueController {
         if (result == null) {
             return ResponseEntity.status(404).body(msg("Token #" + targetId + " not found in database."));
         }
+        queueManagerService.runTreatmentTimingTick();
 
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
@@ -377,7 +384,14 @@ public class QueueController {
         if (result == null) {
             return ResponseEntity.status(404).body(msg("Token not found."));
         }
+        queueManagerService.runTreatmentTimingTick();
         return ResponseEntity.ok(ok(result));
+    }
+
+    @RequestMapping(value = "/timing-tick", method = {RequestMethod.GET, RequestMethod.POST})
+    public ResponseEntity<Map<String, Object>> triggerTimingTick() {
+        queueManagerService.runTreatmentTimingTick();
+        return ResponseEntity.ok(ok(Map.of("ticked", true, "timestampMs", System.currentTimeMillis())));
     }
 
     // ---- response helpers ----

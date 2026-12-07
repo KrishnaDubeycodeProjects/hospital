@@ -73,6 +73,8 @@ public class QueueManagerService {
     private final WhatsAppService whatsAppService;
     private final JwtService jwtService;
     private final FamilyUnitService familyUnitService;
+    /** Cooldown guard for opportunistic timing ticks triggered by HTTP traffic (e.g. AWS Lambda). */
+    private final java.util.concurrent.atomic.AtomicLong lastTimingTickMs = new java.util.concurrent.atomic.AtomicLong(0L);
 
     private static final RowMapper<TokenDto> TOKEN_ROW_MAPPER = new BeanPropertyRowMapper<>(TokenDto.class);
     private static final RowMapper<TokenHistoryDto> TOKEN_HISTORY_ROW_MAPPER = new BeanPropertyRowMapper<>(TokenHistoryDto.class);
@@ -799,7 +801,9 @@ public class QueueManagerService {
         }
 
         TokenDto booked = getTokenDetails(String.valueOf(tokenId));
-        triggerBookingCall(booked, hospital);
+        if (booked == null || booked.getNotifiedReadyAt() == null) {
+            triggerBookingCall(booked, hospital);
+        }
         return booked;
     }
 
@@ -987,12 +991,17 @@ public class QueueManagerService {
             renumberQueuePositions(resolvedHospitalId, canonicalCategory);
             unfreezeEligibleTokens(resolvedHospitalId, canonicalCategory);
             evaluateNotifyTriggers();
+            TokenDto refreshedAfterTriggers = createdToken != null && createdToken.getId() != null
+                    ? getRaw(createdToken.getId()) : null;
+            if (refreshedAfterTriggers != null) {
+                createdToken = refreshedAfterTriggers;
+            }
             if (hospital != null) {
                 sendWaitingBookedNotification(createdToken, hospital);
             }
         }
 
-        if (hospital != null) {
+        if (hospital != null && (createdToken == null || createdToken.getNotifiedReadyAt() == null)) {
             triggerBookingCall(createdToken, hospital);
         }
 
@@ -1138,7 +1147,32 @@ public class QueueManagerService {
     // -----------------------------------------------------------------
 
     /** One scheduler tick: unfreeze eligible tokens, fire due "go now" triggers, resolve expired anomaly windows. */
+    /**
+     * Cooldown-throttled wrapper around {@link #runTreatmentTimingTick()} so stateless
+     * serverless deployments (like AWS Lambda where @Scheduled timers freeze between requests)
+     * still evaluate travel-time call triggers, frozen-token promotions, and expired buffers
+     * on regular queue/counter traffic without overloading the database.
+     */
+    public boolean runTreatmentTimingTickIfDue() {
+        long now = System.currentTimeMillis();
+        long prev = lastTimingTickMs.get();
+        if (now - prev < 10_000L) {
+            return false;
+        }
+        if (!lastTimingTickMs.compareAndSet(prev, now)) {
+            return false;
+        }
+        try {
+            runTreatmentTimingTick();
+            return true;
+        } catch (Exception e) {
+            log.warn("Opportunistic treatment timing tick failed: {}", e.getMessage());
+            return false;
+        }
+    }
+
     public void runTreatmentTimingTick() {
+        lastTimingTickMs.set(System.currentTimeMillis());
         try {
             unfreezeEligibleTokens();
         } catch (Exception e) {

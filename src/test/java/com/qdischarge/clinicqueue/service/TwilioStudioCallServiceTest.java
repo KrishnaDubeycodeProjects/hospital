@@ -57,8 +57,10 @@ class TwilioStudioCallServiceTest {
         assertEquals("+15005550006", body.getFirst("From"));
         String callUrl = body.getFirst("Url");
         assertNotNull(callUrl);
+        assertTrue(callUrl.startsWith("https://twimlets.com/echo?Twiml="), "Unexpected Url: " + callUrl);
         assertTrue(callUrl.contains("BC-REQ-15"), "Unexpected Url: " + callUrl);
         assertTrue(callUrl.contains("Ramesh"), "Unexpected Url: " + callUrl);
+        assertNull(body.getFirst("Twiml"));
     }
 
     @Test
@@ -74,7 +76,9 @@ class TwilioStudioCallServiceTest {
         assertNotNull(body);
         assertEquals("+919324527833", body.getFirst("To"));
         assertEquals("+15005550006", body.getFirst("From"));
-        assertTrue(body.getFirst("Url").contains("Your+turn+has+arrived"));
+        String callUrl = body.getFirst("Url");
+        assertNotNull(callUrl);
+        assertTrue(callUrl.contains("Your+turn+has+arrived"), "Unexpected Url: " + callUrl);
     }
 
     @Test
@@ -90,6 +94,47 @@ class TwilioStudioCallServiceTest {
         assertNotNull(body);
         assertEquals("+919324527833", body.getFirst("To"));
         assertEquals("+15005550006", body.getFirst("From"));
-        assertTrue(body.getFirst("Url").contains("Counter+2"));
+        String callUrl = body.getFirst("Url");
+        assertNotNull(callUrl);
+        assertTrue(callUrl.contains("Counter+2"), "Unexpected Url: " + callUrl);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void triggerHeadToHospitalCallUsesHindiVoiceLanguageTag() {
+        service.triggerHeadToHospitalCall("9324527833", "Sunita", "AF-GM03", "General Medicine", "City Care", 12, Lang.HI);
+
+        ArgumentCaptor<HttpEntity<MultiValueMap<String, String>>> entityCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).postForEntity(contains("/Accounts/TEST_TWILIO_ACCOUNT_SID/Calls.json"),
+                entityCaptor.capture(), eq(Map.class));
+
+        MultiValueMap<String, String> body = entityCaptor.getValue().getBody();
+        assertNotNull(body);
+        String callUrl = body.getFirst("Url");
+        assertNotNull(callUrl);
+        assertTrue(callUrl.contains("hi-IN"), "Unexpected Url: " + callUrl);
+        assertTrue(callUrl.contains("GM03"), "Unexpected Url: " + callUrl);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retriesWithConfiguredFallbackCallerOnTrial573003Error() {
+        props.setTwilioCallerNumber("+17372508034,+17372212163");
+        when(restTemplate.postForEntity(anyString(), any(), eq(Map.class)))
+                .thenThrow(new org.springframework.web.client.HttpClientErrorException(
+                        org.springframework.http.HttpStatus.FORBIDDEN,
+                        "Forbidden",
+                        "{\"code\":573003,\"message\":\"The 'from' number isn't assigned to this verified voice recipient.\"}".getBytes(),
+                        null))
+                .thenReturn(ResponseEntity.ok(Map.of("sid", "CAfallback123", "status", "queued")));
+
+        service.triggerTurnArrivedCall("8850934544", "Krishana", "AF-GM05", "General Medicine", "City Care", 5, Lang.EN);
+
+        ArgumentCaptor<HttpEntity<MultiValueMap<String, String>>> entityCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate, times(2)).postForEntity(
+                contains("/Accounts/TEST_TWILIO_ACCOUNT_SID/Calls.json"), entityCaptor.capture(), eq(Map.class));
+        assertEquals("+17372508034", entityCaptor.getAllValues().get(0).getBody().getFirst("From"));
+        assertEquals("+17372212163", entityCaptor.getAllValues().get(1).getBody().getFirst("From"));
+        assertEquals("+918850934544", entityCaptor.getAllValues().get(1).getBody().getFirst("To"));
     }
 }
