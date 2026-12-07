@@ -18,7 +18,7 @@ import { AppBar, Screen, Card, Button, IconButton, Field, StatusPill, useTr, col
 import { SpeechEngine } from '../voice/speechEngine';
 import { Dictation } from '../voice/dictation';
 import { emitVoiceNotice, getTtsDisabledMessage, getVoiceErrorMessage } from '../voice/voiceFeedback';
-import type { VoiceKind } from '../voice/smartExtract';
+import { applySpokenValue, type VoiceKind } from '../voice/smartExtract';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
@@ -67,7 +67,7 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
   memberName = '',
   formType = 'PREGNANCY',
 }) => {
-  const { ttsEnabled, localeCode } = useLanguage();
+  const { language, ttsEnabled, localeCode } = useLanguage();
   const tr = useTr();
   const { submitSurvey } = useOfflineData();
 
@@ -318,7 +318,9 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
       onFinal: (transcript) => {
         errMsg = null;
         setClinicalNote((prev) => {
-          const updated = prev ? `${prev} ${transcript}` : transcript;
+          const updated =
+            applySpokenValue('long', prev, transcript, language) ??
+            (prev ? `${prev} ${transcript}` : transcript);
           setAnswers((a) => ({ ...a, clinicalNote: updated, remarks: updated }));
           return updated;
         });

@@ -103,6 +103,7 @@ const voiceFeedback = loadTsModule('src/voice/voiceFeedback.ts', baseMocks);
 const voicePackPrompt = loadTsModule('src/voice/voicePackPrompt.ts', baseMocks);
 const fuzzySearch = loadTsModule('src/services/fuzzySearch.ts', baseMocks);
 const clinicalSummary = loadTsModule('src/services/clinicalSummary.ts', baseMocks);
+const voiceTransliterate = loadTsModule('src/voice/voiceTransliterate.ts', baseMocks);
 
 test('phone extraction handles English, Marathi digits/words, double/triple, +91/0 and rejects invalid lengths/ambiguity', () => {
   assert.equal(smartExtract.extractPhone('my number is 9 8 double 6 543210'), '9866543210');
@@ -435,4 +436,57 @@ test('LanguageContext maintains strict EN/MR key parity and excludes Hindi selec
   assert.ok(!profileSrc.includes('हिन्दी') && !profileSrc.includes('हिंदी'));
   assert.ok(loginSrc.includes("(['en', 'mr'] as const)"));
   assert.ok(profileSrc.includes("label: 'मराठी'") && profileSrc.includes("label: 'English'"));
+});
+
+test('Hindi, Marathi, and English voice input detection, phone digits, numbers, and bilingual name popup work cleanly', () => {
+  // Language detection across EN, MR, HI
+  assert.equal(voiceTransliterate.detectSpokenLanguage('my name is Krishna'), 'en');
+  assert.equal(voiceTransliterate.detectSpokenLanguage('माझे नाव कृष्णा आहे'), 'mr');
+  assert.equal(voiceTransliterate.detectSpokenLanguage('मेरा नाम कृष्णा है'), 'hi');
+
+  // Phone digits across Hindi Devanagari words, Romanized HI/MR, and repeat/or markers
+  assert.equal(smartExtract.extractPhone('नौ आठ दो तीन चार पांच छह सात जीरो एक'), '9823456701');
+  assert.equal(smartExtract.extractPhone('ek do teen char paanch chhah saat aath nau shunya'), '1234567890');
+  assert.equal(smartExtract.extractPhone('दोहरा 9 आठ सात छह पांच चार तीन दो एक'), '9987654321');
+  assert.equal(smartExtract.extractPhone('9823456789 या 9823456780'), '');
+
+  // Hindi numbers, decimals, BP, house number, and search fillers
+  assert.equal(smartExtract.extractAge('मेरी उम्र अट्ठाईस साल है'), '28');
+  assert.equal(smartExtract.extractDecimal('साढ़े नौ'), '9.5');
+  assert.equal(smartExtract.extractDecimal('डेढ़'), '1.5');
+  assert.equal(smartExtract.extractDecimal('ढाई'), '2.5');
+  assert.equal(smartExtract.extractDecimal('दस दशमलव पांच'), '10.5');
+  assert.equal(smartExtract.extractBp('एक सौ बीस बाय अस्सी'), '120/80');
+  assert.equal(smartExtract.extractHouse('मकान नंबर ४२ ब'), '42 ब');
+  assert.equal(smartExtract.extractSearchQuery('कृष्णा का परिवार खोजो', 'en'), 'Krishna');
+  assert.equal(smartExtract.extractSearchQuery('कृष्णा का परिवार खोजो', 'mr'), 'कृष्णा');
+
+  // Dual English <-> Marathi name output (e.g. EN UI shows Krishna + Marathi popup कृष्णा)
+  const krishnaEnMode = smartExtract.applySpokenValueWithMeta('name', '', 'my name is Krishna', 'en');
+  assert.ok(krishnaEnMode);
+  assert.equal(krishnaEnMode.value, 'Krishna');
+  assert.equal(krishnaEnMode.englishText, 'Krishna');
+  assert.equal(krishnaEnMode.marathiText, 'कृष्णा');
+
+  const krishnaDevaInEnMode = smartExtract.applySpokenValueWithMeta('name', '', 'मेरा नाम कृष्णा है', 'en');
+  assert.ok(krishnaDevaInEnMode);
+  assert.equal(krishnaDevaInEnMode.value, 'Krishna');
+  assert.equal(krishnaDevaInEnMode.marathiText, 'कृष्णा');
+
+  const krishnaInMrMode = smartExtract.applySpokenValueWithMeta('name', '', 'Krishna', 'mr');
+  assert.ok(krishnaInMrMode);
+  assert.equal(krishnaInMrMode.value, 'कृष्णा');
+  assert.equal(krishnaInMrMode.englishText, 'Krishna');
+
+  const sunitaMrMode = smartExtract.applySpokenValueWithMeta('name', '', 'Sunita Patil', 'mr');
+  assert.ok(sunitaMrMode);
+  assert.equal(sunitaMrMode.value, 'सुनीता पाटील');
+  assert.equal(sunitaMrMode.englishText, 'Sunita Patil');
+
+  // Domain term translation across EN/MR/HI while keeping unknown proper nouns/addresses intact
+  assert.equal(voiceTransliterate.translateVoiceText('बुखार और खांसी', 'mr'), 'ताप आणि खोकला');
+  assert.equal(voiceTransliterate.translateVoiceText('बुखार और खांसी', 'en'), 'Fever and cough');
+  assert.equal(voiceTransliterate.translateVoiceText('मकान बंद', 'mr'), 'घर बंद');
+  assert.equal(voiceTransliterate.translateVoiceText('घर बंद', 'en'), 'House locked');
+  assert.equal(smartExtract.applySpokenValue('text', '', 'मु. पो. शिरूर, जि. पुणे', 'mr'), 'मु. पो. शिरूर, जि. पुणे');
 });

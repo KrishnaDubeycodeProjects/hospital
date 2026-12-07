@@ -5,6 +5,7 @@
  * Native events arrive through <DictationEventBridge/> (mounted once in App.tsx) and are routed
  * to the active session only, so every mic button can share a single recognizer.
  */
+import { Platform } from 'react-native';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { getVoicePackState, refreshVoicePack } from './languagePack';
 import { promptVoicePack } from './voicePackPrompt';
@@ -21,10 +22,13 @@ export interface DictationHandlers {
 
 interface Session extends DictationHandlers {
   id: number;
+  lang: string;
   latest: string;
   finalSent: boolean;
   ended: boolean;
   started: boolean;
+  fallbackTried: boolean;
+  retryingFallback: boolean;
 }
 
 let current: Session | null = null;
@@ -64,7 +68,17 @@ export const Dictation = {
       }
       finish(prev);
     }
-    const session: Session = { ...handlers, id: ++seq, latest: '', finalSent: false, ended: false, started: false };
+    const session: Session = {
+      ...handlers,
+      id: ++seq,
+      lang,
+      latest: '',
+      finalSent: false,
+      ended: false,
+      started: false,
+      fallbackTried: false,
+      retryingFallback: false,
+    };
     current = session;
     notify();
 
@@ -109,7 +123,7 @@ export const Dictation = {
         const base = {
           lang,
           interimResults: true,
-          maxAlternatives: 1,
+          maxAlternatives: 3,
           continuous: false,
           androidIntentOptions: { EXTRA_PREFER_OFFLINE: true },
         };
@@ -194,6 +208,23 @@ export const Dictation = {
       staleEnds--;
       return;
     }
+    if (current && current.retryingFallback) {
+      current.retryingFallback = false;
+      const fallbackLang = current.lang === 'mr-IN' ? 'hi-IN' : 'en-US';
+      try {
+        ExpoSpeechRecognitionModule.start({
+          lang: fallbackLang,
+          interimResults: true,
+          maxAlternatives: 3,
+          continuous: false,
+          requiresOnDeviceRecognition: false,
+        });
+        return;
+      } catch {
+        // Fallback failed to start; report original error cleanly and finish below.
+        current.onError?.('language-not-supported');
+      }
+    }
     if (current) finish(current);
   },
   _error(code: string) {
@@ -201,6 +232,16 @@ export const Dictation = {
     if (!s) return;
     if (code === 'aborted') return;
     if ((code === 'no-speech' || code === 'speech-timeout') && s.latest.trim()) return;
+    if (
+      code === 'language-not-supported' &&
+      !s.latest.trim() &&
+      !s.fallbackTried &&
+      Platform.OS !== 'web'
+    ) {
+      s.fallbackTried = true;
+      s.retryingFallback = true;
+      return;
+    }
     s.onError?.(code);
     // The recognizer emits 'end' after 'error'; _end() closes the session.
   },

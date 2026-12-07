@@ -63,7 +63,7 @@ const houseNoOf = (f: FamilyUnit) => Number(f.houseNumber) || f.sequentialNumber
 export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, onSelectMember, intent = null, autoOpenCreate = false }) => {
   const tr = useTr();
   const { families, members, addFamily, isLoading } = useOfflineData();
-  const { localeCode } = useLanguage();
+  const { language, localeCode } = useLanguage();
   const { user } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -87,11 +87,16 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
   }, [autoOpenCreate]);
 
   const startVoiceSearch = () => {
+    if (isListening) {
+      VoiceRecognition.stop();
+      setIsListening(false);
+      return;
+    }
     setIsListening(true);
     VoiceRecognition.start(
       localeCode,
       (spoken) => {
-        setSearchQuery(extractSearchQuery(spoken));
+        setSearchQuery(extractSearchQuery(spoken, language));
         setIsListening(false);
       },
       () => setIsListening(false)

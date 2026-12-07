@@ -8,7 +8,7 @@ import { Pressable, StyleSheet, Animated } from 'react-native';
 import { Mic, Square } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import { Dictation, speechLocale } from '../voice/dictation';
-import { VoiceKind, applySpokenValue } from '../voice/smartExtract';
+import { SpokenLanguage, VoiceKind, applySpokenValueWithMeta } from '../voice/smartExtract';
 import { getVoiceErrorMessage } from '../voice/voiceFeedback';
 import { color, radius, touch } from './theme';
 
@@ -19,6 +19,12 @@ export interface VoiceState {
   notUnderstood: boolean;
   /** Localized error message when mic permission, network, pack, or audio failed. */
   error: string | null;
+  /** Detected spoken language/script from the transcript (`en` | `mr` | `hi`). */
+  detectedLang?: SpokenLanguage | null;
+  /** Localized alternate display suggestion (e.g. "मराठी: कृष्णा" or "English: Krishna"). */
+  altLabel?: string | null;
+  /** Value inserted when the user taps "Use" on the alternate suggestion chip. */
+  altValue?: string | null;
 }
 
 export const VoiceMic: React.FC<{
@@ -70,16 +76,46 @@ export const VoiceMic: React.FC<{
     const base = valueRef.current;
     let notUnderstood = false;
     let errorMsg: string | null = null;
+    let detectedLang: SpokenLanguage | null = null;
+    let altLabel: string | null = null;
+    let altValue: string | null = null;
     manualStopRef.current = false;
     setListening(true);
-    stateRef.current?.({ listening: true, partial: null, notUnderstood: false, error: null });
+    stateRef.current?.({
+      listening: true,
+      partial: null,
+      notUnderstood: false,
+      error: null,
+      detectedLang: null,
+      altLabel: null,
+      altValue: null,
+    });
     sessionRef.current = Dictation.start(locale, {
-      onPartial: (t) => stateRef.current?.({ listening: true, partial: t, notUnderstood: false, error: null }),
+      onPartial: (t) =>
+        stateRef.current?.({
+          listening: true,
+          partial: t,
+          notUnderstood: false,
+          error: null,
+        }),
       onFinal: (t) => {
-        const next = applySpokenValue(kind, base, t);
-        if (next !== null) onChangeRef.current(next);
-        notUnderstood = next === null;
-        if (!notUnderstood) errorMsg = null;
+        const res = applySpokenValueWithMeta(kind, base, t, language);
+        if (res && res.value) {
+          onChangeRef.current(res.value);
+          detectedLang = res.detectedLanguage;
+          const alt = language === 'en' ? res.marathiText : res.englishText;
+          if (alt && alt !== res.value) {
+            altValue = alt;
+            altLabel = language === 'en' ? `मराठी: ${alt}` : `English: ${alt}`;
+          } else {
+            altValue = null;
+            altLabel = null;
+          }
+          notUnderstood = false;
+          errorMsg = null;
+        } else {
+          notUnderstood = true;
+        }
       },
       onError: (code) => {
         if (code === 'aborted') return;
@@ -91,7 +127,15 @@ export const VoiceMic: React.FC<{
         if (!heardSomething && !errorMsg && !notUnderstood && !manualStopRef.current) {
           errorMsg = getVoiceErrorMessage('no-speech', locale);
         }
-        stateRef.current?.({ listening: false, partial: null, notUnderstood, error: errorMsg });
+        stateRef.current?.({
+          listening: false,
+          partial: null,
+          notUnderstood,
+          error: errorMsg,
+          detectedLang,
+          altLabel,
+          altValue,
+        });
       },
     });
   };
