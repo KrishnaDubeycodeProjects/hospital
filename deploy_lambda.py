@@ -118,9 +118,21 @@ def build_package() -> Path:
     print(f"✅ Build successful! Artifact: {jar_path.name} ({jar_path.stat().st_size / (1024*1024):.2f} MB)")
     return jar_path
 
-def deploy_to_lambda(session, role_arn: str, jar_path: Path, env_vars: dict, s3_bucket: str = "buckets132"):
+def deploy_to_lambda(session, role_arn: str, jar_path: Path, env_vars: dict, s3_bucket: str = None):
     s3_client = session.client("s3", verify=False)
     lambda_client = session.client("lambda", verify=False)
+    if not s3_bucket:
+        account_id = session.client("sts", verify=False).get_caller_identity()["Account"]
+        region = session.region_name or "us-east-1"
+        s3_bucket = f"hospital-spring-boot-lambda-{account_id}-{region}"
+        try:
+            s3_client.head_bucket(Bucket=s3_bucket)
+        except Exception:
+            print(f"🪣 Creating S3 deployment bucket '{s3_bucket}' in {region}...")
+            if region == "us-east-1":
+                s3_client.create_bucket(Bucket=s3_bucket)
+            else:
+                s3_client.create_bucket(Bucket=s3_bucket, CreateBucketConfiguration={"LocationConstraint": region})
     
     s3_key = f"lambda/{jar_path.name}"
     print(f"\n☁️ Uploading {jar_path.name} ({jar_path.stat().st_size / (1024*1024):.2f} MB) to s3://{s3_bucket}/{s3_key}...")
@@ -229,7 +241,7 @@ def deploy_to_lambda(session, role_arn: str, jar_path: Path, env_vars: dict, s3_
         func_url = url_cfg["FunctionUrl"]
         print(f"✅ Created Function URL: {func_url}")
 
-    # Add public invoke permission for Function URL
+    # Add public invoke permissions for Function URL (AWS requires both InvokeFunctionUrl and InvokeFunction)
     try:
         lambda_client.add_permission(
             FunctionName=FUNCTION_NAME,
@@ -240,16 +252,25 @@ def deploy_to_lambda(session, role_arn: str, jar_path: Path, env_vars: dict, s3_
         )
     except ClientError:
         pass # Already exists
+    try:
+        lambda_client.add_permission(
+            FunctionName=FUNCTION_NAME,
+            StatementId="FunctionURLAllowPublicInvoke",
+            Action="lambda:InvokeFunction",
+            Principal="*"
+        )
+    except ClientError:
+        pass # Already exists
 
     return func_url
 
 def update_frontend(func_url: str):
-    api_gw_url = "https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com"
-    print(f"\n🎨 Linking frontend to live API Gateway URL: {api_gw_url}")
+    live_url = func_url.rstrip("/")
+    print(f"\n🎨 Linking frontend to live Lambda Function URL: {live_url}")
     frontend_env = FRONTEND_DIR / ".env.production"
     with open(frontend_env, "w", encoding="utf-8") as f:
         f.write(f"# Auto-generated for AWS deployment\n")
-        f.write(f"VITE_API_URL={api_gw_url}\n")
+        f.write(f"VITE_API_URL={live_url}\n")
     print(f"✅ Updated {frontend_env.relative_to(WORKSPACE_DIR)}")
 
 def main():
