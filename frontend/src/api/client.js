@@ -7,7 +7,7 @@ import { parseQrIdentifier } from '../utils/qrScannerHelper';
 // 3. window.location.origin        → safe fallback when deployed (same-origin)
 export const API_URL =
   import.meta.env.VITE_API_URL ||
-  (typeof window !== 'undefined' ? window.location.origin : 'https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com');
+  (typeof window !== 'undefined' ? window.location.origin : 'https://wxqpbmjdodydol5eiz5pcr6s2m0dwjnu.lambda-url.us-east-1.on.aws');
 
 export const client = axios.create({
   baseURL: API_URL,
@@ -371,15 +371,24 @@ export const abdmApi = {
 // Field-worker identity comes only from the verified worker JWT. An ADMIN token may act on a
 // worker's records by naming them in X-ASHA-Phone (the server ignores that header otherwise).
 const ashaAuth = (phone) => {
-  const workerToken = getToken('ASHA') || getToken('ANM') || getToken('CHO');
-  const token = workerToken || getToken('ADMIN');
-  const headers = {};
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  if (!workerToken && phone) {
-    headers['X-ASHA-Phone'] = phone;
-    headers['X-ANM-Phone'] = phone;
+  const ashaOrAnm = getToken('ASHA') || getToken('ANM');
+  const admin = getToken('ADMIN');
+  const cho = getToken('CHO');
+  if (ashaOrAnm) {
+    return { headers: { Authorization: `Bearer ${ashaOrAnm}` } };
   }
-  return { headers };
+  if (admin) {
+    const headers = { Authorization: `Bearer ${admin}` };
+    if (phone) {
+      headers['X-ASHA-Phone'] = phone;
+      headers['X-ANM-Phone'] = phone;
+    }
+    return { headers };
+  }
+  if (cho) {
+    return { headers: { Authorization: `Bearer ${cho}` } };
+  }
+  return { headers: {} };
 };
 
 /** CHO sector endpoints: the CHO's own verified token (ADMIN may name a CHO via X-ASHA-Phone). */
@@ -393,6 +402,8 @@ const choAuth = (choPhone) => {
 };
 
 export const ashaApi = {
+  hasSession: () => Boolean(getToken('ASHA') || getToken('ADMIN')),
+  logout: () => setToken('ASHA', null),
   getMe: (phone) => getD('/api/asha/me', ashaAuth(phone)),
   getDashboard: (phone) => getD('/api/asha/dashboard', ashaAuth(phone)),
   listFamilies: (phone, search, sort) => getD('/api/asha/families', { ...ashaAuth(phone), params: { search, sort } }),
@@ -402,6 +413,7 @@ export const ashaApi = {
   addMember: (familyId, body, phone) => postD(`/api/asha/families/${familyId}/members`, body, ashaAuth(phone)),
   updateMember: (familyId, memberId, body, phone) => putD(`/api/asha/families/${familyId}/members/${memberId}`, body, ashaAuth(phone)),
   deleteMember: (familyId, memberId, phone) => delD(`/api/asha/families/${familyId}/members/${memberId}`, ashaAuth(phone)),
+  deleteFamily: (familyId, phone) => delD(`/api/asha/families/${familyId}`, ashaAuth(phone)),
   setVisitInterval: (familyId, intervalDays, phone) => putD(`/api/asha/families/${familyId}/visit-interval`, { intervalDays }, ashaAuth(phone)),
 };
 

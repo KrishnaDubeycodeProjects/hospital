@@ -51,7 +51,11 @@ public class TwilioStudioCallService {
             return false;
         }
         String caller = appProperties.getTwilioCallerNumber();
-        return caller != null && !caller.isBlank();
+        String accountSid = appProperties.getTwilioAccountSid();
+        String authToken = appProperties.getTwilioAuthToken();
+        return caller != null && !caller.isBlank()
+                && accountSid != null && !accountSid.isBlank()
+                && authToken != null && !authToken.isBlank();
     }
 
     /**

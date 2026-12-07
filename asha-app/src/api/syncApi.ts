@@ -12,7 +12,7 @@ import {
   SyncRecordResult,
 } from './syncContract';
 
-const CLOUD_API_URL = 'https://r30w1p3cyh.execute-api.us-east-1.amazonaws.com';
+const CLOUD_API_URL = 'https://wxqpbmjdodydol5eiz5pcr6s2m0dwjnu.lambda-url.us-east-1.on.aws';
 
 const getBackendBaseUrl = (): string => {
   if (typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_API_URL) {
@@ -681,6 +681,7 @@ export class SyncApi {
       // 2. DOWNLOAD REMOTE REFERRAL & PATIENT UPDATES (delta via stored serverTimestamp)
       let newReferralsCount = 0;
       let downloadAuthRejected = false;
+      let downloadFailed = false;
       try {
         const [lastSync, localFamilies] = await Promise.all([
           OfflineStorageService.getLastSyncTimestamp(),
@@ -704,7 +705,9 @@ export class SyncApi {
           if (
             (remoteData.families && Array.isArray(remoteData.families)) ||
             (remoteData.members && Array.isArray(remoteData.members)) ||
-            (remoteData.visitLogs && Array.isArray(remoteData.visitLogs))
+            (remoteData.visitLogs && Array.isArray(remoteData.visitLogs)) ||
+            (remoteData.deletedFamilyIds && Array.isArray(remoteData.deletedFamilyIds)) ||
+            (remoteData.deletedMemberIds && Array.isArray(remoteData.deletedMemberIds))
           ) {
             await OfflineStorageService.mergeRemoteLedger(
               remoteData.families || [],
@@ -745,8 +748,12 @@ export class SyncApi {
           if (typeof remoteData?.serverTimestamp === 'string' && remoteData.serverTimestamp.trim()) {
             await OfflineStorageService.setLastSyncTimestamp(remoteData.serverTimestamp);
           }
+        } else {
+          downloadFailed = true;
+          console.warn(`Download sync returned HTTP ${downloadRes.status}`);
         }
       } catch (dlErr) {
+        downloadFailed = true;
         console.warn('Could not complete download sync:', dlErr);
       }
 
@@ -784,10 +791,14 @@ export class SyncApi {
         }
       }
 
-      if (retryCount > 0) registerFailure();
+      if (retryCount > 0 || downloadFailed) registerFailure();
       else registerSuccess();
       const partsMr = [`सिंक यशस्वी: ${uploadedOk} बदल पाठवले.`];
       const partsEn = [`Sync successful: ${uploadedOk} changes sent.`];
+      if (downloadFailed) {
+        partsMr.push('सर्व्हरवरून नवीन डेटा डाउनलोड होऊ शकला नाही.');
+        partsEn.push('Could not download latest updates from server.');
+      }
       if (retryCount > 0) {
         partsMr.push(`${retryCount} पुन्हा प्रयत्नात.`);
         partsEn.push(`${retryCount} pending retry.`);

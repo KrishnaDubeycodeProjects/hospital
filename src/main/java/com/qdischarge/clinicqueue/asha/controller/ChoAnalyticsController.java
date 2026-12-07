@@ -25,9 +25,11 @@ public class ChoAnalyticsController {
     public ResponseEntity<List<Map<String, Object>>> getAnalytics() {
         log.info("Fetching CHO analytics");
         String sql = "SELECT a.phone as asha_phone, a.name as asha_name, " +
-                     "(SELECT count(*) FROM family_units f WHERE f.asha_worker_phone = a.phone) as family_count, " +
+                     "(SELECT count(*) FROM family_units f WHERE f.asha_worker_phone = a.phone AND (f.is_deleted = FALSE OR f.is_deleted IS NULL)) as family_count, " +
                      "(SELECT count(*) FROM survey_responses s WHERE s.asha_worker_phone = a.phone) as survey_count, " +
-                     "(SELECT count(*) FROM follow_up_tasks t WHERE t.asha_worker_phone = a.phone AND t.task_type = 'REFERRAL_MISSED') as referral_missed_count " +
+                     "(SELECT count(*) FROM follow_up_tasks t LEFT JOIN family_units f ON t.family_unit_id = f.id " +
+                     " WHERE t.asha_worker_phone = a.phone AND t.task_type = 'REFERRAL_MISSED' " +
+                     "   AND (f.id IS NULL OR f.is_deleted = FALSE OR f.is_deleted IS NULL)) as referral_missed_count " +
                      "FROM asha_workers a";
         List<Map<String, Object>> analytics = jdbcTemplate.queryForList(sql, Map.of());
         return ResponseEntity.ok(analytics);
@@ -76,6 +78,9 @@ public class ChoAnalyticsController {
             LEFT JOIN clinicqueue.course_referrals cr ON t.source_referral_id = cr.id
             LEFT JOIN clinicqueue.hospitals h ON cr.to_hospital_id = h.id
             LEFT JOIN clinicqueue.doctors d ON cr.referring_doctor_id = d.id
+            WHERE (f.id IS NULL OR f.is_deleted = FALSE OR f.is_deleted IS NULL)
+              AND (fm.id IS NULL OR fm.is_deleted = FALSE OR fm.is_deleted IS NULL)
+              AND COALESCE(t.status, 'PENDING') <> 'CANCELLED'
             ORDER BY t.created_at DESC
         """;
         List<Map<String, Object>> list = jdbcTemplate.queryForList(sql, Map.of());

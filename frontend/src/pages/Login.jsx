@@ -25,8 +25,9 @@ const ROLES = [
   { key: 'patient', label: 'Patient', icon: UserCheck },
   { key: 'doctor', label: 'Doctor', icon: Stethoscope },
   { key: 'admin', label: 'Hospital Admin', icon: Building2 },
-  // Community Health Officer: OTP login with a server-verified CHO role (sector referral validation)
+  // Community Health Officer & ASHA field worker OTP logins (purpose=WORKER)
   { key: 'cho', label: 'CHO', icon: ShieldCheck },
+  { key: 'asha', label: 'ASHA Worker', icon: Users },
 ];
 
 export default function Login() {
@@ -97,6 +98,7 @@ export default function Login() {
             {role === 'doctor' && <OtpAuthForm kind="doctor" redirectTarget={redirectTarget} />}
             {role === 'admin' && <AdminAuthForm redirectTarget={redirectTarget} />}
             {role === 'cho' && <OtpAuthForm kind="cho" redirectTarget={redirectTarget} />}
+            {role === 'asha' && <OtpAuthForm kind="asha" redirectTarget={redirectTarget} />}
             
           </div>
 
@@ -252,7 +254,7 @@ function OtpAuthForm({ kind, redirectTarget }) {
     setVerifying(true);
     setErrorMsg('');
     try {
-      const res = kind === 'cho'
+      const res = kind === 'cho' || kind === 'asha'
         ? await otpApi.verifyWorker(fullPhone, fullCode)
         : await otpApi.verify(fullPhone, fullCode);
 
@@ -265,6 +267,17 @@ function OtpAuthForm({ kind, redirectTarget }) {
         login('CHO', res.token);
         toast.success('सीएचओ सत्यापन सफल।');
         navigate(effectiveRedirect || '/asha-dashboard');
+        return;
+      }
+
+      if (kind === 'asha') {
+        if (!['ASHA', 'ANM', 'CHO'].includes(res.role) || !res.token) {
+          setErrorMsg('यह नंबर पंजीकृत आशा / स्वास्थ्य कार्यकर्ता के रूप में सत्यापित नहीं है।');
+          return;
+        }
+        login(res.role, res.token);
+        toast.success('ASHA कार्यकर्ता सत्यापन सफल।');
+        navigate(effectiveRedirect || (res.role === 'CHO' ? '/asha-dashboard' : '/asha-dashboard?role=asha'));
         return;
       }
 

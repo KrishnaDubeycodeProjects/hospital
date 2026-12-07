@@ -363,7 +363,7 @@ export default function AshaAdminDashboard() {
         </header>
 
         {/* CHO SECTOR SESSION STATUS (live data only) */}
-        {sectorStatus !== 'ready' && (
+        {currentRole === 'CHO' && sectorStatus !== 'ready' && (
           <div
             role="status"
             style={{

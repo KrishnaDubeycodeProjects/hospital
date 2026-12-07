@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Smartphone, Globe, ArrowLeft, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
-const EXPO_INSTALL_URL = 'https://expo.dev/accounts/krishnacomp/projects/aarogya-flow/builds/3909839b-0b68-41d2-8905-0befe2a7f4fc';
-const EXPO_WEB_URL = 'https://dist-beta-lemon-24.vercel.app';
+const EXPO_INSTALL_URL = 'https://expo.dev/accounts/krishnacomp/projects/aarogya-flow/builds/5eb7cf42-b1cf-430b-8e9a-e6d354d7a272';
+const EXPO_WEB_URL = '/asha/index.html';
 
 export default function AshaApp() {
   const [countdown, setCountdown] = useState(3);

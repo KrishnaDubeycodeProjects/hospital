@@ -140,6 +140,13 @@ public class AshaWorkerController {
         return ResponseEntity.ok(ashaWorkerService.updateMember(memberId, body));
     }
 
+    @DeleteMapping("/families/{id}")
+    public ResponseEntity<Void> deleteFamily(@PathVariable Integer id) {
+        requireFamilyAccess(id);
+        ashaWorkerService.deleteFamily(id);
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/families/{familyId}/members/{memberId}")
     public ResponseEntity<Void> deleteMember(@PathVariable Integer familyId, @PathVariable Integer memberId) {
         requireMemberAccess(familyId, memberId);
