@@ -126,6 +126,27 @@ const defaultProfiles: Record<UserRole, UserProfile> = {
   CHO: { name: '', role: 'CHO', roleTitle: ROLE_TITLES.CHO, village: '', phone: '' },
 };
 
+const LOCAL_PLACEHOLDER_PREFIXES = ['offline-jwt-', 'jwt-worker-', 'jwt-session-token-', 'master-jwt-'];
+
+function isUsableServerJwt(tok: string | null | undefined): tok is string {
+  if (!tok || typeof tok !== 'string') return false;
+  if (LOCAL_PLACEHOLDER_PREFIXES.some((p) => tok.startsWith(p))) return false;
+  const parts = tok.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = typeof atob === 'function' ? atob(b64) : null;
+    if (!json) return true;
+    const payload = JSON.parse(json);
+    if (typeof payload?.exp === 'number' && payload.exp * 1000 < Date.now()) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 const AuthContext = createContext<AuthContextType>({
   isAuthenticated: false,
   isLoading: true,
@@ -254,11 +275,29 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         if (isMounted) {
           if (savedToken && savedUser) {
             const parsedUser: UserProfile = JSON.parse(savedUser);
-            setToken(savedToken);
-            setCurrentUser(parsedUser);
+            const digits = (parsedUser.phone || '').replace(/[^0-9]/g, '').slice(-10);
+            let effectiveToken = savedToken;
+            if (!isUsableServerJwt(effectiveToken)) {
+              const recovered = digits ? await AsyncStorage.getItem(lastTokenKey(digits)) : null;
+              if (isUsableServerJwt(recovered)) {
+                effectiveToken = recovered;
+                await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, recovered);
+              } else {
+                // Force clean re-login instead of keeping an unauthenticated cached shell stuck on 401s
+                await AsyncStorage.multiRemove([STORAGE_KEYS.TOKEN, STORAGE_KEYS.USER]);
+                setAuthToken(null);
+                setToken(null);
+                setIsAuthenticated(false);
+                return;
+              }
+            }
+            setAuthToken(effectiveToken);
             setStorageWorkerPhone(parsedUser.phone);
+            setToken(effectiveToken);
+            setCurrentUser(parsedUser);
             setIsAuthenticated(true);
           } else {
+            setAuthToken(null);
             setIsAuthenticated(false);
           }
         }
