@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.sql.Date;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -83,7 +84,7 @@ class ReferralServiceTest {
                 .patientPhone("+919999999999")
                 .patientName("Ramesh Kumar")
                 .priorityTier("urgent_7d")
-                .validUntil(LocalDate.now().plusDays(7))
+                .validUntil(LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(7))
                 .status("issued")
                 .build();
         when(jdbc.query(contains("SELECT r.*, c.title AS course_title"), anyMap(), any(RowMapper.class)))
@@ -109,7 +110,7 @@ class ReferralServiceTest {
         ArgumentCaptor<Map<String, Object>> paramsCaptor = ArgumentCaptor.forClass(Map.class);
         verify(jdbc).queryForObject(contains("INSERT INTO course_referrals"), paramsCaptor.capture(), eq(Integer.class));
         Map<String, Object> inserted = paramsCaptor.getValue();
-        assertEquals(Date.valueOf(LocalDate.now().plusDays(7)), inserted.get("validUntil"));
+        assertEquals(Date.valueOf(LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(7)), inserted.get("validUntil"));
     }
 
     @Test
