@@ -47,6 +47,65 @@ const get = (url, params) => call(client.get(url, { ...mbmcAuth(), params }));
 const post = (url, data, params) => call(client.post(url, data, { ...mbmcAuth(), params }));
 const patch = (url, data) => call(client.patch(url, data, mbmcAuth()));
 const put = (url, data) => call(client.put(url, data, mbmcAuth()));
+const del = (url, params) => call(client.delete(url, { ...mbmcAuth(), params }));
+
+function parseContentDispositionFilename(header) {
+  if (!header) return null;
+  const utfMatch = /filename\*=UTF-8''([^;\n]+)/i.exec(header);
+  if (utfMatch) {
+    try {
+      return decodeURIComponent(utfMatch[1].replace(/["']/g, ''));
+    } catch {
+      return utfMatch[1];
+    }
+  }
+  const plainMatch = /filename="?([^";\n]+)"?/i.exec(header);
+  return plainMatch ? plainMatch[1] : null;
+}
+
+export async function fetchMbmcDocumentBlob(id, { download = false } = {}) {
+  const auth = mbmcAuth();
+  if (!auth.headers?.Authorization) {
+    throw new Error('Authentication required to preview document');
+  }
+  try {
+    const res = await client.get(`/api/mbmc/documents/${id}/content`, {
+      ...auth,
+      params: download ? { download: true } : undefined,
+      responseType: 'blob',
+    });
+    const blob = res.data;
+    if (blob && blob.type === 'application/json') {
+      const text = await blob.text();
+      let msg = 'Unable to load document';
+      try {
+        const parsed = JSON.parse(text);
+        msg = parsed.message || parsed.error || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const contentType = res.headers?.['content-type'] || blob?.type || 'application/octet-stream';
+    const fileName = parseContentDispositionFilename(res.headers?.['content-disposition']) || `document-${id}`;
+    const url = URL.createObjectURL(blob);
+    return { blob, url, contentType, fileName };
+  } catch (e) {
+    if (e.response?.data instanceof Blob) {
+      try {
+        const txt = await e.response.data.text();
+        const parsed = JSON.parse(txt);
+        throw new Error(parsed.message || parsed.error || 'Unable to load document');
+      } catch (inner) {
+        if (inner instanceof Error && inner.message && !inner.message.startsWith('Unexpected')) {
+          throw inner;
+        }
+      }
+    }
+    if (e.response?.data?.message) {
+      throw new Error(e.response.data.message);
+    }
+    throw e;
+  }
+}
 
 export const mbmcApi = {
   // Auth
@@ -117,6 +176,14 @@ export const mbmcApi = {
     post(`/api/mbmc/incentives/claims/${id}/transition`, { status, reason, paidReference }),
   inventoryOverview: (facilityId) => get('/api/mbmc/inventory', facilityId ? { facilityId } : undefined),
   postInventoryTx: (body) => post('/api/mbmc/inventory/transactions', body),
+
+  // Documents
+  listDocuments: (params) => get('/api/mbmc/documents', params),
+  uploadDocument: (formData) => post('/api/mbmc/documents', formData),
+  uploadDocumentJson: (body) => post('/api/mbmc/documents', body),
+  documentMetadata: (id) => get(`/api/mbmc/documents/${id}/metadata`),
+  deleteDocument: (id, reason) => del(`/api/mbmc/documents/${id}`, reason ? { reason } : undefined),
+  fetchDocumentBlob: fetchMbmcDocumentBlob,
 
   // Reports, Audit & Settings
   report: (reportKey, facilityId) => get(`/api/mbmc/reports/${reportKey}`, facilityId ? { facilityId } : undefined),

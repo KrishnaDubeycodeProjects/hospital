@@ -30,9 +30,9 @@ public class MbmcSchemaService {
                     "'mbmc_programme_enrolments','mbmc_vector_inspections','mbmc_outreach_camps'," +
                     "'mbmc_incentive_rate_versions','mbmc_incentive_claims','mbmc_incentive_claim_lines'," +
                     "'mbmc_inventory_items','mbmc_inventory_batches','mbmc_inventory_ledger'," +
-                    "'mbmc_audit_events','mbmc_system_settings')",
+                    "'mbmc_audit_events','mbmc_system_settings','mbmc_documents')",
                     Integer.class);
-            if (count != null && count >= 19) {
+            if (count != null && count >= 20) {
                 ready.set(true);
                 return;
             }
@@ -182,7 +182,19 @@ public class MbmcSchemaService {
                 "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS clinicqueue.mbmc_system_settings (" +
                 "setting_key VARCHAR(80) PRIMARY KEY, value_json JSONB NOT NULL, updated_by VARCHAR(80), " +
-                "updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+                "updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE IF NOT EXISTS clinicqueue.mbmc_documents (" +
+                "id SERIAL PRIMARY KEY, title VARCHAR(200) NOT NULL, doc_type VARCHAR(50) NOT NULL, " +
+                "linked_entity_type VARCHAR(40) NOT NULL DEFAULT 'GENERAL', linked_entity_id INT, " +
+                "facility_id INT REFERENCES clinicqueue.mbmc_facilities(id), " +
+                "family_unit_id INT, family_member_id INT, visit_log_id INT, programme VARCHAR(40), " +
+                "file_name VARCHAR(255) NOT NULL, content_type VARCHAR(100) NOT NULL, " +
+                "file_size BIGINT NOT NULL, storage_path VARCHAR(500) NOT NULL, file_hash VARCHAR(64), " +
+                "uploaded_by VARCHAR(80) NOT NULL, uploaded_by_role VARCHAR(40) NOT NULL, " +
+                "notes TEXT, is_demo BOOLEAN NOT NULL DEFAULT FALSE, is_deleted BOOLEAN NOT NULL DEFAULT FALSE, " +
+                "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_docs_fac ON clinicqueue.mbmc_documents (facility_id, is_deleted, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_docs_entity ON clinicqueue.mbmc_documents (linked_entity_type, linked_entity_id)"
         };
         boolean allOk = true;
         for (String s : ddl) {
