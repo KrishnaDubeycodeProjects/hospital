@@ -9,6 +9,7 @@ import {
   Building2,
   ClipboardList,
   FileCheck2,
+  FileText,
   HeartPulse,
   Home,
   LayoutDashboard,
@@ -31,41 +32,42 @@ import { LoadingBlock, MbmcContext, NoticeBanner } from './mbmcUi';
 
 const NAV_GROUPS = [
   {
-    heading: 'Command & Registry',
+    heading: 'Overview & People',
     items: [
       { to: '/mbmc', end: true, label: 'Overview', icon: LayoutDashboard, perm: 'OVERVIEW_VIEW' },
-      { to: '/mbmc/organisation', label: 'Organisation Management', icon: Building2, perm: 'ORG_VIEW' },
-      { to: '/mbmc/users', label: 'User Management', icon: ShieldCheck, perm: 'USER_VIEW' },
-      { to: '/mbmc/ashas', label: 'ASHA Management', icon: UserCheck, perm: 'ASHA_VIEW' },
-      { to: '/mbmc/households', label: 'Household Management', icon: Home, perm: 'HOUSEHOLD_VIEW' },
-      { to: '/mbmc/beneficiaries', label: 'Beneficiary Management', icon: Users, perm: 'BENEFICIARY_VIEW' },
+      { to: '/mbmc/ashas', label: 'ASHA Workers', icon: UserCheck, perm: 'ASHA_VIEW' },
+      { to: '/mbmc/organisation', label: 'Areas & Facilities', icon: Building2, perm: 'ORG_VIEW' },
+      { to: '/mbmc/households', label: 'Families & Houses', icon: Home, perm: 'HOUSEHOLD_VIEW' },
+      { to: '/mbmc/beneficiaries', label: 'Beneficiaries', icon: Users, perm: 'BENEFICIARY_VIEW' },
     ],
   },
   {
-    heading: 'Field Operations',
+    heading: 'Activities & Documents',
     items: [
-      { to: '/mbmc/assignments', label: 'Assignments', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
-      { to: '/mbmc/visits', label: 'Field Visit Monitoring', icon: Activity, perm: 'VISIT_MONITOR_VIEW' },
+      { to: '/mbmc/assignments', label: 'Healthcare Activities', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/programmes/outreach', label: 'Meetings & Camps', icon: Tent, perm: 'OVERVIEW_VIEW' },
+      { to: '/mbmc/visits', label: 'Sync & Field Issues', icon: Activity, perm: 'VISIT_MONITOR_VIEW' },
+      { to: '/mbmc/documents', label: 'Documents', icon: FileText, perm: 'DOCUMENT_VIEW' },
     ],
   },
   {
     heading: 'Health Programmes',
     items: [
-      { to: '/mbmc/programmes/mch', label: 'Maternal and Child Health', icon: Baby, perm: 'PROGRAMME_MCH_VIEW' },
+      { to: '/mbmc/programmes/mch', label: 'Maternal & Child Care', icon: Baby, perm: 'PROGRAMME_MCH_VIEW' },
       { to: '/mbmc/programmes/immunisation', label: 'Immunisation', icon: Syringe, perm: 'PROGRAMME_IMMUNIZATION_VIEW' },
-      { to: '/mbmc/programmes/ncd', label: 'NCD Programme', icon: HeartPulse, perm: 'PROGRAMME_NCD_VIEW' },
-      { to: '/mbmc/programmes/tb', label: 'TB and Referrals', icon: ShieldAlert, perm: 'PROGRAMME_TB_VIEW' },
-      { to: '/mbmc/programmes/vector', label: 'Vector-Borne Surveillance', icon: Bug, perm: 'PROGRAMME_VECTOR_VIEW' },
-      { to: '/mbmc/programmes/outreach', label: 'Outreach and Camps', icon: Tent, perm: 'OVERVIEW_VIEW' },
+      { to: '/mbmc/programmes/ncd', label: 'Chronic Care (NCD)', icon: HeartPulse, perm: 'PROGRAMME_NCD_VIEW' },
+      { to: '/mbmc/programmes/tb', label: 'TB & Referrals', icon: ShieldAlert, perm: 'PROGRAMME_TB_VIEW' },
+      { to: '/mbmc/programmes/vector', label: 'Vector Surveillance', icon: Bug, perm: 'PROGRAMME_VECTOR_VIEW' },
     ],
   },
   {
-    heading: 'Finance, Supply & Audit',
+    heading: 'Administration & Settings',
     items: [
-      { to: '/mbmc/incentives', label: 'Incentive Management', icon: Award, perm: 'INCENTIVE_VIEW' },
-      { to: '/mbmc/inventory', label: 'Inventory', icon: Package, perm: 'INVENTORY_VIEW' },
-      { to: '/mbmc/reports', label: 'Reports and Analytics', icon: BarChart3, perm: 'REPORT_VIEW' },
-      { to: '/mbmc/audit', label: 'Audit Logs', icon: FileCheck2, perm: 'AUDIT_VIEW' },
+      { to: '/mbmc/reports', label: 'Reports', icon: BarChart3, perm: 'REPORT_VIEW' },
+      { to: '/mbmc/incentives', label: 'Incentive Approvals', icon: Award, perm: 'INCENTIVE_VIEW' },
+      { to: '/mbmc/inventory', label: 'Supplies & Kits', icon: Package, perm: 'INVENTORY_VIEW' },
+      { to: '/mbmc/users', label: 'Staff & Roles', icon: ShieldCheck, perm: 'USER_VIEW' },
+      { to: '/mbmc/audit', label: 'Review & Audit Log', icon: FileCheck2, perm: 'AUDIT_VIEW' },
       { to: '/mbmc/settings', label: 'Settings', icon: Settings, perm: 'SETTINGS_VIEW' },
     ],
   },
@@ -474,7 +476,7 @@ export default function MbmcShell() {
             </div>
           </header>
 
-          <main style={{ flex: 1, padding: '22px 24px', maxWidth: '1440px', width: '100%', margin: '0 auto' }}>
+          <main className="mbmc-main" style={{ flex: 1, padding: '22px 24px', maxWidth: '1440px', width: '100%', margin: '0 auto' }}>
             <Outlet />
           </main>
         </div>
@@ -482,6 +484,8 @@ export default function MbmcShell() {
 
       <style>{`
         .mbmc-mobile-only { display: none; }
+        .mbmc-table-desktop { display: block; }
+        .mbmc-cards-mobile { display: none; }
         @media (max-width: 960px) {
           .mbmc-mobile-only { display: inline-flex; }
           .mbmc-sidebar {
@@ -493,6 +497,11 @@ export default function MbmcShell() {
             transition: left 0.2s ease;
           }
           .mbmc-sidebar.open { left: 0; }
+        }
+        @media (max-width: 768px) {
+          .mbmc-table-desktop { display: none !important; }
+          .mbmc-cards-mobile { display: flex !important; }
+          .mbmc-main { padding: 14px 12px !important; }
         }
       `}</style>
     </MbmcContext.Provider>

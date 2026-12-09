@@ -40,6 +40,7 @@ import AshaApp from './pages/asha/AshaApp';
 import MbmcLogin from './pages/mbmc/MbmcLogin';
 import MbmcShell from './pages/mbmc/MbmcShell';
 import MbmcOverviewPage from './pages/mbmc/MbmcOverviewPage';
+import MbmcDocumentsPage from './pages/mbmc/MbmcDocumentsPage';
 import { MbmcOrganisationPage, MbmcUsersPage } from './pages/mbmc/MbmcOrgAndUsersPages';
 import {
   MbmcAshaManagementPage,
@@ -113,6 +114,7 @@ export default function App() {
                 <Route path="incentives" element={<MbmcIncentivesPage />} />
                 <Route path="inventory" element={<MbmcInventoryPage />} />
                 <Route path="reports" element={<MbmcReportsPage />} />
+                <Route path="documents" element={<MbmcDocumentsPage />} />
                 <Route path="audit" element={<MbmcAuditPage />} />
                 <Route path="settings" element={<MbmcSettingsPage />} />
               </Route>

@@ -2,6 +2,7 @@ package com.qdischarge.clinicqueue.mbmc;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qdischarge.clinicqueue.config.AppProperties;
+import com.qdischarge.clinicqueue.mbmc.controller.MbmcDocumentController;
 import com.qdischarge.clinicqueue.mbmc.controller.MbmcFinanceAndReportsController;
 import com.qdischarge.clinicqueue.mbmc.controller.MbmcOperationsController;
 import com.qdischarge.clinicqueue.mbmc.controller.MbmcRegistryController;
@@ -9,16 +10,22 @@ import com.qdischarge.clinicqueue.mbmc.security.MbmcAccessService;
 import com.qdischarge.clinicqueue.mbmc.security.MbmcPermission;
 import com.qdischarge.clinicqueue.mbmc.security.MbmcRole;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcAuditService;
+import com.qdischarge.clinicqueue.mbmc.service.MbmcSampleDocumentHelper;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcSchemaService;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcSeedService;
 import com.qdischarge.clinicqueue.security.CurrentUser;
 import com.qdischarge.clinicqueue.security.JwtAuthFilter;
 import com.qdischarge.clinicqueue.security.JwtService;
+import com.qdischarge.clinicqueue.service.DocumentStorageService;
+import com.qdischarge.clinicqueue.service.impl.FileSystemDocumentStorageService;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -26,6 +33,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -33,10 +41,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Base64;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -269,5 +281,130 @@ class MbmcAdminPanelTests {
                         "reason", "Kit issue"
                 )));
         assertEquals(HttpStatus.BAD_REQUEST, insufficient.getStatusCode());
+    }
+
+    @Test
+    void documentManagementEnforcesRbacFacilityScopeAndSafeStorage(@TempDir Path tempDir) throws Exception {
+        AppProperties docProps = new AppProperties();
+        docProps.setStorageUploadDir(tempDir.toString());
+        docProps.setStorageMaxFileSizeMb(5);
+        docProps.setStorageAllowedTypes("application/pdf,image/jpeg,image/png");
+        FileSystemDocumentStorageService storage = new FileSystemDocumentStorageService(docProps);
+        storage.init();
+
+        MbmcDocumentController ctrl = new MbmcDocumentController(jdbc, accessService, auditService, schemaService, seedService, storage);
+
+        // 1. Unauthenticated caller -> 401
+        SecurityContextHolder.clearContext();
+        ResponseStatusException unauth = assertThrows(ResponseStatusException.class,
+                () -> ctrl.listDocuments(null, null, null, null, null, null, null, null, null, null, null, 0, 20));
+        assertEquals(HttpStatus.UNAUTHORIZED, unauth.getStatusCode());
+
+        // 2. ASHA worker cannot access MBMC document endpoints -> 403
+        authenticateWithToken(jwtService.generateWorkerToken("+919876543210", JwtService.ASHA_ROLE));
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> ctrl.listDocuments(null, null, null, null, null, null, null, null, null, null, null, 0, 20)).getStatusCode());
+
+        // 3. ACCOUNTS_OFFICER denied clinical/programme documents -> 403
+        SecurityContextHolder.clearContext();
+        authenticateWithToken(jwtService.generateMbmcStaffToken("accounts_mbmc", "ACCOUNTS_OFFICER", 4, null, 1));
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> ctrl.listDocuments(null, null, null, null, null, null, null, null, null, null, null, 0, 20)).getStatusCode());
+
+        // 4. AUDITOR has DOCUMENT_VIEW but not DOCUMENT_MANAGE -> upload denied with 403
+        SecurityContextHolder.clearContext();
+        authenticateWithToken(jwtService.generateMbmcStaffToken("auditor_mbmc", "AUDITOR", 5, null, 1));
+        byte[] pdfBytes = MbmcSampleDocumentHelper.buildSamplePdfBytes("ANC Protocol", List.of(List.of("Line 1", "Line 2")));
+        MockMultipartFile pdfPart = new MockMultipartFile("file", "anc_protocol.pdf", "application/pdf", pdfBytes);
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> ctrl.uploadMultipart(pdfPart, "ANC Protocol", "PROGRAMME_GUIDELINE", "PROGRAMME",
+                        null, 1, null, null, null, "MATERNAL", null)).getStatusCode());
+
+        // 5. Facility-scoped MO (facility 1) can upload & stream facility 1 PDF, but is denied facility 2 doc
+        SecurityContextHolder.clearContext();
+        authenticateWithToken(jwtService.generateMbmcStaffToken("mo_navghar", "UHC_MEDICAL_OFFICER", 2, 1, 2));
+
+        // Disallowed text file rejected by Apache Tika magic byte validation -> 400
+        MockMultipartFile txtPart = new MockMultipartFile("file", "notes.txt", "text/plain", "hello".getBytes(StandardCharsets.UTF_8));
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                () -> ctrl.uploadMultipart(txtPart, "Bad", "OTHER", "GENERAL", null, 1, null, null, null, null, null)).getStatusCode());
+
+        // Cross-facility upload rejected -> 403
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> ctrl.uploadMultipart(pdfPart, "Cross Fac", "OTHER", "FACILITY", 2, 2, null, null, null, null, null)).getStatusCode());
+
+        // Valid multipart PDF upload for facility 1 succeeds without exposing storagePath
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.mbmc_documents"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(42);
+        ResponseEntity<Map<String, Object>> upRes = ctrl.uploadMultipart(
+                pdfPart, "ANC Protocol", "PROGRAMME_GUIDELINE", "PROGRAMME",
+                null, 1, 10, 20, null, "MATERNAL", "Verified guide");
+        assertEquals(HttpStatus.CREATED, upRes.getStatusCode());
+        assertNotNull(upRes.getBody());
+        assertEquals(42, upRes.getBody().get("id"));
+        assertEquals("application/pdf", upRes.getBody().get("contentType"));
+        assertFalse(upRes.getBody().containsKey("storagePath"));
+        verify(auditService).record(eq("mo_navghar"), eq("UHC_MEDICAL_OFFICER"), eq("DOCUMENT_UPLOADED"),
+                eq("DOCUMENT"), eq("42"), isNull(), contains("application/pdf"), isNull(), eq("WEB_ADMIN"));
+
+        // JSON base64 PNG upload succeeds too
+        byte[] pngBytes = MbmcSampleDocumentHelper.buildSamplePngBytes(120, 80);
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.mbmc_documents"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(43);
+        ResponseEntity<Map<String, Object>> pngRes = ctrl.uploadJson(Map.of(
+                "title", "Vector Card",
+                "docType", "OUTREACH_NOTICE",
+                "fileName", "vector_card.png",
+                "base64Content", "data:image/png;base64," + Base64.getEncoder().encodeToString(pngBytes),
+                "facilityId", 1
+        ));
+        assertEquals(HttpStatus.CREATED, pngRes.getStatusCode());
+        assertEquals("image/png", pngRes.getBody().get("contentType"));
+
+        // Store a real file via DocumentStorageService to test inline streaming, download, audit, and cross-facility denial
+        DocumentStorageService.StoredFile storedOnDisk = storage.storeFile(pdfPart, "mbmc-docs");
+        Map<String, Object> dbDocFac1 = new LinkedHashMap<>();
+        dbDocFac1.put("id", 42);
+        dbDocFac1.put("title", "ANC Protocol");
+        dbDocFac1.put("docType", "PROGRAMME_GUIDELINE");
+        dbDocFac1.put("facilityId", 1);
+        dbDocFac1.put("fileName", "anc_protocol.pdf");
+        dbDocFac1.put("contentType", "application/pdf");
+        dbDocFac1.put("fileSize", storedOnDisk.fileSize());
+        dbDocFac1.put("storagePath", storedOnDisk.storagePath());
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_documents"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(dbDocFac1));
+
+        ResponseEntity<Map<String, Object>> metaRes = ctrl.getMetadata(42);
+        assertEquals(HttpStatus.OK, metaRes.getStatusCode());
+        assertThat(metaRes.getBody()).containsEntry("id", 42);
+        assertTrue(((List<?>) metaRes.getBody().get("allowedMimeTypes"))
+                .containsAll(List.of("application/pdf", "image/png", "image/jpeg")));
+
+        // Inline view streams bytes and logs DOCUMENT_VIEWED
+        ResponseEntity<byte[]> inlineRes = ctrl.streamContent(42, false);
+        assertEquals(HttpStatus.OK, inlineRes.getStatusCode());
+        assertArrayEquals(pdfBytes, inlineRes.getBody());
+        assertEquals(MediaType.APPLICATION_PDF, inlineRes.getHeaders().getContentType());
+        assertTrue(inlineRes.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION).startsWith("inline"));
+        assertEquals("nosniff", inlineRes.getHeaders().getFirst("X-Content-Type-Options"));
+        verify(auditService).record(eq("mo_navghar"), eq("UHC_MEDICAL_OFFICER"), eq("DOCUMENT_VIEWED"),
+                eq("DOCUMENT"), eq("42"), isNull(), contains("anc_protocol.pdf"), isNull(), eq("WEB_ADMIN"));
+
+        // Download streams attachment and logs DOCUMENT_DOWNLOADED
+        ResponseEntity<byte[]> dlRes = ctrl.streamContent(42, true);
+        assertEquals(HttpStatus.OK, dlRes.getStatusCode());
+        assertTrue(dlRes.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION).startsWith("attachment"));
+        verify(auditService).record(eq("mo_navghar"), eq("UHC_MEDICAL_OFFICER"), eq("DOCUMENT_DOWNLOADED"),
+                eq("DOCUMENT"), eq("42"), isNull(), contains("anc_protocol.pdf"), isNull(), eq("WEB_ADMIN"));
+
+        // Cross-facility document access denied -> 403
+        Map<String, Object> dbDocFac2 = new LinkedHashMap<>(dbDocFac1);
+        dbDocFac2.put("id", 99);
+        dbDocFac2.put("facilityId", 2);
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_documents"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(dbDocFac2));
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> ctrl.streamContent(99, false)).getStatusCode());
     }
 }

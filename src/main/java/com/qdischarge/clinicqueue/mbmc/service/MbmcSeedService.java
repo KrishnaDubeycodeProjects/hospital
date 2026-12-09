@@ -1,13 +1,17 @@
 package com.qdischarge.clinicqueue.mbmc.service;
 
 import com.qdischarge.clinicqueue.config.AppProperties;
+import com.qdischarge.clinicqueue.service.DocumentStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -25,6 +29,9 @@ public class MbmcSeedService {
     private final AppProperties appProperties;
     private final AtomicBoolean seeded = new AtomicBoolean(false);
 
+    @Autowired(required = false)
+    private DocumentStorageService documentStorageService;
+
     public void ensureBaselineData() {
         schemaService.ensureSchema();
         if (seeded.get()) return;
@@ -32,6 +39,9 @@ public class MbmcSeedService {
             Integer orgCount = jdbc.getJdbcTemplate().queryForObject(
                     "SELECT COUNT(*) FROM clinicqueue.mbmc_org_units", Integer.class);
             if (orgCount != null && orgCount > 0) {
+                if (appProperties.isDemoMode()) {
+                    ensureDemoDocuments();
+                }
                 seeded.set(true);
                 return;
             }
@@ -192,11 +202,188 @@ public class MbmcSeedService {
                     "ON CONFLICT (setting_key) DO NOTHING",
                     new MapSqlParameterSource());
 
+            // 10. Sample Demo Documents (demo-mode only)
+            if (appProperties.isDemoMode()) {
+                ensureDemoDocuments();
+            }
+
             seeded.set(true);
             log.info("MBMC baseline master data & synthetic demo fixtures initialized.");
         } catch (Exception e) {
             log.warn("MBMC seed skipped/partial: {}", e.getMessage());
         }
+    }
+
+    /**
+     * Seeds authentic sample PDF & PNG files into local document storage in demo mode so the
+     * admin document previewer works out-of-the-box without placeholder viewers.
+     */
+    private void ensureDemoDocuments() {
+        if (documentStorageService == null) return;
+        try {
+            List<Map<String, Object>> existing = jdbc.queryForList(
+                    "SELECT id, file_name, content_type, storage_path, is_demo FROM clinicqueue.mbmc_documents WHERE is_deleted = FALSE",
+                    Map.of());
+            if (!existing.isEmpty()) {
+                // In ephemeral environments (/tmp on Lambda), re-hydrate missing demo files if needed
+                for (Map<String, Object> row : existing) {
+                    if (!Boolean.TRUE.equals(row.get("is_demo"))) continue;
+                    String path = (String) row.get("storage_path");
+                    boolean missing = false;
+                    try {
+                        byte[] loaded = documentStorageService.loadFile(path);
+                        missing = (loaded == null || loaded.length == 0);
+                    } catch (Exception ex) {
+                        missing = true;
+                    }
+                    if (missing) {
+                        String fileName = String.valueOf(row.get("file_name"));
+                        String contentType = String.valueOf(row.get("content_type"));
+                        byte[] freshBytes = "image/png".equalsIgnoreCase(contentType)
+                                ? MbmcSampleDocumentHelper.buildSamplePngBytes(480, 280)
+                                : MbmcSampleDocumentHelper.buildSamplePdfBytes(
+                                        fileName.replace(".pdf", "").replace('_', ' '),
+                                        samplePdfPages(fileName));
+                        DocumentStorageService.StoredFile stored = documentStorageService.storeFile(
+                                MbmcSampleDocumentHelper.toMultipartFile("file", fileName, contentType, freshBytes),
+                                "mbmc-docs");
+                        jdbc.update(
+                                "UPDATE clinicqueue.mbmc_documents SET storage_path = :sp, file_size = :fs, file_hash = :fh, updated_at = NOW() WHERE id = :id",
+                                new MapSqlParameterSource("sp", stored.storagePath())
+                                        .addValue("fs", stored.fileSize())
+                                        .addValue("fh", stored.fileHash())
+                                        .addValue("id", row.get("id")));
+                    }
+                }
+                return;
+            }
+
+            List<Integer> facs = jdbc.queryForList(
+                    "SELECT id FROM clinicqueue.mbmc_facilities ORDER BY id LIMIT 1", Map.of(), Integer.class);
+            Integer navgharId = facs.isEmpty() ? null : facs.get(0);
+            List<Integer> fams = jdbc.queryForList(
+                    "SELECT id FROM clinicqueue.family_units WHERE (is_deleted IS NULL OR is_deleted = FALSE) ORDER BY id LIMIT 1",
+                    Map.of(), Integer.class);
+            Integer sampleFamId = fams.isEmpty() ? null : fams.get(0);
+            List<Integer> mems = jdbc.queryForList(
+                    "SELECT id FROM clinicqueue.family_members WHERE (is_deleted IS NULL OR is_deleted = FALSE) ORDER BY id LIMIT 1",
+                    Map.of(), Integer.class);
+            Integer sampleMemId = mems.isEmpty() ? null : mems.get(0);
+
+            insertDemoDoc(
+                    "MBMC ANC High-Risk Care Protocol (Demo)",
+                    "PROGRAMME_GUIDELINE",
+                    "PROGRAMME",
+                    null,
+                    navgharId,
+                    sampleFamId,
+                    sampleMemId,
+                    "MATERNAL",
+                    "mbmc_anc_hrp_protocol.pdf",
+                    "application/pdf",
+                    MbmcSampleDocumentHelper.buildSamplePdfBytes(
+                            "MBMC ANC High-Risk Care Protocol",
+                            samplePdfPages("mbmc_anc_hrp_protocol.pdf")),
+                    "Reference protocol for ASHA and UHC Medical Officer ANC high-risk review."
+            );
+
+            insertDemoDoc(
+                    "Routine Immunisation Micro-Plan & Schedule (Demo)",
+                    "IMMUNISATION_CARD",
+                    "PROGRAMME",
+                    null,
+                    navgharId,
+                    sampleFamId,
+                    sampleMemId,
+                    "CHILD_IMMUNIZATION",
+                    "mbmc_uip_immunisation_schedule.pdf",
+                    "application/pdf",
+                    MbmcSampleDocumentHelper.buildSamplePdfBytes(
+                            "MBMC UIP Immunisation Due-List Guide",
+                            samplePdfPages("mbmc_uip_immunisation_schedule.pdf")),
+                    "National UIP / Maharashtra schedule guide for child mobilisation."
+            );
+
+            insertDemoDoc(
+                    "Navghar Ward Vector Inspection Summary Card (Demo)",
+                    "OUTREACH_NOTICE",
+                    "FACILITY",
+                    navgharId,
+                    navgharId,
+                    null,
+                    null,
+                    "VECTOR",
+                    "navghar_ward_field_card.png",
+                    "image/png",
+                    MbmcSampleDocumentHelper.buildSamplePngBytes(480, 280),
+                    "Sample visual field card for container inspection and monsoon source reduction."
+            );
+        } catch (Exception e) {
+            log.warn("MBMC demo document seed skipped/partial: {}", e.getMessage());
+        }
+    }
+
+    private void insertDemoDoc(String title, String docType, String entityType, Integer entityId,
+                               Integer facilityId, Integer familyUnitId, Integer familyMemberId,
+                               String programme, String fileName, String contentType, byte[] bytes, String notes) throws Exception {
+        DocumentStorageService.StoredFile stored = documentStorageService.storeFile(
+                MbmcSampleDocumentHelper.toMultipartFile("file", fileName, contentType, bytes),
+                "mbmc-docs");
+        jdbc.update(
+                "INSERT INTO clinicqueue.mbmc_documents " +
+                "(title, doc_type, linked_entity_type, linked_entity_id, facility_id, family_unit_id, family_member_id, programme, " +
+                " file_name, content_type, file_size, storage_path, file_hash, uploaded_by, uploaded_by_role, notes, is_demo) " +
+                "VALUES (:title, :dtype, :etype, :eid, :fid, :fuid, :fmid, :prog, :fname, :ctype, :fsize, :spath, :fhash, 'SEED', 'DEPT_ADMIN', :notes, TRUE)",
+                new MapSqlParameterSource()
+                        .addValue("title", title)
+                        .addValue("dtype", docType)
+                        .addValue("etype", entityType)
+                        .addValue("eid", entityId)
+                        .addValue("fid", facilityId)
+                        .addValue("fuid", familyUnitId)
+                        .addValue("fmid", familyMemberId)
+                        .addValue("prog", programme)
+                        .addValue("fname", stored.fileName())
+                        .addValue("ctype", stored.contentType())
+                        .addValue("fsize", stored.fileSize())
+                        .addValue("spath", stored.storagePath())
+                        .addValue("fhash", stored.fileHash())
+                        .addValue("notes", notes));
+    }
+
+    private static List<List<String>> samplePdfPages(String fileName) {
+        if (fileName.contains("immunisation")) {
+            return List.of(
+                    List.of(
+                            "Facility: Navghar Urban Health Centre (MBMC-UHC-NAV)",
+                            "1. Birth Doses: BCG, OPV-0, Hepatitis-B Birth Dose",
+                            "2. 6 Weeks / 10 Weeks / 14 Weeks: OPV-1/2/3, Penta-1/2/3, RVV-1/2/3",
+                            "3. 6 Weeks & 14 Weeks: fIPV-1/2, PCV-1/2 (Booster at 9 months)",
+                            "4. 9 Months: MR-1, Vitamin A Dose 1 (1 lakh IU)"
+                    ),
+                    List.of(
+                            "Follow-up & Booster Schedule (16-24 Months to 16 Years)",
+                            "1. 16-24 Months: MR-2, DPT-Booster-1, OPV-Booster, Vitamin A Dose 2",
+                            "2. 2-5 Years: Six-monthly Vitamin A supplementation (Doses 3 to 9)",
+                            "3. 5-6 Years: DPT-Booster-2",
+                            "4. 10 Years & 16 Years: Td-10 and Td-16"
+                    )
+            );
+        }
+        return List.of(
+                List.of(
+                        "Facility: Navghar Urban Health Centre (MBMC-UHC-NAV)",
+                        "1. Confirm maternal registration and LMP / Expected Delivery Date.",
+                        "2. Record blood pressure, haemoglobin, and danger signs in visit log.",
+                        "3. High-Risk Pregnancy (HRP) flags are set by Medical Officer / ANM only."
+                ),
+                List.of(
+                        "Escalation & Referral Checklist",
+                        "1. Schedule timely follow-up assignment in MBMC Admin Portal.",
+                        "2. Verify completed visit logs before incentive claim calculation.",
+                        "3. Retain supporting referral slips in authenticated document store."
+                )
+        );
     }
 
     private Integer insertFacility(String type, String name, String code, Integer orgUnitId,

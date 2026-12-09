@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Eye, Plus, UserCheck } from 'lucide-react';
+import { Eye, FileText, Plus, RefreshCw, UserCheck } from 'lucide-react';
 import { mbmcApi } from '../../api/mbmcClient';
 import { useToast } from '../../context/ToastContext';
+import DocumentPreviewModal from './DocumentPreviewModal';
+import { DOC_TYPE_LABELS, formatFileSize } from './mbmcHelpers';
 import {
   DataTable,
-  LoadingBlock,
+  DetailDrawer,
+  DetailSection,
   ModalDialog,
   PageHeader,
   Panel,
@@ -18,38 +21,158 @@ import {
   useMbmc,
 } from './mbmcUi';
 
+function WorkerMobileCard({ profile }) {
+  const w = profile.worker;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px' }}>
+      <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '15px', color: '#0F172A' }}>{w.name}</div>
+            <div style={{ fontSize: '12px', color: '#64748B' }}>{w.employee_code || 'ASHA'} · {w.facility_name || 'Unassigned'}</div>
+          </div>
+          <StatusBadge label={w.availability_status || 'ACTIVE'} />
+        </div>
+        <div style={{ marginTop: '8px', fontSize: '12px', color: '#475569' }}>
+          Area: <strong>{w.village_name || '—'}</strong> · Phone: <strong>{w.phone}</strong>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '10px' }}>
+          <div style={{ fontSize: '11px', color: '#64748B', fontWeight: 700 }}>FAMILIES</div>
+          <div style={{ fontSize: '18px', fontWeight: 800, color: '#0F766E' }}>{profile.households.length}</div>
+        </div>
+        <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '10px' }}>
+          <div style={{ fontSize: '11px', color: '#64748B', fontWeight: 700 }}>ACTIVITIES</div>
+          <div style={{ fontSize: '18px', fontWeight: 800, color: '#1D4ED8' }}>{profile.assignments.length}</div>
+        </div>
+      </div>
+
+      <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '12px' }}>
+        <div style={{ fontWeight: 700, fontSize: '12.5px', marginBottom: '8px' }}>Recent Activities</div>
+        {profile.assignments.length === 0 ? (
+          <div style={{ fontSize: '12px', color: '#64748B' }}>No active tasks assigned.</div>
+        ) : (
+          profile.assignments.slice(0, 4).map((a) => (
+            <div key={a.id} style={{ padding: '7px 0', borderTop: '1px solid #F1F5F9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: '12.5px' }}>{a.title}</div>
+                <div style={{ fontSize: '11px', color: '#64748B' }}>Due {fmtDate(a.dueAt)}</div>
+              </div>
+              <StatusBadge label={a.status} />
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function BeneficiaryMobileCard({ detail }) {
+  const b = detail.beneficiary;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px' }}>
+      <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '15px', color: '#0F172A' }}>{b.name}</div>
+            <div style={{ fontSize: '12px', color: '#64748B' }}>
+              {b.age ?? '—'} yrs · {b.gender || '—'} · {b.relationship || 'Member'}
+            </div>
+          </div>
+          {b.is_pregnant && <StatusBadge label={b.is_hrp ? 'HIGH_RISK' : 'ANC'} tone={b.is_hrp ? 'red' : 'blue'} />}
+        </div>
+        <div style={{ marginTop: '8px', fontSize: '12px', color: '#475569' }}>
+          Family: <strong>{b.head_name}</strong> · {b.building_name || b.house_number}, {b.village_name}
+        </div>
+      </div>
+
+      <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '12px' }}>
+        <div style={{ fontWeight: 700, fontSize: '12.5px', marginBottom: '6px' }}>Care Follow-ups ({detail.followUps.length})</div>
+        {detail.followUps.length === 0 ? (
+          <div style={{ fontSize: '12px', color: '#64748B' }}>No pending follow-ups.</div>
+        ) : (
+          detail.followUps.slice(0, 4).map((f) => (
+            <div key={f.id} style={{ padding: '7px 0', borderTop: '1px solid #F1F5F9', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '12.5px' }}>{f.title}</div>
+                <div style={{ fontSize: '11px', color: '#64748B' }}>Due {fmtDate(f.dueDate)}</div>
+              </div>
+              <StatusBadge label={f.status} />
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function MbmcAshaManagementPage() {
   const { selectedFacilityId, facilities, hasPerm } = useMbmc();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
 
   const [workers, setWorkers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState(searchParams.get('q') || '');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
+  const [selectedIds, setSelectedIds] = useState([]);
   const [addOpen, setAddOpen] = useState(false);
   const [profile, setProfile] = useState(null);
-  const [profileTab, setProfileTab] = useState('overview');
-  const [form, setForm] = useState({ name: '', phone: '', employeeCode: '', villageName: '', facilityId: '', role: 'ASHA', availabilityStatus: 'ACTIVE' });
+  const [workerDocs, setWorkerDocs] = useState([]);
+  const [previewDoc, setPreviewDoc] = useState(null);
+  const [form, setForm] = useState({
+    name: '',
+    phone: '',
+    employeeCode: '',
+    villageName: '',
+    facilityId: '',
+    role: 'ASHA',
+    availabilityStatus: 'ACTIVE',
+  });
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
-      setWorkers(await mbmcApi.listAshas({ facilityId: selectedFacilityId || undefined, status: statusFilter || undefined, search: search || undefined }));
+      setWorkers(await mbmcApi.listAshas({
+        facilityId: selectedFacilityId || undefined,
+        status: statusFilter || undefined,
+        search: search || undefined,
+      }));
     } catch (e) {
-      toast.error(e.message);
+      setError(e.message || 'Unable to load ASHA workers');
     } finally {
       setLoading(false);
     }
-  }, [selectedFacilityId, statusFilter, search, toast]);
+  }, [selectedFacilityId, statusFilter, search]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  async function openProfile(phone) {
+  function updateFilter(key, val) {
+    if (key === 'q') setSearch(val);
+    if (key === 'status') setStatusFilter(val);
+    const next = new URLSearchParams(searchParams);
+    if (val) next.set(key, val);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+  }
+
+  async function openProfile(row) {
     try {
-      const data = await mbmcApi.ashaProfile(phone);
-      setProfile(data);
-      setProfileTab('overview');
+      const [data, docsRes] = await Promise.allSettled([
+        mbmcApi.ashaProfile(row.phone),
+        hasPerm('DOCUMENT_VIEW')
+          ? mbmcApi.listDocuments({ facilityId: row.facilityId || undefined, size: 10 })
+          : Promise.resolve({ items: [] }),
+      ]);
+      if (data.status !== 'fulfilled') throw data.reason;
+      setProfile(data.value);
+      setWorkerDocs(docsRes.status === 'fulfilled' ? (docsRes.value.items || []) : []);
     } catch (e) {
       toast.error(e.message);
     }
@@ -58,7 +181,10 @@ export function MbmcAshaManagementPage() {
   async function handleCreate(e) {
     e.preventDefault();
     try {
-      await mbmcApi.createAsha({ ...form, facilityId: form.facilityId ? Number(form.facilityId) : selectedFacilityId });
+      await mbmcApi.createAsha({
+        ...form,
+        facilityId: form.facilityId ? Number(form.facilityId) : selectedFacilityId,
+      });
       toast.success('ASHA worker registered');
       setAddOpen(false);
       setForm({ name: '', phone: '', employeeCode: '', villageName: '', facilityId: '', role: 'ASHA', availabilityStatus: 'ACTIVE' });
@@ -81,25 +207,40 @@ export function MbmcAshaManagementPage() {
   return (
     <div>
       <PageHeader
-        title="ASHA & Field Worker Management"
-        subtitle="Manage worker roster, facility/supervisor mapping, availability, workload, and 360° operational history."
+        title="ASHA Workers"
+        subtitle="Select any worker row to inspect assigned families, field activities, documents, and mobile record preview."
         actions={
-          hasPerm('ASHA_MANAGE') && (
-            <button type="button" onClick={() => setAddOpen(true)} style={mbmcBtnStyle('primary')}>
-              <Plus size={14} /> Register ASHA / ANM
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button type="button" onClick={load} style={mbmcBtnStyle('secondary')}>
+              <RefreshCw size={14} /> Refresh
             </button>
-          )
+            {hasPerm('ASHA_MANAGE') && (
+              <button type="button" onClick={() => setAddOpen(true)} style={mbmcBtnStyle('primary')}>
+                <Plus size={14} /> Register Worker
+              </button>
+            )}
+          </div>
         }
       />
 
       <Panel
-        title="Registered Field Workforce"
+        title="Field Workforce"
         subtitle={`${workers.length} workers in authorised scope`}
         right={
           <>
-            <input type="search" placeholder="Search name, code, area..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ ...inputStyle, width: '210px' }} />
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...inputStyle, width: '150px' }}>
-              <option value="">All Availability</option>
+            <input
+              type="search"
+              placeholder="Search name, code, area..."
+              value={search}
+              onChange={(e) => updateFilter('q', e.target.value)}
+              style={{ ...inputStyle, width: '210px' }}
+            />
+            <select
+              value={statusFilter}
+              onChange={(e) => updateFilter('status', e.target.value)}
+              style={{ ...inputStyle, width: '150px' }}
+            >
+              <option value="">All Statuses</option>
               <option value="ACTIVE">Active</option>
               <option value="ON_LEAVE">On Leave</option>
               <option value="TRAINING">In Training</option>
@@ -109,57 +250,59 @@ export function MbmcAshaManagementPage() {
         }
         noPadding
       >
-        {loading ? (
-          <LoadingBlock />
-        ) : (
-          <DataTable
-            columns={[
-              { key: 'employeeCode', label: 'ID' },
-              {
-                key: 'name',
-                label: 'Worker',
-                render: (r) => (
-                  <div>
-                    <strong>{r.name}</strong>
-                    <div style={{ fontSize: '11.5px', color: '#64748B' }}>{r.phone} · {r.role}</div>
+        <DataTable
+          loading={loading}
+          error={error}
+          onRetry={load}
+          selectable
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          getRowId={(r) => r.phone}
+          onRowClick={openProfile}
+          columns={[
+            {
+              key: 'name',
+              label: 'Worker',
+              render: (r) => (
+                <div>
+                  <strong>{r.name}</strong>
+                  <div style={{ fontSize: '11.5px', color: '#64748B' }}>
+                    {r.employeeCode || r.role} · {r.phone}
                   </div>
-                ),
-              },
-              { key: 'facilityName', label: 'Facility', render: (r) => r.facilityName || 'Unassigned' },
-              { key: 'villageName', label: 'Coverage Area' },
-              { key: 'householdCount', label: 'Households', align: 'right' },
-              { key: 'openAssignments', label: 'Open Tasks', align: 'right' },
-              { key: 'visits30d', label: 'Visits (30d)', align: 'right' },
-              { key: 'lastSyncAt', label: 'Last Sync', render: (r) => fmtDateTime(r.lastSyncAt) },
-              { key: 'availabilityStatus', label: 'Status', render: (r) => <StatusBadge label={r.availabilityStatus} /> },
-              {
-                key: 'actions',
-                label: 'Profile',
-                render: (r) => (
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button type="button" onClick={() => openProfile(r.phone)} style={mbmcBtnStyle('secondary')}>
-                      <UserCheck size={13} /> Profile
-                    </button>
-                    {hasPerm('ASHA_MANAGE') && (
-                      <select
-                        aria-label={`Change availability for ${r.name}`}
-                        value={r.availabilityStatus}
-                        onChange={(e) => changeAvailability(r, e.target.value)}
-                        style={{ ...inputStyle, width: '110px', padding: '5px 7px', fontSize: '12px' }}
-                      >
-                        <option value="ACTIVE">ACTIVE</option>
-                        <option value="ON_LEAVE">ON_LEAVE</option>
-                        <option value="TRAINING">TRAINING</option>
-                        <option value="INACTIVE">INACTIVE</option>
-                      </select>
-                    )}
-                  </div>
-                ),
-              },
-            ]}
-            rows={workers}
-          />
-        )}
+                </div>
+              ),
+            },
+            { key: 'facilityName', label: 'Facility & Area', render: (r) => `${r.facilityName || 'Unassigned'} · ${r.villageName || '—'}` },
+            { key: 'householdCount', label: 'Families', align: 'right' },
+            { key: 'openAssignments', label: 'Open Tasks', align: 'right' },
+            { key: 'availabilityStatus', label: 'Status', render: (r) => <StatusBadge label={r.availabilityStatus} /> },
+            {
+              key: 'actions',
+              label: 'Action',
+              render: (r) => (
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button type="button" onClick={() => openProfile(r)} style={mbmcBtnStyle('secondary')}>
+                    <UserCheck size={13} /> Details
+                  </button>
+                  {hasPerm('ASHA_MANAGE') && (
+                    <select
+                      aria-label={`Change availability for ${r.name}`}
+                      value={r.availabilityStatus}
+                      onChange={(e) => changeAvailability(r, e.target.value)}
+                      style={{ ...inputStyle, width: '115px', padding: '5px 7px', fontSize: '12px' }}
+                    >
+                      <option value="ACTIVE">ACTIVE</option>
+                      <option value="ON_LEAVE">ON_LEAVE</option>
+                      <option value="TRAINING">TRAINING</option>
+                      <option value="INACTIVE">INACTIVE</option>
+                    </select>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+          rows={workers}
+        />
       </Panel>
 
       <ModalDialog open={addOpen} title="Register ASHA / ANM Worker" onClose={() => setAddOpen(false)}>
@@ -195,7 +338,7 @@ export function MbmcAshaManagementPage() {
             </select>
           </div>
           <div>
-            <label style={labelStyle}>Approved Coverage Locality / Village *</label>
+            <label style={labelStyle}>Coverage Locality / Village *</label>
             <input required value={form.villageName} onChange={(e) => setForm({ ...form, villageName: e.target.value })} style={inputStyle} />
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
@@ -205,44 +348,29 @@ export function MbmcAshaManagementPage() {
         </form>
       </ModalDialog>
 
-      <ModalDialog
+      <DetailDrawer
         open={Boolean(profile)}
-        title={profile?.worker?.name || 'ASHA Worker Profile'}
+        breadcrumbs={['MBMC Health Admin', 'ASHA Workers', profile?.worker?.name || 'Worker']}
+        title={profile?.worker?.name || 'ASHA Worker'}
         subtitle={`${profile?.worker?.employee_code || '—'} · ${profile?.worker?.facility_name || 'Unassigned Facility'}`}
+        backLabel="Back to ASHA Workers"
         onClose={() => setProfile(null)}
-        width="820px"
+        mobilePreviewContent={profile ? <WorkerMobileCard profile={profile} /> : null}
       >
         {profile && (
           <div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '14px', borderBottom: '1px solid #E2E8F0', paddingBottom: '10px' }}>
-              {['overview', 'households', 'assignments', 'visits', 'beneficiaries', 'incentives', 'audit'].map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setProfileTab(t)}
-                  style={{
-                    ...mbmcBtnStyle(profileTab === t ? 'primary' : 'secondary'),
-                    padding: '5px 10px',
-                    fontSize: '12px',
-                    textTransform: 'capitalize',
-                  }}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-            {profileTab === 'overview' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '13px' }}>
+            <DetailSection title="Basic Details & Assigned Area">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', fontSize: '13px' }}>
                 <div><strong>Phone:</strong> {profile.worker.phone}</div>
                 <div><strong>Status:</strong> <StatusBadge label={profile.worker.availability_status || 'ACTIVE'} /></div>
-                <div><strong>Coverage:</strong> {profile.worker.village_name}</div>
+                <div><strong>Coverage Area:</strong> {profile.worker.village_name || '—'}</div>
                 <div><strong>Supervisor / ANM:</strong> {profile.worker.supervisor_phone || profile.worker.anm_phone || '—'}</div>
-                <div><strong>Households Assigned:</strong> {profile.households.length}</div>
-                <div><strong>Total Assignments:</strong> {profile.assignments.length}</div>
               </div>
-            )}
-            {profileTab === 'households' && (
+            </DetailSection>
+
+            <DetailSection title={`Related Families (${profile.households.length})`}>
               <DataTable
+                pageSize={5}
                 columns={[
                   { key: 'headName', label: 'Head' },
                   { key: 'buildingName', label: 'Building' },
@@ -251,106 +379,149 @@ export function MbmcAshaManagementPage() {
                 ]}
                 rows={profile.households}
               />
-            )}
-            {profileTab === 'assignments' && (
+            </DetailSection>
+
+            <DetailSection title={`Activity History (${profile.assignments.length} tasks · ${profile.visits.length} visits)`}>
               <DataTable
+                pageSize={5}
                 columns={[
                   { key: 'assignmentCode', label: 'Code' },
-                  { key: 'title', label: 'Title' },
+                  { key: 'title', label: 'Activity' },
                   { key: 'priority', label: 'Priority', render: (r) => <StatusBadge label={r.priority} /> },
                   { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
                   { key: 'dueAt', label: 'Due', render: (r) => fmtDate(r.dueAt) },
                 ]}
                 rows={profile.assignments}
               />
+            </DetailSection>
+
+            {hasPerm('DOCUMENT_VIEW') && (
+              <DetailSection title={`Facility Documents (${workerDocs.length})`}>
+                <DataTable
+                  pageSize={5}
+                  emptyText="No documents linked to this facility."
+                  columns={[
+                    { key: 'title', label: 'Document', render: (r) => <strong>{r.title}</strong> },
+                    { key: 'docType', label: 'Category', render: (r) => DOC_TYPE_LABELS[r.docType] || r.docType },
+                    { key: 'fileSize', label: 'Size', render: (r) => formatFileSize(r.fileSize) },
+                    {
+                      key: 'actions',
+                      label: 'Preview',
+                      render: (r) => (
+                        <button type="button" onClick={() => setPreviewDoc(r)} style={mbmcBtnStyle('secondary')}>
+                          <FileText size={13} /> Open
+                        </button>
+                      ),
+                    },
+                  ]}
+                  rows={workerDocs}
+                />
+              </DetailSection>
             )}
-            {profileTab === 'visits' && (
+
+            <DetailSection title={`Review & Audit History (${profile.auditHistory.length})`}>
               <DataTable
-                columns={[
-                  { key: 'visitDate', label: 'Date', render: (r) => fmtDate(r.visitDate) },
-                  { key: 'buildingName', label: 'Building' },
-                  { key: 'visitStatus', label: 'Status', render: (r) => <StatusBadge label={r.visitStatus} /> },
-                  { key: 'outcome', label: 'Outcome' },
-                  { key: 'durationMins', label: 'Mins', align: 'right' },
-                ]}
-                rows={profile.visits}
-              />
-            )}
-            {profileTab === 'beneficiaries' && (
-              <DataTable
-                columns={[
-                  { key: 'name', label: 'Name' },
-                  { key: 'age', label: 'Age' },
-                  { key: 'gender', label: 'Gender' },
-                  { key: 'buildingName', label: 'Building' },
-                ]}
-                rows={profile.beneficiaries}
-              />
-            )}
-            {profileTab === 'incentives' && (
-              <DataTable
-                columns={[
-                  { key: 'claimNumber', label: 'Claim No' },
-                  { key: 'claimPeriod', label: 'Period' },
-                  { key: 'netAmount', label: 'Net (INR)' },
-                  { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
-                ]}
-                rows={profile.incentives}
-              />
-            )}
-            {profileTab === 'audit' && (
-              <DataTable
+                pageSize={5}
+                emptyText="No audit history recorded for this worker."
                 columns={[
                   { key: 'createdAt', label: 'Time', render: (r) => fmtDateTime(r.createdAt) },
-                  { key: 'actorId', label: 'Actor' },
+                  { key: 'actorId', label: 'Staff' },
                   { key: 'action', label: 'Action' },
                   { key: 'reason', label: 'Reason' },
                 ]}
                 rows={profile.auditHistory}
               />
-            )}
+            </DetailSection>
           </div>
         )}
-      </ModalDialog>
+      </DetailDrawer>
+
+      <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} canDownload={hasPerm('DOCUMENT_VIEW')} />
     </div>
   );
 }
 
 export function MbmcHouseholdManagementPage() {
   const { selectedFacilityId, facilities, hasPerm } = useMbmc();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const [households, setHouseholds] = useState([]);
   const [hierarchy, setHierarchy] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [selectedHousehold, setSelectedHousehold] = useState(null);
+  const [householdDocs, setHouseholdDocs] = useState([]);
+  const [previewDoc, setPreviewDoc] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [form, setForm] = useState({ headName: '', houseNumber: '', villageName: '', buildingName: '', wing: '', floor: '', flatUnitNumber: '', primaryPhone: '', ashaWorkerPhone: '', facilityId: '' });
+  const [form, setForm] = useState({
+    headName: '',
+    houseNumber: '',
+    villageName: '',
+    buildingName: '',
+    wing: '',
+    floor: '',
+    flatUnitNumber: '',
+    primaryPhone: '',
+    ashaWorkerPhone: '',
+    facilityId: '',
+  });
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
       const [hRows, treeRows] = await Promise.all([
-        mbmcApi.listHouseholds({ facilityId: selectedFacilityId || undefined, search: search || undefined, incompleteOnly: incompleteOnly || undefined }),
+        mbmcApi.listHouseholds({
+          facilityId: selectedFacilityId || undefined,
+          search: search || undefined,
+          incompleteOnly: incompleteOnly || undefined,
+        }),
         mbmcApi.householdHierarchy(selectedFacilityId),
       ]);
       setHouseholds(hRows);
       setHierarchy(treeRows);
     } catch (e) {
-      toast.error(e.message);
+      setError(e.message || 'Unable to load families');
     } finally {
       setLoading(false);
     }
-  }, [selectedFacilityId, search, incompleteOnly, toast]);
+  }, [selectedFacilityId, search, incompleteOnly]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  function updateSearch(val) {
+    setSearch(val);
+    const next = new URLSearchParams(searchParams);
+    if (val) next.set('q', val);
+    else next.delete('q');
+    setSearchParams(next, { replace: true });
+  }
+
+  async function openHouseholdDetail(row) {
+    setSelectedHousehold(row);
+    if (hasPerm('DOCUMENT_VIEW')) {
+      try {
+        const res = await mbmcApi.listDocuments({ familyUnitId: row.id, size: 10 });
+        setHouseholdDocs(res.items || []);
+      } catch {
+        setHouseholdDocs([]);
+      }
+    }
+  }
 
   async function handleCreate(e) {
     e.preventDefault();
     try {
-      await mbmcApi.createHousehold({ ...form, facilityId: form.facilityId ? Number(form.facilityId) : selectedFacilityId });
-      toast.success('Household added');
+      await mbmcApi.createHousehold({
+        ...form,
+        facilityId: form.facilityId ? Number(form.facilityId) : selectedFacilityId,
+      });
+      toast.success('Family registered');
       setAddOpen(false);
       load();
     } catch (err) {
@@ -361,80 +532,162 @@ export function MbmcHouseholdManagementPage() {
   return (
     <div>
       <PageHeader
-        title="Household & Building Hierarchy"
-        subtitle="Preserves houseNumber and villageName alongside buildingName, wing, floor, and flatUnitNumber for urban MBMC coverage."
+        title="Families & Houses"
+        subtitle="Manage registered families, building/flat coverage, assigned ASHA workers, and missing address flags."
         actions={
           hasPerm('HOUSEHOLD_MANAGE') && (
             <button type="button" onClick={() => setAddOpen(true)} style={mbmcBtnStyle('primary')}>
-              <Plus size={14} /> Add Household
+              <Plus size={14} /> Add Family
             </button>
           )
         }
       />
 
       <div style={{ marginBottom: '20px' }}>
-        <Panel title="Building Coverage Hierarchy (Aggregated)" subtitle="Facility → Locality → Building → Wing → Floor" noPadding>
-          {loading ? (
-            <LoadingBlock />
-          ) : (
-            <DataTable
-              columns={[
-                { key: 'facilityName', label: 'Facility' },
-                { key: 'locality', label: 'Locality / Village' },
-                { key: 'buildingName', label: 'Building', render: (r) => <strong>{r.buildingName}</strong> },
-                { key: 'wing', label: 'Wing' },
-                { key: 'floor', label: 'Floor' },
-                { key: 'householdCount', label: 'Households', align: 'right' },
-                { key: 'visited30d', label: 'Visited (30d)', align: 'right' },
-                {
-                  key: 'overdueCount',
-                  label: 'Overdue',
-                  align: 'right',
-                  render: (r) => Number(r.overdueCount) > 0 ? <StatusBadge label={r.overdueCount} tone="red" /> : '0',
-                },
-              ]}
-              rows={hierarchy}
-            />
-          )}
+        <Panel title="Area & Building Summary" subtitle="Facility → Locality → Building coverage" noPadding>
+          <DataTable
+            loading={loading}
+            error={error}
+            onRetry={load}
+            pageSize={8}
+            columns={[
+              { key: 'facilityName', label: 'Facility' },
+              { key: 'locality', label: 'Locality' },
+              { key: 'buildingName', label: 'Building', render: (r) => <strong>{r.buildingName}</strong> },
+              { key: 'householdCount', label: 'Families', align: 'right' },
+              {
+                key: 'overdueCount',
+                label: 'Overdue',
+                align: 'right',
+                render: (r) => (Number(r.overdueCount) > 0 ? <StatusBadge label={r.overdueCount} tone="red" /> : '0'),
+              },
+            ]}
+            rows={hierarchy}
+          />
         </Panel>
       </div>
 
       <Panel
-        title="Household Registry"
+        title="Registered Families"
+        subtitle={`${households.length} families`}
         right={
           <>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600 }}>
               <input type="checkbox" checked={incompleteOnly} onChange={(e) => setIncompleteOnly(e.target.checked)} />
               Incomplete addresses only
             </label>
-            <input type="search" placeholder="Search head, building, flat..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ ...inputStyle, width: '220px' }} />
+            <input
+              type="search"
+              placeholder="Search head, building, flat..."
+              value={search}
+              onChange={(e) => updateSearch(e.target.value)}
+              style={{ ...inputStyle, width: '220px' }}
+            />
           </>
         }
         noPadding
       >
         <DataTable
+          loading={loading}
+          error={error}
+          onRetry={load}
+          selectable
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          onRowClick={openHouseholdDetail}
           columns={[
-            { key: 'headName', label: 'Head of Household', render: (r) => <strong>{r.headName}</strong> },
+            { key: 'headName', label: 'Head of Family', render: (r) => <strong>{r.headName}</strong> },
             {
               key: 'address',
-              label: 'Structured Address',
+              label: 'Address',
               render: (r) => (
                 <div style={{ fontSize: '12.5px' }}>
-                  {r.buildingName ? `${r.buildingName} · Wing ${r.wing || '-'} · Fl ${r.floor || '-'} · Flat ${r.flatUnitNumber || '-'}` : `House #${r.houseNumber || '—'}`}
+                  {r.buildingName
+                    ? `${r.buildingName} · Flat ${r.flatUnitNumber || '-'}`
+                    : `House #${r.houseNumber || '—'}`}
                   <div style={{ color: '#64748B', fontSize: '11.5px' }}>{r.villageName}</div>
                 </div>
               ),
             },
-            { key: 'primaryPhone', label: 'Contact' },
             { key: 'ashaWorkerName', label: 'Assigned ASHA', render: (r) => r.ashaWorkerName || r.ashaWorkerPhone },
             { key: 'memberCount', label: 'Members', align: 'right' },
             { key: 'lastVisitedAt', label: 'Last Visit', render: (r) => fmtDate(r.lastVisitedAt) },
+            {
+              key: 'actions',
+              label: 'Details',
+              render: (r) => (
+                <button type="button" onClick={() => openHouseholdDetail(r)} style={mbmcBtnStyle('secondary')}>
+                  Inspect
+                </button>
+              ),
+            },
           ]}
           rows={households}
         />
       </Panel>
 
-      <ModalDialog open={addOpen} title="Register Household" onClose={() => setAddOpen(false)}>
+      <DetailDrawer
+        open={Boolean(selectedHousehold)}
+        breadcrumbs={['MBMC Health Admin', 'Families & Houses', selectedHousehold?.headName || 'Family']}
+        title={selectedHousehold?.headName || 'Family Record'}
+        subtitle={`${selectedHousehold?.facilityName || 'MBMC'} · ${selectedHousehold?.villageName || ''}`}
+        backLabel="Back to Families"
+        onClose={() => setSelectedHousehold(null)}
+        mobilePreviewContent={
+          selectedHousehold ? (
+            <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '12px', fontSize: '13px' }}>
+              <div style={{ fontWeight: 800, fontSize: '15px' }}>{selectedHousehold.headName}</div>
+              <div style={{ color: '#64748B', fontSize: '12px', marginTop: '4px' }}>
+                {selectedHousehold.buildingName || `House #${selectedHousehold.houseNumber}`}, {selectedHousehold.villageName}
+              </div>
+              <div style={{ marginTop: '8px', display: 'flex', justifyContent: 'space-between' }}>
+                <span>Members: <strong>{selectedHousehold.memberCount}</strong></span>
+                <StatusBadge label={selectedHousehold.verificationStatus || 'UNVERIFIED'} />
+              </div>
+            </div>
+          ) : null
+        }
+      >
+        {selectedHousehold && (
+          <div>
+            <DetailSection title="Basic Details & Assigned Worker">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', fontSize: '13px' }}>
+                <div><strong>Head of Family:</strong> {selectedHousehold.headName}</div>
+                <div><strong>Contact:</strong> {selectedHousehold.primaryPhone || '—'}</div>
+                <div><strong>Assigned ASHA:</strong> {selectedHousehold.ashaWorkerName || selectedHousehold.ashaWorkerPhone}</div>
+                <div><strong>Facility:</strong> {selectedHousehold.facilityName || '—'}</div>
+                <div><strong>Building / House:</strong> {selectedHousehold.buildingName || `House #${selectedHousehold.houseNumber || '—'}`}</div>
+                <div><strong>Last Visited:</strong> {fmtDate(selectedHousehold.lastVisitedAt)}</div>
+              </div>
+            </DetailSection>
+
+            {hasPerm('DOCUMENT_VIEW') && (
+              <DetailSection title={`Linked Documents (${householdDocs.length})`}>
+                <DataTable
+                  pageSize={5}
+                  emptyText="No documents linked to this family."
+                  columns={[
+                    { key: 'title', label: 'Document', render: (r) => <strong>{r.title}</strong> },
+                    { key: 'docType', label: 'Category', render: (r) => DOC_TYPE_LABELS[r.docType] || r.docType },
+                    {
+                      key: 'actions',
+                      label: 'Preview',
+                      render: (r) => (
+                        <button type="button" onClick={() => setPreviewDoc(r)} style={mbmcBtnStyle('secondary')}>
+                          <FileText size={13} /> Open
+                        </button>
+                      ),
+                    },
+                  ]}
+                  rows={householdDocs}
+                />
+              </DetailSection>
+            )}
+          </div>
+        )}
+      </DetailDrawer>
+
+      <ModalDialog open={addOpen} title="Register Family" onClose={() => setAddOpen(false)}>
         <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <div><label style={labelStyle}>Head Name *</label><input required value={form.headName} onChange={(e) => setForm({ ...form, headName: e.target.value })} style={inputStyle} /></div>
@@ -442,7 +695,7 @@ export function MbmcHouseholdManagementPage() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <div><label style={labelStyle}>House Number *</label><input required value={form.houseNumber} onChange={(e) => setForm({ ...form, houseNumber: e.target.value })} style={inputStyle} /></div>
-            <div><label style={labelStyle}>Village / Locality *</label><input required value={form.villageName} onChange={(e) => setForm({ ...form, villageName: e.target.value })} style={inputStyle} /></div>
+            <div><label style={labelStyle}>Locality / Village *</label><input required value={form.villageName} onChange={(e) => setForm({ ...form, villageName: e.target.value })} style={inputStyle} /></div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '8px' }}>
             <div><label style={labelStyle}>Building</label><input value={form.buildingName} onChange={(e) => setForm({ ...form, buildingName: e.target.value })} style={inputStyle} /></div>
@@ -459,48 +712,77 @@ export function MbmcHouseholdManagementPage() {
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
             <button type="button" onClick={() => setAddOpen(false)} style={mbmcBtnStyle('secondary')}>Cancel</button>
-            <button type="submit" style={mbmcBtnStyle('primary')}>Save Household</button>
+            <button type="submit" style={mbmcBtnStyle('primary')}>Save Family</button>
           </div>
         </form>
       </ModalDialog>
+
+      <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} canDownload={hasPerm('DOCUMENT_VIEW')} />
     </div>
   );
 }
 
 export function MbmcBeneficiaryManagementPage() {
   const { selectedFacilityId, hasPerm } = useMbmc();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
 
   const [rows, setRows] = useState([]);
   const [dups, setDups] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState(searchParams.get('q') || '');
-  const [programme, setProgramme] = useState('');
+  const [programme, setProgramme] = useState(searchParams.get('programme') || '');
   const [unmask, setUnmask] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [detail, setDetail] = useState(null);
+  const [benDocs, setBenDocs] = useState([]);
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
       const [bRows, dRows] = await Promise.all([
-        mbmcApi.listBeneficiaries({ facilityId: selectedFacilityId || undefined, programme: programme || undefined, search: search || undefined, unmask }),
+        mbmcApi.listBeneficiaries({
+          facilityId: selectedFacilityId || undefined,
+          programme: programme || undefined,
+          search: search || undefined,
+          unmask,
+        }),
         mbmcApi.duplicateCandidates(),
       ]);
       setRows(bRows);
       setDups(dRows);
     } catch (e) {
-      toast.error(e.message);
+      setError(e.message || 'Unable to load beneficiaries');
     } finally {
       setLoading(false);
     }
-  }, [selectedFacilityId, programme, search, unmask, toast]);
+  }, [selectedFacilityId, programme, search, unmask]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  async function openDetail(id) {
+  function updateFilter(key, val) {
+    if (key === 'q') setSearch(val);
+    if (key === 'programme') setProgramme(val);
+    const next = new URLSearchParams(searchParams);
+    if (val) next.set(key, val);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+  }
+
+  async function openDetail(row) {
     try {
-      setDetail(await mbmcApi.beneficiaryDetail(id));
+      const [benRes, docsRes] = await Promise.allSettled([
+        mbmcApi.beneficiaryDetail(row.id),
+        hasPerm('DOCUMENT_VIEW') ? mbmcApi.listDocuments({ familyMemberId: row.id, size: 10 }) : Promise.resolve({ items: [] }),
+      ]);
+      if (benRes.status !== 'fulfilled') throw benRes.reason;
+      setDetail(benRes.value);
+      setBenDocs(docsRes.status === 'fulfilled' ? (docsRes.value.items || []) : []);
     } catch (e) {
       toast.error(e.message);
     }
@@ -521,8 +803,8 @@ export function MbmcBeneficiaryManagementPage() {
   return (
     <div>
       <PageHeader
-        title="Beneficiary Registry"
-        subtitle="Role-scoped beneficiary records with default contact masking, provenance tracking, and human-reviewed duplicate detection."
+        title="Beneficiaries"
+        subtitle="Click any beneficiary row to inspect healthcare details, visit history, linked documents, and mobile view preview."
         actions={
           hasPerm('BENEFICIARY_SENSITIVE_UNMASK') && (
             <button type="button" onClick={() => setUnmask((u) => !u)} style={mbmcBtnStyle(unmask ? 'danger' : 'secondary')}>
@@ -534,11 +816,12 @@ export function MbmcBeneficiaryManagementPage() {
 
       {dups.length > 0 && (
         <div style={{ marginBottom: '20px' }}>
-          <Panel title={`Potential Duplicate Candidates (${dups.length})`} subtitle="Flagged for human review — records are never auto-merged" noPadding>
+          <Panel title={`Potential Duplicate Records (${dups.length})`} subtitle="Flagged for human review — records are never auto-merged" noPadding>
             <DataTable
+              pageSize={5}
               columns={[
-                { key: 'a', label: 'Record A', render: (r) => `#${r.memberAId} ${r.memberAName} (${r.memberAAge ?? '?'}y, ${r.villageA})` },
-                { key: 'b', label: 'Record B', render: (r) => `#${r.memberBId} ${r.memberBName} (${r.memberBAge ?? '?'}y, ${r.villageB})` },
+                { key: 'memberAName', label: 'Record A', render: (r) => `#${r.memberAId} ${r.memberAName} (${r.memberAAge ?? '?'}y, ${r.villageA})` },
+                { key: 'memberBName', label: 'Record B', render: (r) => `#${r.memberBId} ${r.memberBName} (${r.memberBAge ?? '?'}y, ${r.villageB})` },
                 {
                   key: 'actions',
                   label: 'Review',
@@ -558,92 +841,143 @@ export function MbmcBeneficiaryManagementPage() {
       )}
 
       <Panel
-        title="Beneficiaries"
+        title="Beneficiary Registry"
+        subtitle={`${rows.length} beneficiaries`}
         right={
           <>
-            <select value={programme} onChange={(e) => setProgramme(e.target.value)} style={{ ...inputStyle, width: '160px' }}>
-              <option value="">All Cohorts</option>
+            <select value={programme} onChange={(e) => updateFilter('programme', e.target.value)} style={{ ...inputStyle, width: '160px' }}>
+              <option value="">All Programmes</option>
               <option value="MATERNAL">Pregnant</option>
               <option value="HRP">High-Risk Pregnancy</option>
               <option value="CHILD">Child (&le;5 yrs)</option>
-              <option value="NCD">NCD / Chronic</option>
+              <option value="NCD">Chronic Care (NCD)</option>
             </select>
-            <input type="search" placeholder="Search beneficiary or building..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ ...inputStyle, width: '210px' }} />
+            <input
+              type="search"
+              placeholder="Search beneficiary or building..."
+              value={search}
+              onChange={(e) => updateFilter('q', e.target.value)}
+              style={{ ...inputStyle, width: '210px' }}
+            />
           </>
         }
         noPadding
       >
-        {loading ? (
-          <LoadingBlock />
-        ) : (
-          <DataTable
-            columns={[
-              { key: 'name', label: 'Beneficiary', render: (r) => <strong>{r.name}</strong> },
-              { key: 'ageGender', label: 'Age / Sex', render: (r) => `${r.age ?? '—'} / ${r.gender || '—'}` },
-              { key: 'phone', label: 'Contact' },
-              { key: 'location', label: 'Household / Building', render: (r) => `${r.buildingName || r.villageName || '—'} (${r.familyHeadName})` },
-              {
-                key: 'flags',
-                label: 'Programme Flags',
-                render: (r) => (
-                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                    {r.isPregnant && <StatusBadge label={r.isHrp ? 'HRP' : 'ANC'} tone={r.isHrp ? 'red' : 'blue'} />}
-                    {r.hasChronicCondition && <StatusBadge label={r.chronicConditionType || 'NCD'} tone="amber" />}
-                    {r.isAbhaLinked && <StatusBadge label="ABHA" tone="green" />}
-                  </div>
-                ),
-              },
-              { key: 'actions', label: 'Detail', render: (r) => <button type="button" onClick={() => openDetail(r.id)} style={mbmcBtnStyle('secondary')}>Inspect</button> },
-            ]}
-            rows={rows}
-          />
-        )}
+        <DataTable
+          loading={loading}
+          error={error}
+          onRetry={load}
+          selectable
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          onRowClick={openDetail}
+          columns={[
+            { key: 'name', label: 'Beneficiary', render: (r) => <strong>{r.name}</strong> },
+            { key: 'age', label: 'Age / Sex', render: (r) => `${r.age ?? '—'} / ${r.gender || '—'}` },
+            { key: 'familyHeadName', label: 'Family & Area', render: (r) => `${r.familyHeadName} · ${r.buildingName || r.villageName || '—'}` },
+            {
+              key: 'flags',
+              label: 'Health Priority',
+              render: (r) => (
+                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                  {r.isPregnant && <StatusBadge label={r.isHrp ? 'HRP' : 'ANC'} tone={r.isHrp ? 'red' : 'blue'} />}
+                  {r.hasChronicCondition && <StatusBadge label={r.chronicConditionType || 'NCD'} tone="amber" />}
+                  {r.isAbhaLinked && <StatusBadge label="ABHA" tone="green" />}
+                </div>
+              ),
+            },
+            {
+              key: 'actions',
+              label: 'Details',
+              render: (r) => (
+                <button type="button" onClick={() => openDetail(r)} style={mbmcBtnStyle('secondary')}>
+                  Inspect
+                </button>
+              ),
+            },
+          ]}
+          rows={rows}
+        />
       </Panel>
 
-      <ModalDialog
+      <DetailDrawer
         open={Boolean(detail)}
+        breadcrumbs={['MBMC Health Admin', 'Beneficiaries', detail?.beneficiary?.name || 'Record']}
         title={detail?.beneficiary?.name || 'Beneficiary Record'}
-        subtitle={`Internal ID #${detail?.beneficiary?.id} · ${detail?.beneficiary?.facility_name || 'MBMC'}`}
+        subtitle={`Record #${detail?.beneficiary?.id} · ${detail?.beneficiary?.facility_name || 'MBMC'}`}
+        backLabel="Back to Beneficiaries"
         onClose={() => setDetail(null)}
-        width="760px"
+        mobilePreviewContent={detail ? <BeneficiaryMobileCard detail={detail} /> : null}
       >
         {detail && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '13px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', backgroundColor: '#F8FAFC', padding: '12px', borderRadius: '8px', border: '1px solid #E2E8F0' }}>
-              <div><strong>Household Head:</strong> {detail.beneficiary.head_name}</div>
-              <div><strong>Contact:</strong> {detail.beneficiary.phone || '—'}</div>
-              <div><strong>Address:</strong> {detail.beneficiary.building_name || detail.beneficiary.house_number}, {detail.beneficiary.village_name}</div>
-              <div><strong>Assigned ASHA:</strong> {detail.beneficiary.asha_worker_phone}</div>
-              <div><strong>Last Survey:</strong> {fmtDateTime(detail.beneficiary.last_survey_date)}</div>
-              <div><strong>Created At:</strong> {fmtDateTime(detail.beneficiary.created_at)}</div>
-            </div>
-            <div>
-              <strong>Programme Enrolments ({detail.enrolments.length})</strong>
+          <div>
+            <DetailSection title="Basic Details & Assigned Worker">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', fontSize: '13px' }}>
+                <div><strong>Household Head:</strong> {detail.beneficiary.head_name}</div>
+                <div><strong>Contact:</strong> {detail.beneficiary.phone || '—'}</div>
+                <div><strong>Address:</strong> {detail.beneficiary.building_name || detail.beneficiary.house_number}, {detail.beneficiary.village_name}</div>
+                <div><strong>Assigned ASHA:</strong> {detail.beneficiary.asha_worker_phone}</div>
+                <div><strong>Last Survey:</strong> {fmtDateTime(detail.beneficiary.last_survey_date)}</div>
+                <div><strong>Registered:</strong> {fmtDateTime(detail.beneficiary.created_at)}</div>
+              </div>
+            </DetailSection>
+
+            <DetailSection title={`Healthcare Info & Programmes (${detail.enrolments.length})`}>
               <DataTable
+                pageSize={5}
+                emptyText="No programme enrolments recorded."
                 columns={[
                   { key: 'programme', label: 'Programme' },
-                  { key: 'riskLevel', label: 'Risk', render: (r) => <StatusBadge label={r.riskLevel} /> },
+                  { key: 'riskLevel', label: 'Priority', render: (r) => <StatusBadge label={r.riskLevel} /> },
                   { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
-                  { key: 'riskReason', label: 'Reason' },
+                  { key: 'riskReason', label: 'Notes' },
                 ]}
                 rows={detail.enrolments}
               />
-            </div>
-            <div>
-              <strong>Follow-up &amp; Visit Provenance ({detail.visits.length} visits)</strong>
+            </DetailSection>
+
+            <DetailSection title={`Activity History (${detail.visits.length} visits · ${detail.followUps.length} follow-ups)`}>
               <DataTable
+                pageSize={5}
+                emptyText="No visits logged yet."
                 columns={[
                   { key: 'visitDate', label: 'Date', render: (r) => fmtDate(r.visitDate) },
                   { key: 'visitStatus', label: 'Status', render: (r) => <StatusBadge label={r.visitStatus} /> },
-                  { key: 'localTime', label: 'Local Device Time', render: (r) => fmtDateTime(r.localTime) },
-                  { key: 'serverTime', label: 'Server Receipt Time', render: (r) => fmtDateTime(r.serverTime) },
+                  { key: 'localTime', label: 'Recorded On Phone', render: (r) => fmtDateTime(r.localTime) },
+                  { key: 'serverTime', label: 'Received By Server', render: (r) => fmtDateTime(r.serverTime) },
                 ]}
                 rows={detail.visits}
               />
-            </div>
+            </DetailSection>
+
+            {hasPerm('DOCUMENT_VIEW') && (
+              <DetailSection title={`Documents (${benDocs.length})`}>
+                <DataTable
+                  pageSize={5}
+                  emptyText="No documents attached to this beneficiary."
+                  columns={[
+                    { key: 'title', label: 'Document', render: (r) => <strong>{r.title}</strong> },
+                    { key: 'docType', label: 'Category', render: (r) => DOC_TYPE_LABELS[r.docType] || r.docType },
+                    { key: 'fileSize', label: 'Size', render: (r) => formatFileSize(r.fileSize) },
+                    {
+                      key: 'actions',
+                      label: 'Preview',
+                      render: (r) => (
+                        <button type="button" onClick={() => setPreviewDoc(r)} style={mbmcBtnStyle('secondary')}>
+                          <FileText size={13} /> Open
+                        </button>
+                      ),
+                    },
+                  ]}
+                  rows={benDocs}
+                />
+              </DetailSection>
+            )}
           </div>
         )}
-      </ModalDialog>
+      </DetailDrawer>
+
+      <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} canDownload={hasPerm('DOCUMENT_VIEW')} />
     </div>
   );
 }

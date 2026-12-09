@@ -1,20 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { choApi } from '../../api/client';
 import {
-  Users,
-  Stethoscope,
-  PhoneCall,
-  Check,
-  X,
+  AlertTriangle,
+  BarChart3,
   Building2,
-  Volume2,
+  Check,
+  ClipboardCheck,
+  PhoneCall,
   RefreshCw,
-  Wifi
+  Smartphone,
+  Stethoscope,
+  User,
+  Users,
+  Volume2,
+  Wifi,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import AshaFieldWorkerApp from './AshaFieldWorkerApp';
+
+const AVATAR_TONES = [
+  ['#dcfce7', '#15803d'],
+  ['#e0f2fe', '#0369a1'],
+  ['#fef3c7', '#b45309'],
+  ['#f3e8ff', '#7c3aed'],
+];
 
 export default function AshaAdminDashboard() {
   const { admin, logout } = useAuth();
@@ -22,17 +34,11 @@ export default function AshaAdminDashboard() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  // Active Role: 'CHO' | 'ASHA' (can switch with 1-click or via ?role=asha)
   const initialRole = searchParams.get('role')?.toUpperCase() === 'ASHA' ? 'ASHA' : 'CHO';
   const [currentRole, setCurrentRole] = useState(initialRole);
-
-  // Active Tab: 'Overview' | 'Workers' | 'Referrals'
   const [activeTab, setActiveTab] = useState('Workers');
-
-  // Selected ASHA Worker for drilldown modal
   const [selectedWorker, setSelectedWorker] = useState(null);
 
-  // Referral validation (triage / transport sign-off) modal state
   const [validationTarget, setValidationTarget] = useState(null);
   const [approvedReferralIds, setApprovedReferralIds] = useState(new Set());
   const [validationNote, setValidationNote] = useState('');
@@ -40,29 +46,26 @@ export default function AshaAdminDashboard() {
   const [bottomNav, setBottomNav] = useState('dashboard');
   const [isSpeaking, setIsSpeaking] = useState(false);
 
-  // ASHA Workers Data
   const [workers, setWorkers] = useState([]);
-
-  // Live CHO sector data (workers + referrals). No sample patients or invented vitals.
+  const [criticalReferrals, setCriticalReferrals] = useState([]);
   const [sectorStatus, setSectorStatus] = useState(choApi.hasSession() ? 'loading' : 'no-session');
-
-  const GENDER_HI = { Female: 'महिला', Male: 'पुरुष', Other: 'अन्य' };
-  const AVATAR_TONES = [['#dcfce7', '#15803d'], ['#e0f2fe', '#0369a1'], ['#fef3c7', '#b45309'], ['#f3e8ff', '#7c3aed']];
 
   const formatDate = (iso) => {
     if (!iso) return '—';
     const d = new Date(iso);
-    return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('hi-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    return Number.isNaN(d.getTime())
+      ? '—'
+      : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
   };
 
   const daysUntil = (iso) => {
     if (!iso) return null;
     const due = new Date(iso);
-    if (isNaN(due.getTime())) return null;
+    if (Number.isNaN(due.getTime())) return null;
     return Math.ceil((due.getTime() - Date.now()) / 86400000);
   };
 
-  const loadSector = React.useCallback(async () => {
+  const loadSector = useCallback(async () => {
     if (!choApi.hasSession()) {
       setSectorStatus('no-session');
       return;
@@ -80,7 +83,12 @@ export default function AshaAdminDashboard() {
       setWorkers(
         workersRes.value.map((w, i) => ({
           id: `w-${w.phone}`,
-          avatar: String(w.name || '?').split(' ').map((x) => x[0] || '').join('').slice(0, 2).toUpperCase(),
+          avatar: String(w.name || '?')
+            .split(' ')
+            .map((x) => x[0] || '')
+            .join('')
+            .slice(0, 2)
+            .toUpperCase(),
           avatarBg: AVATAR_TONES[i % AVATAR_TONES.length][0],
           avatarColor: AVATAR_TONES[i % AVATAR_TONES.length][1],
           name: w.name || '—',
@@ -106,21 +114,16 @@ export default function AshaAdminDashboard() {
             serverId: r.id,
             name: r.patientName || r.familyHeadName || '—',
             age: r.age != null ? r.age : '—',
-            gender: GENDER_HI[r.gender] || '—',
+            gender: r.gender || '—',
             houseNo: r.houseNumber || '—',
             village: r.villageName || '—',
             phone: r.patientPhone || '',
-            abhaId: '',
             workerName: r.ashaWorkerName || r.ashaWorkerPhone || '—',
-            doctorName: '',
-            prescriptions: '',
-            prescriptionDeadline: '',
             reason: r.title || r.taskType || '—',
             tier: left != null && left <= 7 ? 'urgent_7d' : 'semi_urgent_14d',
             daysLeft: left != null ? Math.max(left, 0) : '—',
-            condition: r.description || '',
             vitals: r.description || '—',
-            referralSource: r.taskType === 'REFERRAL_MISSED' ? 'अस्पताल रेफरल' : 'आशा फील्ड रेफरल',
+            referralSource: r.taskType === 'REFERRAL_MISSED' ? 'Hospital Referral' : 'ASHA Field Referral',
             choNote: r.choNote || '',
             approved: r.status === 'APPROVED_CHO',
           };
@@ -135,8 +138,22 @@ export default function AshaAdminDashboard() {
     loadSector();
   }, [loadSector]);
 
-  // Critical Referrals List
-  const [criticalReferrals, setCriticalReferrals] = useState([]);
+  const overviewStats = useMemo(() => {
+    const totalFamilies = workers.reduce((sum, w) => sum + w.families, 0);
+    const totalSurveys = workers.reduce((sum, w) => sum + w.surveys, 0);
+    const totalPregnant = workers.reduce((sum, w) => sum + w.hrpCount, 0);
+    const totalNcd = workers.reduce((sum, w) => sum + w.ncdCount, 0);
+    const pendingReferrals = criticalReferrals.filter((r) => !approvedReferralIds.has(r.id)).length;
+    const urgentReferrals = criticalReferrals.filter((r) => !approvedReferralIds.has(r.id) && r.tier === 'urgent_7d').length;
+    return {
+      totalFamilies,
+      totalSurveys,
+      totalPregnant,
+      totalNcd,
+      pendingReferrals,
+      urgentReferrals,
+    };
+  }, [workers, criticalReferrals, approvedReferralIds]);
 
   const handleApproveReferral = async (id, note) => {
     const target = criticalReferrals.find((r) => r.id === id);
@@ -147,10 +164,10 @@ export default function AshaAdminDashboard() {
       const status = e?.response?.status;
       toast.error(
         status === 404
-          ? 'यह रेफरल आपके सेक्टर में नहीं है।'
+          ? 'This referral is not in your assigned sector.'
           : status === 401 || status === 403
-          ? 'सीएचओ लॉगिन आवश्यक।'
-          : 'सत्यापन सहेजा नहीं गया। पुनः प्रयास करें।'
+          ? 'Please sign in as a CHO supervisor to approve referrals.'
+          : 'Could not save review. Try again.'
       );
       return false;
     }
@@ -159,7 +176,7 @@ export default function AshaAdminDashboard() {
       next.add(id);
       return next;
     });
-    toast.success('रेफरल सत्यापित।');
+    toast.success('Referral verified.');
     return true;
   };
 
@@ -172,7 +189,7 @@ export default function AshaAdminDashboard() {
       setShowNotesSuccess(false);
       setValidationTarget(null);
       setValidationNote('');
-    }, 1200);
+    }, 1000);
   };
 
   const playVoiceBanner = () => {
@@ -182,15 +199,17 @@ export default function AshaAdminDashboard() {
         setIsSpeaking(false);
         return;
       }
-      const utter = new SpeechSynthesisUtterance('सीएचओ सेक्टर अवलोकन। आयुष्मान आरोग्य मंदिर पोर्टल।');
-      utter.lang = 'hi-IN';
+      const utter = new SpeechSynthesisUtterance(
+        `Sector overview. ${workers.length} ASHA workers active and ${overviewStats.pendingReferrals} referrals awaiting review.`
+      );
+      utter.lang = 'en-IN';
       utter.rate = 0.95;
       utter.onend = () => setIsSpeaking(false);
       utter.onerror = () => setIsSpeaking(false);
       setIsSpeaking(true);
       window.speechSynthesis.speak(utter);
     } else {
-      toast.info('सीएचओ सेक्टर अवलोकन: आशा कार्यकर्ताओं की कार्य प्रगति सक्रिय है।');
+      toast.info(`Sector overview: ${workers.length} ASHA workers active.`);
     }
   };
 
@@ -209,78 +228,69 @@ export default function AshaAdminDashboard() {
           minHeight: '100vh',
           display: 'flex',
           flexDirection: 'column',
-          boxShadow: '0 4px 24px rgba(0, 0, 0, 0.08)',
+          boxShadow: '0 4px 24px rgba(15, 23, 42, 0.08)',
           position: 'relative',
         }}
       >
-        {/* TOP BRAND HEADER */}
         <header
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '14px 18px',
-            borderBottom: '1px solid #f1f5f9',
+            padding: '14px 16px',
+            borderBottom: '1px solid #e2e8f0',
             backgroundColor: '#ffffff',
             position: 'sticky',
             top: 0,
             zIndex: 30,
+            gap: '8px',
+            flexWrap: 'wrap',
           }}
         >
-          {/* Logo & Brand */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }} onClick={() => navigate('/')}>
             <div
               style={{
-                width: '38px',
-                height: '38px',
+                width: '36px',
+                height: '36px',
                 borderRadius: '10px',
-                backgroundColor: '#ffffff',
+                backgroundColor: '#0f766e',
+                color: '#ffffff',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '3px',
-                boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)',
-                border: '1px solid #E2E8F0',
+                fontWeight: 800,
+                fontSize: '13px',
                 flexShrink: 0,
               }}
             >
-              <img
-                src="/aarogya_flow_icon_transparent_hd.png"
-                alt="Aarogya Flow"
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                onError={(e) => {
-                  e.currentTarget.onerror = null;
-                  e.currentTarget.src = '/aarogya_flow_icon_transparent.png';
-                }}
-              />
+              AF
             </div>
             <div>
-              <div style={{ fontSize: '16.5px', fontWeight: '800', color: '#0f172a', letterSpacing: '-0.02em', lineHeight: 1.1 }}>
+              <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', lineHeight: 1.1 }}>
                 Aarogya Flow
               </div>
-              <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '500', marginTop: '2px' }}>
-                Care Closer. Healthier Tomorrow.
+              <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 500, marginTop: '2px' }}>
+                Supervisor &amp; Field Portal
               </div>
             </div>
           </div>
 
-          {/* Right Actions & Badges */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '5px',
+                gap: '4px',
                 backgroundColor: '#ecfdf5',
-                color: '#059669',
+                color: '#065f46',
                 border: '1px solid #a7f3d0',
-                padding: '4px 10px',
-                borderRadius: '20px',
-                fontSize: '12px',
-                fontWeight: '700',
+                padding: '4px 9px',
+                borderRadius: '9999px',
+                fontSize: '11.5px',
+                fontWeight: 700,
               }}
             >
-              <Wifi size={13} color="#059669" />
+              <Wifi size={12} />
               <span>Online</span>
             </div>
 
@@ -292,21 +302,18 @@ export default function AshaAdminDashboard() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                backgroundColor: '#F3E8FF',
-                color: '#7E22CE',
-                border: '1.5px solid #D8B4FE',
-                padding: '5px 11px',
-                borderRadius: '20px',
+                backgroundColor: '#f0fdfa',
+                color: '#0f766e',
+                border: '1px solid #99f6e4',
+                padding: '5px 10px',
+                borderRadius: '9999px',
                 fontSize: '11.5px',
-                fontWeight: '800',
+                fontWeight: 700,
                 textDecoration: 'none',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-                transition: 'all 0.15s ease',
               }}
-              title="Launch standalone React Native mobile app in a new window"
             >
-              <span>📱</span>
-              <span>Expo Mobile</span>
+              <Smartphone size={13} />
+              <span>Mobile App</span>
             </a>
 
             <button
@@ -314,62 +321,53 @@ export default function AshaAdminDashboard() {
               onClick={() => {
                 const next = currentRole === 'CHO' ? 'ASHA' : 'CHO';
                 setCurrentRole(next);
-                toast.success(`Role switched to ${next === 'CHO' ? 'Community Health Officer (CHO Supervisor)' : 'ASHA Worker (Field Staff)'}`);
+                toast.success(`View switched to ${next === 'CHO' ? 'CHO Supervisor' : 'ASHA Field Worker'}`);
               }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '6px',
-                backgroundColor: currentRole === 'CHO' ? '#EFF6FF' : '#DCFCE7',
-                color: currentRole === 'CHO' ? '#1D4ED8' : '#15803D',
-                border: currentRole === 'CHO' ? '1.5px solid #93C5FD' : '1.5px solid #86EFAC',
-                padding: '5px 12px',
-                borderRadius: '20px',
-                fontSize: '12px',
-                fontWeight: '800',
+                gap: '5px',
+                backgroundColor: currentRole === 'CHO' ? '#eff6ff' : '#ecfdf5',
+                color: currentRole === 'CHO' ? '#1e40af' : '#065f46',
+                border: currentRole === 'CHO' ? '1px solid #bfdbfe' : '1px solid #a7f3d0',
+                padding: '5px 10px',
+                borderRadius: '9999px',
+                fontSize: '11.5px',
+                fontWeight: 700,
                 cursor: 'pointer',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
-                transition: 'all 0.15s ease',
               }}
-              title="Click to switch between CHO Supervisor and ASHA Worker roles"
             >
-              <Users size={13} />
-              <span>Role: {currentRole}</span>
-              <RefreshCw size={11} style={{ marginLeft: '2px' }} />
+              <Users size={12} />
+              <span>{currentRole}</span>
+              <RefreshCw size={11} />
             </button>
 
             <button
               type="button"
-              onClick={() => navigate(admin ? '/admin' : '/')}
+              onClick={() => navigate(admin ? '/admin' : '/mbmc')}
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                backgroundColor: '#F1F5F9',
-                color: '#475569',
-                border: '1px solid #CBD5E1',
+                backgroundColor: '#f1f5f9',
+                color: '#334155',
+                border: '1px solid #cbd5e1',
                 padding: '5px 10px',
-                borderRadius: '20px',
+                borderRadius: '9999px',
                 fontSize: '11.5px',
-                fontWeight: '700',
+                fontWeight: 700,
                 cursor: 'pointer',
               }}
-              title="Exit to Hospital Portal"
             >
-              <span>←</span>
-              <span>{admin ? 'Admin' : 'Exit'}</span>
+              {admin ? 'Admin' : 'MBMC'}
             </button>
           </div>
         </header>
 
-        {/* CHO SECTOR SESSION STATUS (live data only) */}
         {currentRole === 'CHO' && sectorStatus !== 'ready' && (
           <div
             role="status"
             style={{
               margin: '12px 16px 0',
               padding: '12px 14px',
-              borderRadius: '12px',
+              borderRadius: '10px',
               border: sectorStatus === 'loading' ? '1px solid #bae6fd' : '1px solid #fecaca',
               backgroundColor: sectorStatus === 'loading' ? '#f0f9ff' : '#fef2f2',
               display: 'flex',
@@ -378,10 +376,10 @@ export default function AshaAdminDashboard() {
               gap: '10px',
             }}
           >
-            <span style={{ fontSize: '13px', fontWeight: '700', color: sectorStatus === 'loading' ? '#075985' : '#991b1b', lineHeight: 1.4 }}>
-              {sectorStatus === 'loading' && 'सेक्टर डेटा लोड हो रहा है…'}
-              {sectorStatus === 'no-session' && 'सीएचओ लॉगिन आवश्यक'}
-              {sectorStatus === 'denied' && 'सीएचओ सत्यापन विफल — पुनः लॉगिन करें'}
+            <span style={{ fontSize: '13px', fontWeight: 700, color: sectorStatus === 'loading' ? '#075985' : '#991b1b' }}>
+              {sectorStatus === 'loading' && 'Loading sector records...'}
+              {sectorStatus === 'no-session' && 'CHO sign-in required to view sector data'}
+              {sectorStatus === 'denied' && 'Session expired — please sign in again'}
             </span>
             {sectorStatus !== 'loading' && (
               <button
@@ -391,33 +389,31 @@ export default function AshaAdminDashboard() {
                   navigate('/login/cho?redirect=' + encodeURIComponent('/asha-dashboard'));
                 }}
                 style={{
-                  minHeight: '44px',
+                  minHeight: '40px',
                   padding: '0 14px',
-                  borderRadius: '10px',
+                  borderRadius: '8px',
                   border: 'none',
                   backgroundColor: '#dc2626',
                   color: '#ffffff',
-                  fontSize: '13px',
-                  fontWeight: '800',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
                   cursor: 'pointer',
                 }}
               >
-                सीएचओ लॉगिन
+                CHO Sign In
               </button>
             )}
           </div>
         )}
 
-        {/* SCROLLABLE MAIN BODY */}
-        <main style={{ flex: 1, padding: '16px 16px 80px', overflowY: 'auto' }}>
+        <main style={{ flex: 1, padding: '16px 16px 84px', overflowY: 'auto' }}>
           {bottomNav === 'profile' ? (
-            /* PROFILE SCREEN TAB */
             <div style={{ padding: '8px 0' }}>
               <div
                 style={{
                   backgroundColor: '#ffffff',
-                  border: '1.5px solid #e2e8f0',
-                  borderRadius: '16px',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '14px',
                   padding: '20px',
                   textAlign: 'center',
                   marginBottom: '16px',
@@ -425,13 +421,13 @@ export default function AshaAdminDashboard() {
               >
                 <div
                   style={{
-                    width: '64px',
-                    height: '64px',
+                    width: '60px',
+                    height: '60px',
                     borderRadius: '50%',
-                    backgroundColor: '#004d40',
+                    backgroundColor: '#0f766e',
                     color: '#ffffff',
-                    fontWeight: '800',
-                    fontSize: '24px',
+                    fontWeight: 800,
+                    fontSize: '20px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -440,29 +436,19 @@ export default function AshaAdminDashboard() {
                 >
                   CHO
                 </div>
-                <div style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a' }}>
-                  डॉ. अनीता वर्मा
+                <div style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
+                  CHO Sector Supervisor
                 </div>
                 <div style={{ fontSize: '13px', color: '#64748b', marginTop: '2px' }}>
-                  कम्युनिटी हेल्थ ऑफिसर (CHO) • सेक्टर 4
-                </div>
-                <div style={{ fontSize: '12px', color: '#059669', fontWeight: '700', marginTop: '4px' }}>
-                  आयुष्मान आरोग्य मंदिर, चांदपुर
+                  Community Health Officer · MBMC Health Facility
                 </div>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ padding: '14px', backgroundColor: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>संपर्क मोबाइल</div>
-                  <div style={{ fontSize: '14px', fontWeight: '700', color: '#0f172a', marginTop: '2px' }}>
-                    +91 98765 43200
-                  </div>
-                </div>
-
-                <div style={{ padding: '14px', backgroundColor: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>कार्यक्षेत्र एवं सेक्टर</div>
-                  <div style={{ fontSize: '14px', fontWeight: '700', color: '#0f172a', marginTop: '2px' }}>
-                    चांदपुर, रामपुर, खेड़ा, बरखेड़ा
+                <div style={{ padding: '14px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600 }}>Active ASHA Workers</div>
+                  <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>
+                    {workers.length} registered in sector
                   </div>
                 </div>
 
@@ -470,107 +456,80 @@ export default function AshaAdminDashboard() {
                   type="button"
                   onClick={handleLogout}
                   style={{
-                    marginTop: '20px',
-                    padding: '13px',
-                    backgroundColor: '#fee2e2',
-                    color: '#dc2626',
+                    marginTop: '12px',
+                    padding: '12px',
+                    backgroundColor: '#fef2f2',
+                    color: '#b91c1c',
                     border: '1px solid #fecaca',
-                    borderRadius: '12px',
+                    borderRadius: '10px',
                     fontSize: '14px',
-                    fontWeight: '700',
+                    fontWeight: 700,
                     cursor: 'pointer',
                   }}
                 >
-                  लॉगआउट करें (Log Out)
+                  Sign Out
                 </button>
               </div>
             </div>
           ) : currentRole === 'ASHA' ? (
             <AshaFieldWorkerApp onSwitchRole={() => setCurrentRole('CHO')} />
           ) : (
-              <>
-                {/* AYUSHMAN AROGYA MANDIR (HWC) BANNER CARD */}
-                <div
+            <>
+              <div
                 style={{
                   backgroundColor: '#ffffff',
-                  border: '1.5px solid #e2e8f0',
-                  borderRadius: '16px',
-                  padding: '16px',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '14px',
+                  padding: '14px',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '14px',
-                  marginBottom: '14px',
-                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.03)',
+                  gap: '12px',
+                  marginBottom: '12px',
                 }}
               >
                 <div
                   style={{
-                    width: '48px',
-                    height: '48px',
-                    borderRadius: '14px',
-                    backgroundColor: currentRole === 'CHO' ? '#eff6ff' : '#ecfdf5',
+                    width: '44px',
+                    height: '44px',
+                    borderRadius: '12px',
+                    backgroundColor: '#f0fdfa',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     flexShrink: 0,
                   }}
                 >
-                  <Building2 size={26} color={currentRole === 'CHO' ? '#1d4ed8' : '#059669'} />
+                  <Building2 size={22} color="#0f766e" />
                 </div>
                 <div style={{ flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                    <div style={{ fontSize: '16.5px', fontWeight: '800', color: '#0f172a', lineHeight: 1.2 }}>
-                      आयुष्मान आरोग्य मंदिर (HWC)
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = currentRole === 'CHO' ? 'ASHA' : 'CHO';
-                        setCurrentRole(next);
-                        toast.success(`Role switched to ${next === 'CHO' ? 'CHO Supervisor' : 'ASHA Field Worker'}`);
-                      }}
-                      style={{
-                        fontSize: '11px',
-                        padding: '3px 8px',
-                        borderRadius: '6px',
-                        backgroundColor: currentRole === 'CHO' ? '#dbeafe' : '#dcfce7',
-                        color: currentRole === 'CHO' ? '#1e40af' : '#15803d',
-                        border: 'none',
-                        fontWeight: '700',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                      }}
-                    >
-                      <RefreshCw size={10} /> Switch Role: {currentRole === 'CHO' ? 'ASHA' : 'CHO'}
-                    </button>
+                  <div style={{ fontSize: '15.5px', fontWeight: 800, color: '#0f172a' }}>
+                    Ayushman Arogya Mandir (HWC)
                   </div>
-                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px', fontWeight: '500' }}>
-                    {currentRole === 'CHO'
-                      ? 'कम्युनिटी हेल्थ ऑफिसर (CHO Supervisor) कार्यक्षेत्र पोर्टल'
-                      : 'आशा कार्यकर्ता (ASHA Field Worker) ग्राम सर्वेक्षण एवं रेफरल पोर्टल'}
+                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                    Community Health Officer Supervisor Portal
                   </div>
                 </div>
               </div>
 
-              {/* VOICE GUIDE BANNER (CHO Dashboard announcement) */}
               <div
                 onClick={playVoiceBanner}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && playVoiceBanner()}
                 style={{
                   backgroundColor: '#f0fdf4',
-                  border: '1.5px solid #bbf7d0',
-                  borderRadius: '14px',
-                  padding: '12px 14px',
+                  border: '1px solid #bbf7d0',
+                  borderRadius: '12px',
+                  padding: '10px 14px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  marginBottom: '16px',
+                  marginBottom: '14px',
                   cursor: 'pointer',
                 }}
               >
-                <span style={{ fontSize: '13.5px', fontWeight: '700', color: '#166534' }}>
-                  सीएचओ सेक्टर अवलोकन (CHO Dashboard)
+                <span style={{ fontSize: '13px', fontWeight: 700, color: '#166534' }}>
+                  Listen to Sector Summary
                 </span>
                 <div
                   style={{
@@ -583,40 +542,31 @@ export default function AshaAdminDashboard() {
                     justifyContent: 'center',
                   }}
                 >
-                  <Volume2 size={17} color="#15803d" />
+                  <Volume2 size={16} color="#15803d" />
                 </div>
               </div>
 
-              {/* 3 TABS PILLS */}
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr 1fr',
-                  gap: '8px',
-                  marginBottom: '18px',
-                }}
-              >
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', marginBottom: '16px' }}>
                 <button
                   type="button"
                   onClick={() => setActiveTab('Overview')}
                   style={{
                     padding: '10px 6px',
-                    borderRadius: '12px',
-                    border: activeTab === 'Overview' ? 'none' : '1px solid #e2e8f0',
-                    backgroundColor: activeTab === 'Overview' ? '#004d40' : '#ffffff',
+                    borderRadius: '10px',
+                    border: activeTab === 'Overview' ? '1px solid #0f766e' : '1px solid #e2e8f0',
+                    backgroundColor: activeTab === 'Overview' ? '#0f766e' : '#ffffff',
                     color: activeTab === 'Overview' ? '#ffffff' : '#475569',
-                    fontSize: '12.5px',
-                    fontWeight: '700',
+                    fontSize: '12px',
+                    fontWeight: 700,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: '4px',
-                    transition: 'all 0.15s ease',
+                    gap: '5px',
                   }}
                 >
-                  <span>📊</span>
-                  <span>सेक्टर अवलोकन</span>
+                  <BarChart3 size={14} />
+                  <span>Overview</span>
                 </button>
 
                 <button
@@ -624,22 +574,21 @@ export default function AshaAdminDashboard() {
                   onClick={() => setActiveTab('Workers')}
                   style={{
                     padding: '10px 6px',
-                    borderRadius: '12px',
-                    border: activeTab === 'Workers' ? 'none' : '1px solid #e2e8f0',
-                    backgroundColor: activeTab === 'Workers' ? '#004d40' : '#ffffff',
+                    borderRadius: '10px',
+                    border: activeTab === 'Workers' ? '1px solid #0f766e' : '1px solid #e2e8f0',
+                    backgroundColor: activeTab === 'Workers' ? '#0f766e' : '#ffffff',
                     color: activeTab === 'Workers' ? '#ffffff' : '#475569',
-                    fontSize: '12.5px',
-                    fontWeight: '700',
+                    fontSize: '12px',
+                    fontWeight: 700,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: '4px',
-                    transition: 'all 0.15s ease',
+                    gap: '5px',
                   }}
                 >
-                  <span>👩‍💼</span>
-                  <span>आशा कार्यकर्ता</span>
+                  <Users size={14} />
+                  <span>Workers ({workers.length})</span>
                 </button>
 
                 <button
@@ -647,225 +596,153 @@ export default function AshaAdminDashboard() {
                   onClick={() => setActiveTab('Referrals')}
                   style={{
                     padding: '10px 6px',
-                    borderRadius: '12px',
-                    border: activeTab === 'Referrals' ? 'none' : '1px solid #e2e8f0',
-                    backgroundColor: activeTab === 'Referrals' ? '#004d40' : '#ffffff',
+                    borderRadius: '10px',
+                    border: activeTab === 'Referrals' ? '1px solid #0f766e' : '1px solid #e2e8f0',
+                    backgroundColor: activeTab === 'Referrals' ? '#0f766e' : '#ffffff',
                     color: activeTab === 'Referrals' ? '#ffffff' : '#475569',
-                    fontSize: '12.5px',
-                    fontWeight: '700',
+                    fontSize: '12px',
+                    fontWeight: 700,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: '4px',
-                    transition: 'all 0.15s ease',
+                    gap: '5px',
                   }}
                 >
-                  <span>⚠️</span>
-                  <span>गंभीर रेफरल (4)</span>
+                  <AlertTriangle size={14} />
+                  <span>Referrals ({overviewStats.pendingReferrals})</span>
                 </button>
               </div>
 
-              {/* TAB 1: WORKERS PERFORMANCE LIST */}
               {activeTab === 'Workers' && (
-                <div>
-                  <div
-                    style={{
-                      fontSize: '14.5px',
-                      fontWeight: '800',
-                      color: '#475569',
-                      marginBottom: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <span>सेक्टर की आशा कार्यकर्ताओं की कार्य प्रगति</span>
-                    <span style={{ fontSize: '12px', fontWeight: '600', color: '#059669' }}>
-                      {workers.length} कार्यकर्ता सक्रिय
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {workers.map((worker) => (
-                      <div
-                        key={worker.id}
-                        style={{
-                          backgroundColor: '#ffffff',
-                          borderRadius: '16px',
-                          border: '1.5px solid #f1f5f9',
-                          padding: '16px',
-                          boxShadow: '0 2px 8px rgba(0, 0, 0, 0.03)',
-                        }}
-                      >
-                        {/* Worker Header */}
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                            <div
-                              style={{
-                                width: '42px',
-                                height: '42px',
-                                borderRadius: '50%',
-                                backgroundColor: worker.avatarBg,
-                                color: worker.avatarColor,
-                                fontWeight: '800',
-                                fontSize: '15px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}
-                            >
-                              {worker.avatar}
-                            </div>
-                            <div>
-                              <div style={{ fontSize: '15.5px', fontWeight: '800', color: '#0f172a' }}>
-                                {worker.name}
-                              </div>
-                              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '1px' }}>
-                                गाँव: {worker.village} • {worker.phone}
-                              </div>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => setSelectedWorker(worker)}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {workers.length === 0 && sectorStatus === 'ready' && (
+                    <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '13px', border: '1px solid #e2e8f0', borderRadius: '12px' }}>
+                      No ASHA workers found in your sector.
+                    </div>
+                  )}
+                  {workers.map((worker) => (
+                    <div
+                      key={worker.id}
+                      style={{
+                        backgroundColor: '#ffffff',
+                        borderRadius: '14px',
+                        border: '1px solid #e2e8f0',
+                        padding: '14px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                          <div
                             style={{
-                              backgroundColor: '#f1f5f9',
-                              color: '#004d40',
-                              border: 'none',
-                              borderRadius: '8px',
-                              padding: '6px 12px',
-                              fontSize: '12px',
-                              fontWeight: '700',
-                              cursor: 'pointer',
+                              width: '40px',
+                              height: '40px',
+                              borderRadius: '50%',
+                              backgroundColor: worker.avatarBg,
+                              color: worker.avatarColor,
+                              fontWeight: 800,
+                              fontSize: '14px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
                             }}
                           >
-                            विवरण देखें
-                          </button>
+                            {worker.avatar}
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>{worker.name}</div>
+                            <div style={{ fontSize: '12px', color: '#64748b' }}>
+                              {worker.village} · {worker.phone}
+                            </div>
+                          </div>
                         </div>
 
-                        {/* Divider */}
-                        <div style={{ height: '1px', backgroundColor: '#f1f5f9', margin: '10px 0' }} />
-
-                        {/* 3 Metric Counts */}
-                        <div
+                        <button
+                          type="button"
+                          onClick={() => setSelectedWorker(worker)}
                           style={{
-                            display: 'grid',
-                            gridTemplateColumns: '1fr 1fr 1fr',
-                            textAlign: 'center',
+                            backgroundColor: '#f1f5f9',
+                            color: '#0f766e',
+                            border: '1px solid #cbd5e1',
+                            borderRadius: '8px',
+                            padding: '6px 10px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          <div>
-                            <div style={{ fontSize: '17px', fontWeight: '800', color: '#0f172a' }}>
-                              {worker.families}
-                            </div>
-                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '600' }}>
-                              परिवार
-                            </div>
-                          </div>
+                          Details
+                        </button>
+                      </div>
 
-                          <div style={{ borderLeft: '1px solid #f1f5f9', borderRight: '1px solid #f1f5f9' }}>
-                            <div style={{ fontSize: '17px', fontWeight: '800', color: '#0f172a' }}>
-                              {worker.surveys}
-                            </div>
-                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '600' }}>
-                              सर्वेक्षण पूर्ण
-                            </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', textAlign: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '10px' }}>
+                        <div>
+                          <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>{worker.families}</div>
+                          <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>Families</div>
+                        </div>
+                        <div style={{ borderLeft: '1px solid #f1f5f9', borderRight: '1px solid #f1f5f9' }}>
+                          <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>{worker.surveys}</div>
+                          <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>Surveys</div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '16px', fontWeight: 800, color: worker.referrals > 0 ? '#dc2626' : '#0f172a' }}>
+                            {worker.referrals}
                           </div>
-
-                          <div>
-                            <div style={{ fontSize: '17px', fontWeight: '800', color: '#dc2626' }}>
-                              {worker.referrals}
-                            </div>
-                            <div style={{ fontSize: '11px', color: '#dc2626', fontWeight: '600' }}>
-                              लंबित रेफरल
-                            </div>
-                          </div>
+                          <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>Referrals</div>
                         </div>
                       </div>
-                    ))}
-                  </div>
+                    </div>
+                  ))}
                 </div>
               )}
 
-              {/* TAB 2: SECTOR OVERVIEW */}
               {activeTab === 'Overview' && (
                 <div>
-                  <div style={{ fontSize: '14.5px', fontWeight: '800', color: '#475569', marginBottom: '12px' }}>
-                    एचडब्ल्यूसी सेक्टर समग्र स्वास्थ्य सांख्यिकी
-                  </div>
-
-                  {/* 6 Key Stat Cards */}
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: '10px',
-                      marginBottom: '16px',
-                    }}
-                  >
-                    <div style={{ backgroundColor: '#f8fafc', padding: '14px', borderRadius: '14px', border: '1px solid #e2e8f0' }}>
-                      <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: '600' }}>🏠 कुल परिवार</div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: '#0f172a', marginTop: '4px' }}>84</div>
-                      <div style={{ fontSize: '11px', color: '#059669', marginTop: '2px' }}>4 गाँव आच्छादित</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '14px' }}>
+                    <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                      <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600 }}>Registered Families</div>
+                      <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+                        {overviewStats.totalFamilies}
+                      </div>
                     </div>
-
-                    <div style={{ backgroundColor: '#f0fdf4', padding: '14px', borderRadius: '14px', border: '1px solid #bbf7d0' }}>
-                      <div style={{ fontSize: '11.5px', color: '#166534', fontWeight: '600' }}>🤰 गर्भवती महिलाएँ</div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: '#15803d', marginTop: '4px' }}>14</div>
-                      <div style={{ fontSize: '11px', color: '#15803d', marginTop: '2px' }}>100% पंजीकृत</div>
+                    <div style={{ backgroundColor: '#f0fdf4', padding: '12px', borderRadius: '12px', border: '1px solid #bbf7d0' }}>
+                      <div style={{ fontSize: '11.5px', color: '#166534', fontWeight: 600 }}>Pregnant Beneficiaries</div>
+                      <div style={{ fontSize: '22px', fontWeight: 800, color: '#15803d', marginTop: '4px' }}>
+                        {overviewStats.totalPregnant}
+                      </div>
                     </div>
-
-                    <div style={{ backgroundColor: '#fef2f2', padding: '14px', borderRadius: '14px', border: '1px solid #fecaca' }}>
-                      <div style={{ fontSize: '11.5px', color: '#991b1b', fontWeight: '600' }}>⚠️ उच्च जोखिम (HRP)</div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: '#dc2626', marginTop: '4px' }}>4</div>
-                      <div style={{ fontSize: '11px', color: '#dc2626', marginTop: '2px' }}>नियमित निगरानी</div>
+                    <div style={{ backgroundColor: '#eff6ff', padding: '12px', borderRadius: '12px', border: '1px solid #bfdbfe' }}>
+                      <div style={{ fontSize: '11.5px', color: '#1e40af', fontWeight: 600 }}>Chronic Care (NCD)</div>
+                      <div style={{ fontSize: '22px', fontWeight: 800, color: '#1d4ed8', marginTop: '4px' }}>
+                        {overviewStats.totalNcd}
+                      </div>
                     </div>
-
-                    <div style={{ backgroundColor: '#eff6ff', padding: '14px', borderRadius: '14px', border: '1px solid #bfdbfe' }}>
-                      <div style={{ fontSize: '11.5px', color: '#1e40af', fontWeight: '600' }}>🩺 गैर-संचारी (NCD)</div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: '#2563eb', marginTop: '4px' }}>18</div>
-                      <div style={{ fontSize: '11px', color: '#2563eb', marginTop: '2px' }}>BP व शुगर मरीज</div>
-                    </div>
-
-                    <div style={{ backgroundColor: '#faf5ff', padding: '14px', borderRadius: '14px', border: '1px solid #e9d5ff' }}>
-                      <div style={{ fontSize: '11.5px', color: '#6b21a8', fontWeight: '600' }}>📋 पूर्ण सर्वेक्षण</div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: '#7e22ce', marginTop: '4px' }}>81</div>
-                      <div style={{ fontSize: '11px', color: '#7e22ce', marginTop: '2px' }}>96.4% कवरेज</div>
-                    </div>
-
-                    <div style={{ backgroundColor: '#fffbeb', padding: '14px', borderRadius: '14px', border: '1px solid #fde68a' }}>
-                      <div style={{ fontSize: '11.5px', color: '#92400e', fontWeight: '600' }}>🚨 कुल सक्रिय रेफरल</div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: '#d97706', marginTop: '4px' }}>11</div>
-                      <div style={{ fontSize: '11px', color: '#d97706', marginTop: '2px' }}>4 गंभीर प्राथमिकता</div>
+                    <div style={{ backgroundColor: '#fef2f2', padding: '12px', borderRadius: '12px', border: '1px solid #fecaca' }}>
+                      <div style={{ fontSize: '11.5px', color: '#991b1b', fontWeight: 600 }}>Pending Referrals</div>
+                      <div style={{ fontSize: '22px', fontWeight: 800, color: '#dc2626', marginTop: '4px' }}>
+                        {overviewStats.pendingReferrals}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Village Breakdown */}
-                  <div
-                    style={{
-                      backgroundColor: '#ffffff',
-                      border: '1.5px solid #e2e8f0',
-                      borderRadius: '16px',
-                      padding: '16px',
-                    }}
-                  >
-                    <div style={{ fontSize: '14px', fontWeight: '800', color: '#0f172a', marginBottom: '10px' }}>
-                      गाँव अनुसार प्रगति
+                  <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px' }}>
+                    <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', marginBottom: '10px' }}>
+                      Progress by Area
                     </div>
                     {workers.map((w) => (
                       <div key={w.id} style={{ marginBottom: '10px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: '600', marginBottom: '4px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
                           <span>{w.village} ({w.name})</span>
-                          <span>{w.surveys} सर्वेक्षण</span>
+                          <span>{w.surveys} surveys</span>
                         </div>
                         <div style={{ height: '6px', backgroundColor: '#f1f5f9', borderRadius: '3px', overflow: 'hidden' }}>
                           <div
                             style={{
                               height: '100%',
                               width: `${Math.min(100, (w.surveys / 35) * 100)}%`,
-                              backgroundColor: '#004d40',
+                              backgroundColor: '#0f766e',
                               borderRadius: '3px',
                             }}
                           />
@@ -876,177 +753,60 @@ export default function AshaAdminDashboard() {
                 </div>
               )}
 
-              {/* TAB 3: CRITICAL REFERRALS */}
               {activeTab === 'Referrals' && (
-                <div>
-                  <div
-                    style={{
-                      fontSize: '14.5px',
-                      fontWeight: '800',
-                      color: '#475569',
-                      marginBottom: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <span>गंभीर व तत्काल रेफरल (Triage)</span>
-                    <span style={{ fontSize: '12px', color: '#dc2626', fontWeight: '700' }}>
-                      4 आपातकालीन
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {sectorStatus === 'ready' && criticalReferrals.length === 0 && (
-                      <div style={{ padding: '18px', textAlign: 'center', color: '#047857', fontWeight: '700', fontSize: '13px', border: '1px solid #a7f3d0', borderRadius: '12px', backgroundColor: '#ecfdf5' }}>
-                        ✓ कोई लंबित रेफरल नहीं
-                      </div>
-                    )}
-                    {criticalReferrals.map((ref) => {
-                      const isApproved = approvedReferralIds.has(ref.id);
-                      return (
-                        <div
-                          key={ref.id}
-                          style={{
-                            backgroundColor: '#ffffff',
-                            borderRadius: '16px',
-                            border: isApproved ? '1.5px solid #a7f3d0' : '1.5px solid #fecaca',
-                            padding: '16px',
-                            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.03)',
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                            <div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a' }}>
-                                  {ref.name}
-                                </span>
-                                <span
-                                  style={{
-                                    fontSize: '11px',
-                                    fontWeight: '700',
-                                    backgroundColor: '#f1f5f9',
-                                    color: '#475569',
-                                    padding: '2px 6px',
-                                    borderRadius: '4px',
-                                  }}
-                                >
-                                  {ref.age} वर्ष · {ref.gender}
-                                </span>
-                              </div>
-                              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-                                घर सं.: {ref.houseNo} • {ref.village} • आशा: {ref.workerName}
-                              </div>
-
-                              {/* Attached Phone Number & ABHA ID Number */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
-                                {ref.phone && (
-                                  <a
-                                    href={`tel:${ref.phone}`}
-                                    style={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                      backgroundColor: '#eff6ff',
-                                      color: '#1d4ed8',
-                                      border: '1px solid #bfdbfe',
-                                      padding: '3px 8px',
-                                      borderRadius: '6px',
-                                      fontSize: '11px',
-                                      fontWeight: '700',
-                                      textDecoration: 'none',
-                                    }}
-                                  >
-                                    <PhoneCall size={11} color="#1d4ed8" />
-                                    <span>{ref.phone}</span>
-                                    <span style={{ fontSize: '9px', backgroundColor: '#dbeafe', padding: '1px 4px', borderRadius: '3px' }}>कॉल करें</span>
-                                  </a>
-                                )}
-                                {ref.abhaId && (
-                                  <span
-                                    style={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '3px',
-                                      backgroundColor: '#ecfdf5',
-                                      color: '#047857',
-                                      border: '1px solid #a7f3d0',
-                                      padding: '3px 8px',
-                                      borderRadius: '6px',
-                                      fontSize: '10.5px',
-                                      fontWeight: '700',
-                                    }}
-                                  >
-                                    <span>ABHA:</span>
-                                    <span>{ref.abhaId}</span>
-                                  </span>
-                                )}
-                              </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {sectorStatus === 'ready' && criticalReferrals.length === 0 && (
+                    <div style={{ padding: '18px', textAlign: 'center', color: '#065f46', fontWeight: 700, fontSize: '13px', border: '1px solid #a7f3d0', borderRadius: '12px', backgroundColor: '#ecfdf5' }}>
+                      No pending referrals in your sector.
+                    </div>
+                  )}
+                  {criticalReferrals.map((ref) => {
+                    const isApproved = approvedReferralIds.has(ref.id);
+                    return (
+                      <div
+                        key={ref.id}
+                        style={{
+                          backgroundColor: '#ffffff',
+                          borderRadius: '14px',
+                          border: isApproved ? '1px solid #a7f3d0' : '1px solid #fecaca',
+                          padding: '14px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px', gap: '8px' }}>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>{ref.name}</span>
+                              <span style={{ fontSize: '11px', fontWeight: 700, backgroundColor: '#f1f5f9', color: '#475569', padding: '2px 6px', borderRadius: '4px' }}>
+                                {ref.age} yrs · {ref.gender}
+                              </span>
                             </div>
-
-                            <span
-                              style={{
-                                fontSize: '11px',
-                                fontWeight: '700',
-                                color: isApproved ? '#059669' : '#dc2626',
-                                backgroundColor: isApproved ? '#d1fae5' : '#fee2e2',
-                                padding: '4px 9px',
-                                borderRadius: '12px',
-                                border: isApproved ? '1px solid #a7f3d0' : '1px solid #fecaca',
-                              }}
-                            >
-                              {isApproved ? '✓ सत्यापित' : `⚠️ ${ref.daysLeft} दिन शेष`}
-                            </span>
+                            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                              House #{ref.houseNo} · {ref.village} · ASHA: {ref.workerName}
+                            </div>
                           </div>
 
-                          <div
+                          <span
                             style={{
-                              backgroundColor: '#fff1f2',
-                              padding: '10px 12px',
-                              borderRadius: '10px',
-                              marginBottom: '8px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: isApproved ? '#065f46' : '#991b1b',
+                              backgroundColor: isApproved ? '#d1fae5' : '#fee2e2',
+                              padding: '3px 8px',
+                              borderRadius: '9999px',
+                              whiteSpace: 'nowrap',
                             }}
                           >
-                            <div style={{ fontSize: '12.5px', fontWeight: '700', color: '#9f1239' }}>
-                              {ref.reason}
-                            </div>
-                            <div style={{ fontSize: '11px', color: '#be123c', marginTop: '2px' }}>
-                              वाइटल्स: {ref.vitals}
-                            </div>
-                          </div>
+                            {isApproved ? 'Verified' : `${ref.daysLeft}d left`}
+                          </span>
+                        </div>
 
-                          {/* Prescriptions & Prescription Deadline */}
-                          {ref.prescriptions && (
-                            <div
-                              style={{
-                                backgroundColor: '#fffbeb',
-                                border: '1px solid #fde68a',
-                                borderRadius: '10px',
-                                padding: '8px 10px',
-                                marginBottom: '10px',
-                              }}
-                            >
-                              <div style={{ fontSize: '11px', fontWeight: '800', color: '#92400e' }}>
-                                💊 दवा सलाह (Doctor Prescriptions):
-                              </div>
-                              <div style={{ fontSize: '11.5px', fontWeight: '600', color: '#78350f', marginTop: '2px' }}>
-                                {ref.prescriptions}
-                              </div>
-                              {ref.prescriptionDeadline && (
-                                <div style={{ fontSize: '10.5px', fontWeight: '700', color: '#dc2626', marginTop: '3px' }}>
-                                  ⏰ प्रिस्क्रिप्शन समयसीमा: {ref.prescriptionDeadline}
-                                </div>
-                              )}
-                              {ref.doctorName && (
-                                <div style={{ fontSize: '10px', color: '#64748b', marginTop: '2px' }}>
-                                  सलाहकार: {ref.doctorName}
-                                </div>
-                              )}
-                            </div>
-                          )}
+                        <div style={{ backgroundColor: '#fff1f2', padding: '9px 11px', borderRadius: '8px', marginBottom: '10px' }}>
+                          <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#9f1239' }}>{ref.reason}</div>
+                          <div style={{ fontSize: '11.5px', color: '#be123c', marginTop: '2px' }}>Details: {ref.vitals}</div>
+                        </div>
 
-                          {/* Action Buttons */}
-                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          {ref.phone && (
                             <a
                               href={`tel:${ref.phone}`}
                               style={{
@@ -1056,83 +816,82 @@ export default function AshaAdminDashboard() {
                                 backgroundColor: '#f0f9ff',
                                 color: '#0369a1',
                                 border: '1px solid #bae6fd',
-                                borderRadius: '10px',
-                                padding: '8px 12px',
+                                borderRadius: '8px',
+                                padding: '8px 11px',
                                 fontSize: '12px',
-                                fontWeight: '700',
+                                fontWeight: 700,
                                 textDecoration: 'none',
                               }}
                             >
-                              <PhoneCall size={14} color="#0369a1" />
-                              <span>मरीज को कॉल करें</span>
+                              <PhoneCall size={14} />
+                              <span>Call</span>
                             </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setValidationTarget(ref);
+                              setValidationNote('');
+                            }}
+                            style={{
+                              flex: 1,
+                              backgroundColor: '#0f766e',
+                              color: '#ffffff',
+                              border: 'none',
+                              borderRadius: '8px',
+                              padding: '8px 12px',
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            <Stethoscope size={14} />
+                            <span>Review &amp; Verify</span>
+                          </button>
+
+                          {!isApproved && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setValidationTarget(ref);
-                                setValidationNote('');
-                              }}
+                              onClick={() => handleApproveReferral(ref.id, '')}
                               style={{
-                                flex: 1,
-                                backgroundColor: '#004d40',
-                                color: '#ffffff',
-                                border: 'none',
-                                borderRadius: '10px',
-                                padding: '9px 12px',
+                                backgroundColor: '#dcfce7',
+                                color: '#15803d',
+                                border: '1px solid #86efac',
+                                borderRadius: '8px',
+                                padding: '8px 12px',
                                 fontSize: '12.5px',
-                                fontWeight: '700',
+                                fontWeight: 700,
                                 cursor: 'pointer',
                                 display: 'flex',
                                 alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '6px',
+                                gap: '4px',
                               }}
                             >
-                              <Stethoscope size={15} color="#ffffff" />
-                              <span>सत्यापन करें</span>
+                              <Check size={14} />
+                              <span>Approve</span>
                             </button>
-
-                            {!isApproved && (
-                              <button
-                                type="button"
-                                onClick={() => handleApproveReferral(ref.id, '')}
-                                style={{
-                                  backgroundColor: '#dcfce7',
-                                  color: '#15803d',
-                                  border: '1px solid #86efac',
-                                  borderRadius: '10px',
-                                  padding: '9px 12px',
-                                  fontSize: '12.5px',
-                                  fontWeight: '700',
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                }}
-                              >
-                                <Check size={15} color="#15803d" />
-                                <span>स्वीकृत करें</span>
-                              </button>
-                            )}
-                          </div>
+                          )}
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </>
           )}
         </main>
 
-        {/* BOTTOM NAVIGATION BAR */}
         <nav
           style={{
             position: 'absolute',
             bottom: 0,
             left: 0,
             right: 0,
-            height: '64px',
+            height: '62px',
             backgroundColor: '#ffffff',
             borderTop: '1px solid #e2e8f0',
             display: 'grid',
@@ -1149,15 +908,15 @@ export default function AshaAdminDashboard() {
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '4px',
+              gap: '3px',
               background: 'none',
               border: 'none',
               cursor: 'pointer',
-              color: bottomNav === 'dashboard' ? '#004d40' : '#94a3b8',
+              color: bottomNav === 'dashboard' ? '#0f766e' : '#64748b',
             }}
           >
-            <span style={{ fontSize: '18px' }}>📊</span>
-            <span style={{ fontSize: '11px', fontWeight: '700' }}>डैशबोर्ड</span>
+            <ClipboardCheck size={18} />
+            <span style={{ fontSize: '11px', fontWeight: 700 }}>Dashboard</span>
           </button>
 
           <button
@@ -1168,28 +927,24 @@ export default function AshaAdminDashboard() {
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '4px',
+              gap: '3px',
               background: 'none',
               border: 'none',
               cursor: 'pointer',
-              color: bottomNav === 'profile' ? '#004d40' : '#94a3b8',
+              color: bottomNav === 'profile' ? '#0f766e' : '#64748b',
             }}
           >
-            <span style={{ fontSize: '18px' }}>👤</span>
-            <span style={{ fontSize: '11px', fontWeight: '700' }}>प्रोफाइल</span>
+            <User size={18} />
+            <span style={{ fontSize: '11px', fontWeight: 700 }}>Profile</span>
           </button>
         </nav>
 
-        {/* MODAL: WORKER DETAILS DRILLDOWN */}
         {selectedWorker && (
           <div
             style={{
               position: 'fixed',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              backgroundColor: 'rgba(0, 0, 0, 0.5)',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.5)',
               display: 'flex',
               alignItems: 'flex-end',
               justifyContent: 'center',
@@ -1202,127 +957,100 @@ export default function AshaAdminDashboard() {
                 backgroundColor: '#ffffff',
                 width: '100%',
                 maxWidth: '520px',
-                borderTopLeftRadius: '20px',
-                borderTopRightRadius: '20px',
-                padding: '24px 20px',
+                borderTopLeftRadius: '18px',
+                borderTopRightRadius: '18px',
+                padding: '20px',
                 maxHeight: '85vh',
                 overflowY: 'auto',
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
                 <div>
-                  <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a', margin: 0 }}>
-                    {selectedWorker.name}
-                  </h3>
-                  <p style={{ fontSize: '13px', color: '#64748b', margin: '2px 0 0' }}>
-                    गाँव: {selectedWorker.village} • {selectedWorker.phone}
+                  <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>{selectedWorker.name}</h3>
+                  <p style={{ fontSize: '12.5px', color: '#64748b', margin: '2px 0 0' }}>
+                    {selectedWorker.village} · {selectedWorker.phone}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedWorker(null)}
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '50%',
-                    backgroundColor: '#f1f5f9',
-                    border: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                  }}
+                  style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: '#f1f5f9', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
                 >
-                  <X size={18} color="#64748b" />
+                  <X size={16} color="#64748b" />
                 </button>
               </div>
 
-              {/* Stats Grid */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '16px' }}>
-                <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '12px' }}>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>आच्छादित परिवार</div>
-                  <div style={{ fontSize: '20px', fontWeight: '800', color: '#0f172a', marginTop: '2px' }}>
-                    {selectedWorker.families}
-                  </div>
+                <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '10px' }}>
+                  <div style={{ fontSize: '11px', color: '#64748b' }}>Registered Families</div>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{selectedWorker.families}</div>
                 </div>
-                <div style={{ backgroundColor: '#f0fdf4', padding: '12px', borderRadius: '12px' }}>
-                  <div style={{ fontSize: '11px', color: '#166534' }}>सर्वेक्षण पूर्ण</div>
-                  <div style={{ fontSize: '20px', fontWeight: '800', color: '#15803d', marginTop: '2px' }}>
-                    {selectedWorker.surveys}
-                  </div>
+                <div style={{ backgroundColor: '#f0fdf4', padding: '12px', borderRadius: '10px' }}>
+                  <div style={{ fontSize: '11px', color: '#166534' }}>Surveys Completed</div>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: '#15803d' }}>{selectedWorker.surveys}</div>
                 </div>
-                <div style={{ backgroundColor: '#fef2f2', padding: '12px', borderRadius: '12px' }}>
-                  <div style={{ fontSize: '11px', color: '#991b1b' }}>लंबित रेफरल</div>
-                  <div style={{ fontSize: '20px', fontWeight: '800', color: '#dc2626', marginTop: '2px' }}>
-                    {selectedWorker.referrals}
-                  </div>
+                <div style={{ backgroundColor: '#fef2f2', padding: '12px', borderRadius: '10px' }}>
+                  <div style={{ fontSize: '11px', color: '#991b1b' }}>Pending Referrals</div>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: '#dc2626' }}>{selectedWorker.referrals}</div>
                 </div>
-                <div style={{ backgroundColor: '#eff6ff', padding: '12px', borderRadius: '12px' }}>
-                  <div style={{ fontSize: '11px', color: '#1e40af' }}>अंतिम सक्रियता</div>
-                  <div style={{ fontSize: '13px', fontWeight: '700', color: '#2563eb', marginTop: '6px' }}>
-                    {selectedWorker.lastActive}
-                  </div>
+                <div style={{ backgroundColor: '#eff6ff', padding: '12px', borderRadius: '10px' }}>
+                  <div style={{ fontSize: '11px', color: '#1e40af' }}>Last Activity</div>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#1d4ed8', marginTop: '4px' }}>{selectedWorker.lastActive}</div>
                 </div>
               </div>
 
-              {/* Action buttons */}
               <div style={{ display: 'flex', gap: '10px' }}>
-                <a
-                  href={`tel:${selectedWorker.phone.replace(/[^0-9+]/g, '')}`}
-                  style={{
-                    flex: 1,
-                    backgroundColor: '#004d40',
-                    color: '#ffffff',
-                    borderRadius: '12px',
-                    padding: '12px',
-                    fontSize: '13.5px',
-                    fontWeight: '700',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    textDecoration: 'none',
-                  }}
-                >
-                  <PhoneCall size={16} />
-                  <span>कॉल करें</span>
-                </a>
+                {selectedWorker.phone && (
+                  <a
+                    href={`tel:${selectedWorker.phone.replace(/[^0-9+]/g, '')}`}
+                    style={{
+                      flex: 1,
+                      backgroundColor: '#0f766e',
+                      color: '#ffffff',
+                      borderRadius: '10px',
+                      padding: '11px',
+                      fontSize: '13.5px',
+                      fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      textDecoration: 'none',
+                    }}
+                  >
+                    <PhoneCall size={15} />
+                    <span>Call Worker</span>
+                  </a>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    toast.success(`${selectedWorker.name} को फॉलो-अप कार्य असाइन किया गया।`);
-                    setSelectedWorker(null);
-                  }}
+                  onClick={() => navigate('/mbmc/assignments')}
                   style={{
                     flex: 1,
                     backgroundColor: '#f1f5f9',
                     color: '#0f172a',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '12px',
-                    padding: '12px',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '10px',
+                    padding: '11px',
                     fontSize: '13.5px',
-                    fontWeight: '700',
+                    fontWeight: 700,
                     cursor: 'pointer',
                   }}
                 >
-                  कार्य असाइन करें
+                  Open Assignments
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* MODAL: REFERRAL VALIDATION (TRIAGE / TRANSPORT SIGN-OFF) */}
         {validationTarget && (
           <div
             style={{
               position: 'fixed',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              backgroundColor: 'rgba(0, 0, 0, 0.5)',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.5)',
               display: 'flex',
               alignItems: 'flex-end',
               justifyContent: 'center',
@@ -1335,65 +1063,51 @@ export default function AshaAdminDashboard() {
                 backgroundColor: '#ffffff',
                 width: '100%',
                 maxWidth: '520px',
-                borderTopLeftRadius: '20px',
-                borderTopRightRadius: '20px',
-                padding: '24px 20px',
+                borderTopLeftRadius: '18px',
+                borderTopRightRadius: '18px',
+                padding: '20px',
                 maxHeight: '85vh',
                 overflowY: 'auto',
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                 <div>
-                  <h3 style={{ fontSize: '17px', fontWeight: '800', color: '#0f172a', margin: 0 }}>
-                    रेफरल सत्यापन एवं परिवहन
+                  <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                    Referral Verification &amp; Transport
                   </h3>
                   <p style={{ fontSize: '12.5px', color: '#64748b', margin: '2px 0 0' }}>
-                    {validationTarget.name} ({validationTarget.age} वर्ष · {validationTarget.gender})
+                    {validationTarget.name} ({validationTarget.age} yrs · {validationTarget.gender})
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setValidationTarget(null)}
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '50%',
-                    backgroundColor: '#f1f5f9',
-                    border: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                  }}
+                  style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: '#f1f5f9', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
                 >
-                  <X size={18} color="#64748b" />
+                  <X size={16} color="#64748b" />
                 </button>
               </div>
 
-              <div style={{ backgroundColor: '#fff1f2', padding: '12px', borderRadius: '12px', marginBottom: '14px' }}>
-                <div style={{ fontSize: '13px', fontWeight: '700', color: '#9f1239' }}>
-                  {validationTarget.reason}
-                </div>
-                <div style={{ fontSize: '11.5px', color: '#be123c', marginTop: '3px' }}>
-                  वाइटल्स: {validationTarget.vitals}
-                </div>
+              <div style={{ backgroundColor: '#fff1f2', padding: '12px', borderRadius: '10px', marginBottom: '12px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#9f1239' }}>{validationTarget.reason}</div>
+                <div style={{ fontSize: '11.5px', color: '#be123c', marginTop: '3px' }}>Details: {validationTarget.vitals}</div>
               </div>
 
-              <div style={{ marginBottom: '16px' }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: '700', color: '#334155', marginBottom: '6px' }}>
-                  ट्राइएज / परिवहन टिप्पणी:
+              <div style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                  Supervisor / Transport Note
                 </label>
                 <textarea
-                  rows={4}
+                  rows={3}
                   value={validationNote}
                   onChange={(e) => setValidationNote(e.target.value)}
-                  placeholder="जैसे: 108 एम्बुलेंस से FRU भेजें"
+                  placeholder="e.g. Arrange 108 ambulance to referral hospital"
                   style={{
                     width: '100%',
                     padding: '10px 12px',
-                    borderRadius: '10px',
-                    border: '1.5px solid #cbd5e1',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
                     fontSize: '13px',
                     fontFamily: 'inherit',
                     resize: 'vertical',
@@ -1403,18 +1117,8 @@ export default function AshaAdminDashboard() {
               </div>
 
               {showNotesSuccess ? (
-                <div
-                  style={{
-                    padding: '14px',
-                    backgroundColor: '#dcfce7',
-                    color: '#15803d',
-                    borderRadius: '12px',
-                    fontWeight: '700',
-                    textAlign: 'center',
-                    fontSize: '14px',
-                  }}
-                >
-                  ✓ रेफरल सत्यापित
+                <div style={{ padding: '12px', backgroundColor: '#dcfce7', color: '#15803d', borderRadius: '10px', fontWeight: 700, textAlign: 'center', fontSize: '14px' }}>
+                  Referral verified
                 </div>
               ) : (
                 <button
@@ -1422,17 +1126,17 @@ export default function AshaAdminDashboard() {
                   onClick={handleSaveValidation}
                   style={{
                     width: '100%',
-                    backgroundColor: '#004d40',
+                    backgroundColor: '#0f766e',
                     color: '#ffffff',
                     border: 'none',
-                    borderRadius: '12px',
-                    padding: '13px',
+                    borderRadius: '10px',
+                    padding: '12px',
                     fontSize: '14px',
-                    fontWeight: '800',
+                    fontWeight: 800,
                     cursor: 'pointer',
                   }}
                 >
-                  सत्यापित करें
+                  Confirm &amp; Verify Referral
                 </button>
               )}
             </div>
