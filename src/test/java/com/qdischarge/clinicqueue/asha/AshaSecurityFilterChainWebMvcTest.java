@@ -24,6 +24,7 @@ import com.qdischarge.clinicqueue.asha.service.ChoReferralService;
 import com.qdischarge.clinicqueue.asha.service.FollowUpService;
 import com.qdischarge.clinicqueue.asha.service.SurveyService;
 import com.qdischarge.clinicqueue.asha.service.SyncService;
+import com.qdischarge.clinicqueue.asha.service.WorkerAuthService;
 import com.qdischarge.clinicqueue.asha.service.WorkerIdentityService;
 import com.qdischarge.clinicqueue.config.AppProperties;
 import com.qdischarge.clinicqueue.controller.OtpController;
@@ -93,6 +94,7 @@ class AshaSecurityFilterChainWebMvcTest {
 
     @MockBean OtpService otpService;
     @MockBean WorkerIdentityService workerIdentityService;
+    @MockBean WorkerAuthService workerAuthService;
     @MockBean AshaWorkerService ashaWorkerService;
     @MockBean BroadcastService broadcastService;
     @MockBean ChoReferralService choReferralService;

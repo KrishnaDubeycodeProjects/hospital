@@ -72,6 +72,13 @@ public class JwtService {
         return generateToken(username, ADMIN_ROLE, Map.of());
     }
 
+    public String generateWorkerToken(String phone, String role) {
+        if (!ASHA_ROLE.equals(role) && !ANM_ROLE.equals(role) && !CHO_ROLE.equals(role)) {
+            throw new IllegalArgumentException("Not a worker role: " + role);
+        }
+        return generateToken(phone, role, Map.of());
+    }
+
     private String generateToken(String subject, String role, Map<String, Object> extraClaims) {
         Instant now = Instant.now();
         Instant expiry = now.plus(Duration.ofMinutes(appProperties.getJwtExpiryMinutes()));

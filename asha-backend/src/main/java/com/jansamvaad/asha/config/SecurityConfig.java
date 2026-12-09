@@ -4,6 +4,7 @@ import com.jansamvaad.asha.security.JwtAuthFilter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -16,6 +17,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,26 +63,27 @@ public class SecurityConfig {
                     body.put("message", "Forbidden. Insufficient privileges.");
                     new com.fasterxml.jackson.databind.ObjectMapper().writeValue(response.getWriter(), body);
                 }))
+            .headers(headers -> headers
+                .contentTypeOptions(opts -> {})
+                .frameOptions(frame -> frame.sameOrigin())
+                .httpStrictTransportSecurity(hsts -> hsts.includeSubDomains(true)))
             .authorizeHttpRequests(auth -> auth
-                // Public endpoints
+                // Health probe
                 .requestMatchers("/actuator/health/**").permitAll()
-                .requestMatchers("/api/asha/register", "/api/anm/register").permitAll()
-                .requestMatchers("/api/surveys/templates/**", "/api/surveys/categories").permitAll()
 
-                // ASHA worker endpoints — accept ASHA, ANM, CHO, PATIENT, DOCTOR, ADMIN
-                .requestMatchers("/api/asha/**").hasAnyRole("ASHA", "ANM", "CHO", "PATIENT", "DOCTOR", "ADMIN")
-                .requestMatchers("/api/surveys/**").hasAnyRole("ASHA", "ANM", "CHO", "PATIENT", "DOCTOR", "ADMIN")
-                .requestMatchers("/api/followups/**").hasAnyRole("ASHA", "ANM", "CHO", "PATIENT", "DOCTOR", "ADMIN")
-                .requestMatchers("/api/sync/**").hasAnyRole("ASHA", "ANM", "CHO", "PATIENT", "DOCTOR", "ADMIN")
-                .requestMatchers("/api/send/**").hasAnyRole("ASHA", "ANM", "CHO", "PATIENT", "DOCTOR", "ADMIN")
+                // Worker onboarding restricted to CHO / ADMIN (no anonymous self-registration)
+                .requestMatchers(HttpMethod.POST, "/api/asha/register", "/api/anm/register").hasAnyRole("CHO", "ADMIN")
 
-                // ANM endpoints — accept ANM, CHO, ASHA, PATIENT, DOCTOR, ADMIN
-                .requestMatchers("/api/anm/**").hasAnyRole("ANM", "CHO", "ASHA", "PATIENT", "DOCTOR", "ADMIN")
+                // Field-worker endpoints: verified ASHA / ANM / CHO / ADMIN tokens only (no PATIENT/anonymous)
+                .requestMatchers("/api/sync/**").hasAnyRole("ASHA", "ANM", "CHO", "ADMIN")
+                .requestMatchers("/api/anm/**").hasAnyRole("ANM", "CHO", "ADMIN")
+                .requestMatchers("/api/asha/**", "/api/surveys/**", "/api/followups/**", "/api/send/**")
+                    .hasAnyRole("ASHA", "ANM", "CHO", "ADMIN")
 
-                // CHO analytics — accept CHO, ADMIN, DOCTOR
-                .requestMatchers("/api/cho/**").hasAnyRole("CHO", "ADMIN", "DOCTOR")
+                // CHO analytics: CHO or ADMIN only
+                .requestMatchers("/api/cho/**").hasAnyRole("CHO", "ADMIN")
 
-                .anyRequest().permitAll())
+                .anyRequest().authenticated())
             .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
@@ -89,7 +92,12 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("*"));
+        String rawOrigins = appProperties.getAllowedOrigins();
+        List<String> origins = rawOrigins == null ? List.of() : Arrays.stream(rawOrigins.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty() && !"*".equals(s))
+                .toList();
+        config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         config.setAllowedHeaders(List.of("*"));
         config.setExposedHeaders(List.of("*"));

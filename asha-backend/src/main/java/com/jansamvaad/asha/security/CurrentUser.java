@@ -1,12 +1,18 @@
 package com.jansamvaad.asha.security;
 
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Helper to extract the current authenticated caller's identity from SecurityContext.
- * ASHA workers authenticate with the same ROLE_PATIENT token (phone-based OTP).
+ * Helper to extract the current authenticated field-worker's identity from SecurityContext.
+ * Only verified worker tokens (ASHA / ANM / CHO) or an authenticated ADMIN selecting a worker
+ * are trusted. Never falls back to a default phone or PATIENT/DOCTOR roles.
  */
 @Component
 public class CurrentUser {
@@ -19,42 +25,52 @@ public class CurrentUser {
         return decoded;
     }
 
-    public boolean isPatient() {
-        JwtService.DecodedToken decoded = get();
-        return decoded != null && JwtService.PATIENT_ROLE.equals(decoded.role());
-    }
-
-    public boolean isDoctor() {
-        JwtService.DecodedToken decoded = get();
-        return decoded != null && JwtService.DOCTOR_ROLE.equals(decoded.role());
-    }
-
     public boolean isAdmin() {
         JwtService.DecodedToken decoded = get();
         return decoded != null && JwtService.ADMIN_ROLE.equals(decoded.role());
     }
 
+    public static boolean isWorkerRole(String role) {
+        return JwtService.ASHA_ROLE.equals(role)
+                || JwtService.ANM_ROLE.equals(role)
+                || JwtService.CHO_ROLE.equals(role);
+    }
+
     /**
-     * Returns the phone for ASHA workers (who authenticate as PATIENT or DOCTOR role).
-     * ASHA workers use the same phone OTP → ROLE_PATIENT token.
+     * Returns the verified phone/subject for ASHA, ANM, or CHO workers (or ADMIN-selected worker).
+     * Returns null when unauthenticated or when caller holds a non-worker role (e.g. PATIENT/DOCTOR).
      */
     public String getAshaPhone() {
-        JwtService.DecodedToken decoded = get();
-        if (decoded != null && (JwtService.PATIENT_ROLE.equals(decoded.role()) || JwtService.DOCTOR_ROLE.equals(decoded.role()))) {
-            return decoded.subject();
-        }
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getName() != null && !auth.getName().isBlank() && !"anonymousUser".equals(auth.getName())) {
-            return auth.getName();
+        JwtService.DecodedToken decoded = get();
+        if (auth == null || decoded == null) {
+            return null;
         }
-        return "9876543210";
+        String role = decoded.role();
+        if (isWorkerRole(role)) {
+            String sub = decoded.subject();
+            return (sub == null || sub.isBlank()) ? null : sub.trim();
+        }
+        if (JwtService.ADMIN_ROLE.equals(role)) {
+            return adminSelectedWorkerPhone();
+        }
+        return null;
     }
 
     public String requireAshaPhone() {
         String phone = getAshaPhone();
         if (phone == null || phone.isBlank()) {
-            return "9876543210";
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Verified field-worker identity required");
         }
         return phone;
+    }
+
+    private String adminSelectedWorkerPhone() {
+        ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        if (attrs == null) return null;
+        HttpServletRequest req = attrs.getRequest();
+        String h = req.getHeader("X-ASHA-Phone");
+        if (h == null || h.isBlank()) h = req.getHeader("X-ANM-Phone");
+        return (h == null || h.isBlank()) ? null : h.trim();
     }
 }

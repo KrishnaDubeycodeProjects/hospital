@@ -290,7 +290,7 @@ public class WorkerAuthService {
         return workerRows.isEmpty() ? Optional.empty() : Optional.of(workerRows.get(0));
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public Map<String, Object> login(String rawWorkerId, String rawPassword, String deviceId) {
         ensureAuthSchema();
         String wid = normalizeWorkerId(rawWorkerId);
@@ -337,7 +337,7 @@ public class WorkerAuthService {
         return buildAuthSuccessResponse(row, deviceId);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public Map<String, Object> refresh(String rawRefreshToken, String deviceId) {
         ensureAuthSchema();
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
@@ -360,6 +360,19 @@ public class WorkerAuthService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Session expired. Please log in again.");
         }
 
+        String boundDevice = tok.get("device_id") != null ? String.valueOf(tok.get("device_id")).trim() : null;
+        if (boundDevice != null && !boundDevice.isEmpty()) {
+            String presentedDevice = deviceId != null ? deviceId.trim() : "";
+            if (!boundDevice.equals(presentedDevice)) {
+                log.warn("Refresh token device mismatch for workerId={}; revoking token.", tok.get("worker_id"));
+                jdbcTemplate.update(
+                        "UPDATE clinicqueue.worker_refresh_tokens SET revoked_at = NOW() WHERE id = :id",
+                        new MapSqlParameterSource("id", tok.get("id")));
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                        "Session is bound to another device. Please sign in again.");
+            }
+        }
+
         String wid = String.valueOf(tok.get("worker_id"));
         Optional<WorkerAuthRow> workerOpt = findByWorkerId(wid);
         if (workerOpt.isEmpty() || !workerOpt.get().isActive()) {
@@ -377,9 +390,9 @@ public class WorkerAuthService {
                 "UPDATE clinicqueue.worker_refresh_tokens SET revoked_at = NOW() WHERE id = :id",
                 new MapSqlParameterSource("id", tok.get("id")));
 
-        String effectiveDevice = deviceId != null && !deviceId.isBlank()
-                ? deviceId
-                : (tok.get("device_id") != null ? String.valueOf(tok.get("device_id")) : null);
+        String effectiveDevice = (deviceId != null && !deviceId.isBlank())
+                ? deviceId.trim()
+                : boundDevice;
         return buildAuthSuccessResponse(worker, effectiveDevice);
     }
 
@@ -526,6 +539,8 @@ public class WorkerAuthService {
         String refreshToken = Base64.getUrlEncoder().withoutPadding().encodeToString(rawBytes);
         Instant refreshExpiry = Instant.now().plus(REFRESH_TOKEN_DAYS, ChronoUnit.DAYS);
 
+        String normalizedDeviceId = (deviceId != null && !deviceId.isBlank()) ? deviceId.trim() : null;
+
         jdbcTemplate.update(
                 "INSERT INTO clinicqueue.worker_refresh_tokens (token_hash, worker_id, worker_phone, role, device_id, expires_at) " +
                         "VALUES (:th, :wid, :phone, :role, :did, :exp)",
@@ -533,7 +548,7 @@ public class WorkerAuthService {
                         .addValue("wid", row.workerId())
                         .addValue("phone", normPhone)
                         .addValue("role", row.role())
-                        .addValue("did", deviceId != null ? deviceId.trim() : null)
+                        .addValue("did", normalizedDeviceId)
                         .addValue("exp", Timestamp.from(refreshExpiry)));
 
         Optional<AshaWorkerDto> profileOpt = ashaWorkerService.getProfileForMe(normPhone, row.role());

@@ -1,0 +1,15 @@
+# Strict Production Spring profile (`SPRING_PROFILES_ACTIVE=prod`).
+# Enforces demo-mode=false, disables header-only identity bypass, disables ABDM mock mode,
+# and relies on AppProperties#validateSecrets() to fail fast if required production secrets are missing
+# or if app.demo-mode=true is forced via environment/CLI overrides.
+
+app:
+  demo-mode: false
+  allow-header-identity: false
+  abdm-mock-mode: false
+  otp-provider: ${OTP_PROVIDER:twilio}
+
+management:
+  endpoint:
+    health:
+      show-details: when-authorized

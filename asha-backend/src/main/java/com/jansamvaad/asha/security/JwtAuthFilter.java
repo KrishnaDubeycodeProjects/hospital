@@ -40,31 +40,6 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 authentication.setDetails(decoded);
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }
-        } else {
-            // Field App / Offline Sync fallback: header-based auth for ASHA / ANM / CHO
-            String ashaPhone = request.getHeader("X-ASHA-Phone");
-            String anmPhone = request.getHeader("X-ANM-Phone");
-            String userRole = request.getHeader("X-User-Role");
-
-            if (ashaPhone != null && !ashaPhone.isBlank()) {
-                JwtService.DecodedToken decoded = new JwtService.DecodedToken(ashaPhone, JwtService.PATIENT_ROLE, null);
-                var authentication = new UsernamePasswordAuthenticationToken(
-                        ashaPhone, null, List.of(new SimpleGrantedAuthority("ROLE_" + JwtService.PATIENT_ROLE)));
-                authentication.setDetails(decoded);
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-            } else if (anmPhone != null && !anmPhone.isBlank()) {
-                JwtService.DecodedToken decoded = new JwtService.DecodedToken(anmPhone, JwtService.DOCTOR_ROLE, null);
-                var authentication = new UsernamePasswordAuthenticationToken(
-                        anmPhone, null, List.of(new SimpleGrantedAuthority("ROLE_" + JwtService.DOCTOR_ROLE)));
-                authentication.setDetails(decoded);
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-            } else if ("ADMIN".equalsIgnoreCase(userRole) || "CHO".equalsIgnoreCase(userRole)) {
-                JwtService.DecodedToken decoded = new JwtService.DecodedToken("admin", JwtService.ADMIN_ROLE, null);
-                var authentication = new UsernamePasswordAuthenticationToken(
-                        "admin", null, List.of(new SimpleGrantedAuthority("ROLE_" + JwtService.ADMIN_ROLE)));
-                authentication.setDetails(decoded);
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-            }
         }
 
         filterChain.doFilter(request, response);

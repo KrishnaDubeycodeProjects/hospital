@@ -284,13 +284,62 @@ public class SyncService {
         return R * c;
     }
 
-    private static final double MAX_FAMILY_EDIT_RADIUS_METERS = 50.0;
-    private static final double MAX_ALLOWED_ACCURACY_METERS = 100.0;
+    public static final double MAX_FAMILY_EDIT_RADIUS_METERS = 50.0;
+    public static final double MAX_ALLOWED_ACCURACY_METERS = 100.0;
+    public static final long MAX_LOCATION_EVIDENCE_AGE_HOURS = 24L * 7L;
+    public static final long MAX_LOCATION_FUTURE_SKEW_MINUTES = 5L;
+
+    private static Double firstNonNullDbl(Double a, Double b) {
+        return a != null ? a : b;
+    }
+
+    private String validateLocationEvidencePoint(Double lat, Double lon, Double acc, Instant capturedAt) {
+        if (lat == null || lon == null || !Double.isFinite(lat) || !Double.isFinite(lon)
+                || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+            return "LOCATION_EVIDENCE_MISSING";
+        }
+        if (acc == null || !Double.isFinite(acc) || acc < 0.0 || acc > MAX_ALLOWED_ACCURACY_METERS) {
+            return "LOCATION_ACCURACY_POOR";
+        }
+        if (capturedAt == null) {
+            return "LOCATION_EVIDENCE_STALE";
+        }
+        Instant now = Instant.now();
+        if (capturedAt.isAfter(now.plus(MAX_LOCATION_FUTURE_SKEW_MINUTES, ChronoUnit.MINUTES))
+                || capturedAt.isBefore(now.minus(MAX_LOCATION_EVIDENCE_AGE_HOURS, ChronoUnit.HOURS))) {
+            return "LOCATION_EVIDENCE_STALE";
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private String validateOptionalLocationFields(Map<String, Object> rec) {
+        Object rawEv = rec.get("locationEvidence");
+        boolean hasEv = rawEv instanceof Map<?, ?>;
+        Map<String, Object> ev = hasEv ? (Map<String, Object>) rawEv : rec;
+        boolean anyLocationInput = hasEv
+                || rec.get("latitude") != null || rec.get("longitude") != null
+                || rec.get("locationAccuracy") != null || rec.get("locationCapturedAt") != null;
+        if (!anyLocationInput) {
+            return null;
+        }
+        Double evLat = firstNonNullDbl(dbl(ev.get("latitude")), dbl(rec.get("latitude")));
+        Double evLon = firstNonNullDbl(dbl(ev.get("longitude")), dbl(rec.get("longitude")));
+        Double evAcc = firstNonNullDbl(dbl(ev.get("accuracy")), dbl(ev.get("locationAccuracy")));
+        if (evAcc == null && ev != rec) {
+            evAcc = dbl(rec.get("locationAccuracy"));
+        }
+        Object rawCap = ev.get("capturedAt") != null ? ev.get("capturedAt") : ev.get("locationCapturedAt");
+        if (rawCap == null && ev != rec) {
+            rawCap = rec.get("locationCapturedAt");
+        }
+        return validateLocationEvidencePoint(evLat, evLon, evAcc, parseInstant(rawCap));
+    }
 
     /**
      * Enforces the mandatory 50-metre radius rule server-side when a family record already has
-     * recorded GPS coordinates. Returns null when valid (or when the family has no saved GPS yet),
-     * or a rejection reason code when missing/out-of-range/poor-accuracy.
+     * recorded GPS coordinates. Fails closed on DB lookup errors, missing/poor accuracy, or stale/missing
+     * capture timestamps.
      */
     @SuppressWarnings("unchecked")
     private String validateFamilyLocationEvidence(Integer familyId, Map<String, Object> rec) {
@@ -301,23 +350,33 @@ public class SyncService {
                     "SELECT latitude, longitude FROM clinicqueue.family_units WHERE id = :id",
                     new MapSqlParameterSource("id", familyId));
         } catch (Exception e) {
-            return null;
+            log.error("Fail-closed location validation DB error for familyId={}: {}", familyId, e.getMessage());
+            return "LOCATION_VALIDATION_UNAVAILABLE";
         }
         if (rows.isEmpty()) return null;
         Double savedLat = dbl(rows.get(0).get("latitude"));
         Double savedLon = dbl(rows.get(0).get("longitude"));
-        if (savedLat == null || savedLon == null) return null;
+        if (savedLat == null || savedLon == null) {
+            return validateOptionalLocationFields(rec);
+        }
 
         Object rawEv = rec.get("locationEvidence");
         Map<String, Object> ev = rawEv instanceof Map<?, ?> m ? (Map<String, Object>) m : rec;
         Double evLat = dbl(ev.get("latitude"));
         Double evLon = dbl(ev.get("longitude"));
-        Double evAcc = dbl(ev.get("accuracy"));
-        if (evLat == null || evLon == null) {
-            return "LOCATION_EVIDENCE_MISSING";
+        Double evAcc = firstNonNullDbl(dbl(ev.get("accuracy")), dbl(ev.get("locationAccuracy")));
+        if (evAcc == null && ev != rec) {
+            evAcc = dbl(rec.get("locationAccuracy"));
         }
-        if (evAcc != null && evAcc > MAX_ALLOWED_ACCURACY_METERS) {
-            return "LOCATION_ACCURACY_POOR";
+        Object rawCap = ev.get("capturedAt") != null ? ev.get("capturedAt") : ev.get("locationCapturedAt");
+        if (rawCap == null && ev != rec) {
+            rawCap = rec.get("locationCapturedAt");
+        }
+        Instant evCap = parseInstant(rawCap);
+
+        String pointErr = validateLocationEvidencePoint(evLat, evLon, evAcc, evCap);
+        if (pointErr != null) {
+            return pointErr;
         }
         double dist = haversineMeters(savedLat, savedLon, evLat, evLon);
         if (dist > MAX_FAMILY_EDIT_RADIUS_METERS) {
@@ -555,13 +614,14 @@ public class SyncService {
         String provider = truncate(str(rec.get("locationProvider")), 40);
         Boolean mocked = ClinicalValueNormalizer.affirmative(rec.get("locationMocked"));
         Instant capInst = parseInstant(rec.get("locationCapturedAt"));
-        Timestamp capTs = capInst != null ? Timestamp.from(capInst) : Timestamp.from(Instant.now());
         if (areaName == null || buildingName == null) {
             return SyncRecordResult.rejected(outboxId, uuid, "BUILDING", "INVALID_DATA", false);
         }
-        if (lat == null || lon == null) {
-            return SyncRecordResult.rejected(outboxId, uuid, "BUILDING", "LOCATION_EVIDENCE_MISSING", false);
+        String locErr = validateLocationEvidencePoint(lat, lon, acc, capInst);
+        if (locErr != null) {
+            return SyncRecordResult.rejected(outboxId, uuid, "BUILDING", locErr, false);
         }
+        Timestamp capTs = Timestamp.from(capInst);
         List<Integer> saved = ids(
                 "INSERT INTO clinicqueue.asha_buildings (client_uuid, asha_worker_phone, area_name, cluster_type, cluster_name, " +
                 "building_name, wing, latitude, longitude, location_accuracy, location_captured_at, location_provider, location_mocked, is_deleted, created_at, updated_at) " +
@@ -694,6 +754,15 @@ public class SyncService {
         Instant famCap = parseInstant(rec.get("locationCapturedAt"));
         String famProv = truncate(str(rec.get("locationProvider")), 40);
         Boolean famMocked = ClinicalValueNormalizer.affirmative(rec.get("locationMocked"));
+        if (rec.get("locationEvidence") instanceof Map<?, ?> evMap) {
+            famLat = firstNonNullDbl(famLat, dbl(evMap.get("latitude")));
+            famLon = firstNonNullDbl(famLon, dbl(evMap.get("longitude")));
+            famAcc = firstNonNullDbl(famAcc, firstNonNullDbl(dbl(evMap.get("accuracy")), dbl(evMap.get("locationAccuracy"))));
+            if (famCap == null) {
+                Object capRaw = evMap.get("capturedAt") != null ? evMap.get("capturedAt") : evMap.get("locationCapturedAt");
+                famCap = parseInstant(capRaw);
+            }
+        }
         Double bldgLat = dbl(rec.get("buildingLatitude"));
         Double bldgLon = dbl(rec.get("buildingLongitude"));
         Double bldgAcc = dbl(rec.get("buildingLocationAccuracy"));
@@ -704,6 +773,12 @@ public class SyncService {
             String locErr = validateFamilyLocationEvidence(existing, rec);
             if (locErr != null) {
                 return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", locErr, false);
+            }
+            if (bldgLat != null || bldgLon != null || bldgAcc != null || bldgCap != null) {
+                String bldgErr = validateLocationEvidencePoint(bldgLat, bldgLon, bldgAcc, bldgCap);
+                if (bldgErr != null) {
+                    return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", bldgErr, false);
+                }
             }
             String reason = updateExistingFamily(existing, headName, village, house,
                     hasBuildingName, buildingName, hasWing, wing, hasFloor, floor,
@@ -735,6 +810,37 @@ public class SyncService {
         }
 
         if (headName == null) return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", "MISSING_HEAD_NAME", false);
+        boolean gpsRequiredOnInsert = famLat != null || famLon != null || famAcc != null || famCap != null
+                || rec.get("locationEvidence") != null
+                || buildingId != null || bldgLat != null || bldgLon != null || bldgAcc != null || bldgCap != null
+                || Boolean.TRUE.equals(ClinicalValueNormalizer.affirmative(rec.get("requireLocation")));
+        if (gpsRequiredOnInsert) {
+            String famLocErr = validateLocationEvidencePoint(famLat, famLon, famAcc, famCap);
+            if (famLocErr != null) {
+                return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", famLocErr, false);
+            }
+            if (bldgLat != null || bldgLon != null || bldgAcc != null || bldgCap != null) {
+                String bldgLocErr = validateLocationEvidencePoint(bldgLat, bldgLon, bldgAcc, bldgCap);
+                if (bldgLocErr != null) {
+                    return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", bldgLocErr, false);
+                }
+            }
+            if (buildingId != null && (bldgLat == null || bldgLon == null)) {
+                try {
+                    List<Map<String, Object>> bRows = jdbcTemplate.queryForList(
+                            "SELECT latitude, longitude FROM clinicqueue.asha_buildings " +
+                            "WHERE client_uuid = :bid AND (is_deleted = FALSE OR is_deleted IS NULL) LIMIT 1",
+                            new MapSqlParameterSource("bid", buildingId));
+                    if (!bRows.isEmpty()) {
+                        bldgLat = dbl(bRows.get(0).get("latitude"));
+                        bldgLon = dbl(bRows.get(0).get("longitude"));
+                    }
+                } catch (Exception e) {
+                    log.error("Fail-closed building coordinate lookup failed for buildingId={}: {}", buildingId, e.getMessage());
+                    return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", "LOCATION_VALIDATION_UNAVAILABLE", false);
+                }
+            }
+        }
         // Phone is optional and may be shared by several households (members inherit the head's phone).
         String storedPhone = phone != null ? truncate(phone, 50) : "";
         try {
@@ -785,6 +891,10 @@ public class SyncService {
                         return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", "OWNED_BY_OTHER_WORKER", false);
                     }
                     int existingId = ((Number) byUuid.get(0).get("id")).intValue();
+                    String locErr = validateFamilyLocationEvidence(existingId, rec);
+                    if (locErr != null) {
+                        return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", locErr, false);
+                    }
                     String reason = updateExistingFamily(existingId, headName, village, house,
                             hasBuildingName, buildingName, hasWing, wing, hasFloor, floor,
                             hasFlatUnitNumber, flatUnitNumber,

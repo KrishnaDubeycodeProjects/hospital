@@ -36,9 +36,14 @@ public class DemoDataSeeder implements ApplicationRunner {
     private final HospitalService hospitalService;
     private final HospitalDepartmentService hospitalDepartmentService;
     private final PasswordEncoder passwordEncoder;
+    private final AppProperties appProperties;
 
     @Override
     public void run(ApplicationArguments args) {
+        if (!appProperties.isDemoMode()) {
+            log.info("DemoDataSeeder skipped (app.demo-mode=false).");
+            return;
+        }
         try {
             log.info("🚀 Seeding video demo scenarios & credentials...");
 

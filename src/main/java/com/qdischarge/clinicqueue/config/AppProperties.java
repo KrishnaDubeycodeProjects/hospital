@@ -2,7 +2,10 @@ package com.qdischarge.clinicqueue.config;
 
 import jakarta.annotation.PostConstruct;
 import lombok.Data;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.util.Assert;
 
 /**
@@ -129,8 +132,8 @@ public class AppProperties {
     private boolean abdmMockMode = false;
 
     // --- Demo / evaluation shortcuts ---
-    /** Enables the fixed demo OTP (123456) and the /api/test/** helpers -- for demo numbers only. */
-    private boolean demoMode = true;
+    /** Enables the fixed demo OTP (123456) and the /api/test/** helpers -- for demo numbers only. Off by default. */
+    private boolean demoMode = false;
     /** Comma-separated phone numbers the demo shortcuts may act on. */
     private String demoPhones = "+919100000099,+919888877777,+919876543210,9876543210,+919100000001,9100000001,+919100000002,9100000002,+918850934544,8850934544";
 
@@ -156,10 +159,38 @@ public class AppProperties {
     private int storageMaxFileSizeMb = 10;
     private String storageAllowedTypes = "application/pdf,image/jpeg,image/png";
 
+    @Autowired(required = false)
+    private Environment environment;
+
+    private boolean isProdProfileActive() {
+        if (environment != null && environment.acceptsProfiles(Profiles.of("prod", "production"))) {
+            return true;
+        }
+        String activeProfile = System.getProperty("spring.profiles.active", System.getenv("SPRING_PROFILES_ACTIVE"));
+        if (activeProfile == null || activeProfile.isBlank()) {
+            return false;
+        }
+        for (String profile : activeProfile.split(",")) {
+            String trimmed = profile.trim();
+            if ("prod".equalsIgnoreCase(trimmed) || "production".equalsIgnoreCase(trimmed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @PostConstruct
     public void validateSecrets() {
-        String activeProfile = System.getProperty("spring.profiles.active", System.getenv("SPRING_PROFILES_ACTIVE"));
-        if (activeProfile != null && (activeProfile.contains("prod") || activeProfile.contains("production"))) {
+        if (isProdProfileActive()) {
+            if (demoMode) {
+                throw new IllegalStateException(
+                        "FATAL: app.demo-mode=true cannot run when the 'prod' Spring profile is active. "
+                                + "Use SPRING_PROFILES_ACTIVE=demo for local/demo evaluation.");
+            }
+            if (allowHeaderIdentity) {
+                throw new IllegalStateException(
+                        "FATAL: app.allow-header-identity=true cannot run when the 'prod' Spring profile is active.");
+            }
             Assert.hasText(metaAccessToken, "FATAL: META_ACCESS_TOKEN environment variable must be set in production.");
             Assert.hasText(jwtSecret, "FATAL: JWT_SECRET environment variable must be set in production.");
             Assert.hasText(webhookVerifyToken, "FATAL: WEBHOOK_VERIFY_TOKEN environment variable must be set in production.");

@@ -1,0 +1,10 @@
+# Demo / Live-Presentation Spring profile (`SPRING_PROFILES_ACTIVE=demo`).
+# Enables demo worker credential seeding, DemoDataSeeder scenarios, fixed test OTP (123456)
+# for designated demo phones, and /api/test/** helpers.
+# NEVER activate this profile alongside 'prod' or in a real production environment.
+
+app:
+  demo-mode: true
+  allow-header-identity: ${ALLOW_HEADER_IDENTITY:false}
+  otp-provider: ${OTP_PROVIDER:log}
+  abdm-mock-mode: ${ABDM_MOCK_MODE:false}

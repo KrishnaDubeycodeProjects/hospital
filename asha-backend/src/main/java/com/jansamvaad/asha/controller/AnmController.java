@@ -34,7 +34,7 @@ public class AnmController {
 
     @GetMapping("/me")
     public ResponseEntity<AnmProfileDto> getMe() {
-        String phone = currentUser.getAshaPhone();
+        String phone = currentUser.requireAshaPhone();
         Optional<AnmProfileDto> anm = anmService.getByPhone(phone);
         if (anm.isEmpty()) {
             return ResponseEntity.notFound().build();
@@ -46,13 +46,13 @@ public class AnmController {
 
     @GetMapping("/data")
     public ResponseEntity<List<Map<String, Object>>> getIncomingData(@RequestParam(required = false, defaultValue = "ALL") String section) {
-        String phone = currentUser.getAshaPhone();
+        String phone = currentUser.requireAshaPhone();
         return ResponseEntity.ok(anmService.getIncomingData(phone, section));
     }
 
     @GetMapping("/ashas")
     public ResponseEntity<List<AshaWorkerDto>> listAshaWorkers() {
-        String phone = currentUser.getAshaPhone();
+        String phone = currentUser.requireAshaPhone();
         return ResponseEntity.ok(anmService.listAshaWorkers(phone));
     }
 
