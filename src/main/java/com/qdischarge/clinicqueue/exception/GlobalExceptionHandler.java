@@ -144,6 +144,23 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
     }
 
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<Map<String, Object>> handleResponseStatus(org.springframework.web.server.ResponseStatusException ex) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        int code = ex.getStatusCode().value();
+        String msg = ex.getReason() != null ? ex.getReason() : (status != null ? status.getReasonPhrase() : "Request error");
+        if (code >= 500) {
+            log.error("Server ResponseStatusException ({}): {}", code, msg, ex);
+        } else {
+            log.warn("Client ResponseStatusException ({}): {}", code, msg);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("error", status != null ? status.name() : "HTTP_" + code);
+        body.put("message", msg);
+        return ResponseEntity.status(ex.getStatusCode()).body(body);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGeneralException(Exception ex) {
         log.error("Unhandled server error: ", ex);
