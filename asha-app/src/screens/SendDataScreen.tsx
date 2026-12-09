@@ -1,5 +1,5 @@
 /**
- * डेटा भेजें — offline ANM QR handoff (scan ANM session / show ASHA data QR) and server in/out sync.
+ * Send records — offline ANM QR handoff (scan ANM session / show ASHA data QR) and upload/download updates.
  */
 import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, Platform } from 'react-native';
@@ -73,7 +73,7 @@ export const SendDataScreen: React.FC<SendDataScreenProps> = ({
   } = useOfflineData();
   const tr = useTr();
   const { user } = useAuth();
-  // Assigned ANM from the server profile (anm_phone). Used when the ANM scans "मेरा QR".
+  // Assigned ANM from the worker profile. Used when the ANM scans "My QR".
   const assignedAnmPhone = (() => {
     const d = (user.assignedAnm || '').replace(/[^0-9]/g, '');
     return d.length >= 10 ? d.slice(-10) : '';
@@ -153,8 +153,8 @@ export const SendDataScreen: React.FC<SendDataScreenProps> = ({
         res.message === 'ANM_NOT_FOUND'
           ? tr('This ANM code was not found. Scan the correct QR.', 'हा एएनएम कोड सापडला नाही. योग्य QR स्कॅन करा.')
           : res.message === 'SESSION_EXPIRED'
-          ? tr('Session expired — please log in again. Your data is safe on this device.', 'सत्र संपले — कृपया पुन्हा लॉगिन करा. डेटा फोनमध्ये सुरक्षित आहे.')
-          : tr('Could not send — please try again', 'पाठवता आले नाही — कृपया पुन्हा प्रयत्न करा')
+          ? tr('Please sign in again. Your records are safe on this phone.', 'कृपया पुन्हा साइन इन करा. तुमची माहिती फोनवर सुरक्षित आहे.')
+          : tr('Could not send. Try again.', 'पाठवता आले नाही. पुन्हा प्रयत्न करा.')
       );
       return;
     }
@@ -162,7 +162,7 @@ export const SendDataScreen: React.FC<SendDataScreenProps> = ({
   };
 
   /**
-   * "मेरा QR": the ANM scanned this phone's QR with her own app (offline handoff). Record it so the
+   * "My QR": the ANM scanned this phone's QR with her own app (offline handoff). Record it so the
    * same records are marked as given to the assigned ANM — online now, or queued until signal.
    */
   const handleAnmScannedMyQr = () => handleDirectScan(assignedAnmPhone);
@@ -195,7 +195,7 @@ export const SendDataScreen: React.FC<SendDataScreenProps> = ({
           onChange={setSyncMode}
           options={[
             { key: 'ANM_QR', label: tr('ANM QR', 'एएनएम QR'), icon: QrCode },
-            { key: 'IN_OUT', label: tr('Server sync', 'सर्व्हर सिंक'), icon: RefreshCw },
+            { key: 'IN_OUT', label: tr('Upload & Fetch', 'पाठवा व घ्या'), icon: RefreshCw },
           ]}
         />
 
@@ -383,8 +383,8 @@ export const SendDataScreen: React.FC<SendDataScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  inline: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  flex: { flex: 1, minWidth: 0 },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   gapTop: { marginTop: space.md },
   preview: {
     flexDirection: 'row',
@@ -395,7 +395,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: color.lineSoft,
   },
-  stats: { flexDirection: 'row', gap: space.sm, marginVertical: space.md },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginVertical: space.md },
   selected: { borderColor: color.accent, borderWidth: 2, backgroundColor: color.accentSoft },
   qr: { alignItems: 'center', gap: space.md, marginVertical: space.lg },
   center: { textAlign: 'center' },
@@ -410,5 +410,5 @@ const styles = StyleSheet.create({
     backgroundColor: color.accentSoft,
     marginBottom: space.md,
   },
-  row2: { flexDirection: 'row', gap: space.md },
+  row2: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
 });

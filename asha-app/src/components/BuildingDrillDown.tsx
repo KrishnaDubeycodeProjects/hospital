@@ -266,8 +266,8 @@ export const BuildingDrillDown: React.FC<{
 const styles = StyleSheet.create({
   wrap: { gap: space.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  titleLine: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
-  flex: { flex: 1 },
+  titleLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.xs },
+  flex: { flex: 1, minWidth: 0 },
   iconBox: {
     width: touch,
     height: touch,
@@ -275,18 +275,20 @@ const styles = StyleSheet.create({
     backgroundColor: color.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   backBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radius.control,
     backgroundColor: color.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   flatBadge: {
     minWidth: 52,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: space.xs,
     borderRadius: radius.control,
     borderWidth: 1,
@@ -294,6 +296,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.surface,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   flatBadgeDone: {
     backgroundColor: color.greenSoft,
@@ -311,5 +314,5 @@ const styles = StyleSheet.create({
   barFill: { height: '100%', borderRadius: 4 },
   demoRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: space.sm },
   filterBlock: { gap: space.xs },
-  actions: { flexDirection: 'row', gap: space.sm, marginTop: space.md },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.md },
 });

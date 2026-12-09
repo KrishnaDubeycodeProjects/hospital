@@ -6,10 +6,8 @@ import {
   TouchableOpacity,
   ScrollView,
 } from 'react-native';
-import { Colors } from '../theme/colors';
-import { useTr } from '../ui';
+import { AppBar, Button, color, radius, space, touch, useTr } from '../ui';
 import {
-  ArrowLeft,
   Droplet,
   Wind,
   Smile,
@@ -30,7 +28,7 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
   onApply,
 }) => {
   const tr = useTr();
-  const [category, setCategory] = useState<'Pregnancy' | 'Disease'>(
+  const [category] = useState<'Pregnancy' | 'Disease'>(
     initialCategory === 'Disease' ? 'Disease' : 'Pregnancy'
   );
 
@@ -71,16 +69,11 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* Navigation Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} style={styles.backBtn}>
-          <ArrowLeft size={22} color={Colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>
-          {category === 'Pregnancy' ? tr('Pregnancy', 'गरोदरपण') : tr('Select Disease Type', 'आजाराचा प्रकार निवडा')}
-        </Text>
-        <View style={{ width: 30 }} />
-      </View>
+      <AppBar
+        title={category === 'Pregnancy' ? tr('Pregnancy', 'गरोदरपण') : tr('Select Disease Type', 'आजाराचा प्रकार निवडा')}
+        onBack={onBack}
+        backLabel={tr('Back', 'मागे')}
+      />
 
       <ScrollView contentContainerStyle={styles.content}>
         {category === 'Pregnancy' ? (
@@ -127,11 +120,11 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
                   activeOpacity={0.7}
                 >
                   <View style={styles.diseaseIconWrap}>
-                    <IconComp size={20} color={Colors.primary} />
+                    <IconComp size={20} color={color.accent} />
                   </View>
-                  <Text style={styles.diseaseLabel}>{item.title}</Text>
+                  <Text style={styles.diseaseLabel}>{item.label}</Text>
                   {isSelected && (
-                    <CheckCircle size={20} color={Colors.primary} />
+                    <CheckCircle size={20} color={color.accent} />
                   )}
                 </TouchableOpacity>
               );
@@ -140,17 +133,11 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
         )}
       </ScrollView>
 
-      {/* Sticky Bottom Apply Button */}
       <View style={styles.footer}>
-        <TouchableOpacity
-          style={styles.applyButton}
+        <Button
+          label={category === 'Pregnancy' ? tr('Apply', 'लागू करा') : tr('Show Grid', 'तक्ता पहा')}
           onPress={handleApply}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.applyText}>
-            {category === 'Pregnancy' ? 'Apply' : 'Show Grid'}
-          </Text>
-        </TouchableOpacity>
+        />
       </View>
     </View>
   );
@@ -159,116 +146,93 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
-  },
-  header: {
-    backgroundColor: '#FFFFFF',
-    paddingTop: 45,
-    paddingBottom: 14,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  backBtn: {
-    padding: 6,
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: Colors.textPrimary,
+    backgroundColor: color.canvas,
   },
   content: {
-    padding: 16,
-    paddingBottom: 90,
+    padding: space.lg,
+    paddingBottom: 110,
   },
   listCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    backgroundColor: color.surface,
+    borderRadius: radius.card,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: color.line,
     overflow: 'hidden',
   },
   radioRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
+    minHeight: touch,
+    paddingVertical: space.md,
+    paddingHorizontal: space.lg,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.divider,
+    borderBottomColor: color.line,
   },
   radioCircle: {
     width: 20,
     height: 20,
     borderRadius: 10,
     borderWidth: 2,
-    borderColor: '#D1D5DB',
+    borderColor: color.faint,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   radioCircleSelected: {
-    borderColor: Colors.primary,
+    borderColor: color.accent,
   },
   radioDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: Colors.primary,
+    backgroundColor: color.accent,
   },
   radioLabel: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 14,
-    color: Colors.textPrimary,
+    lineHeight: 20,
+    color: color.ink,
   },
   radioLabelSelected: {
-    fontWeight: '600',
-    color: Colors.primary,
+    fontWeight: '700',
+    color: color.accentPressed,
   },
   diseaseRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
+    minHeight: touch,
+    paddingVertical: space.md,
+    paddingHorizontal: space.lg,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.divider,
+    borderBottomColor: color.line,
   },
   diseaseIconWrap: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: Colors.primaryLight,
+    backgroundColor: color.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 14,
   },
   diseaseLabel: {
     flex: 1,
+    minWidth: 0,
     fontSize: 15,
-    fontWeight: '500',
-    color: Colors.textPrimary,
+    lineHeight: 21,
+    fontWeight: '600',
+    color: color.ink,
   },
   footer: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    backgroundColor: color.surface,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
     borderTopWidth: 1,
-    borderTopColor: Colors.border,
-  },
-  applyButton: {
-    backgroundColor: Colors.primary,
-    paddingVertical: 14,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  applyText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
+    borderTopColor: color.line,
   },
 });

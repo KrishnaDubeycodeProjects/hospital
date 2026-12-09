@@ -1,5 +1,5 @@
 /**
- * CHO sector performance dashboard (bottom tab "प्रदर्शन").
+ * CHO sector performance dashboard (bottom tab "Performance").
  *
  *   - Sector summary: average score, active workers, families, surveys, pending referrals, overdue tasks.
  *   - Ranked ASHA list with a 0–100 performance score, coverage, weekly activity and last-active time.
@@ -749,20 +749,20 @@ const styles = StyleSheet.create({
 
   // Hero
   hero: { backgroundColor: color.accent, borderRadius: radius.card, padding: space.lg, gap: space.md },
-  heroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
+  heroTop: { flexDirection: 'row', alignItems: 'flex-start', flexWrap: 'wrap', gap: space.md },
   heroKicker: { fontSize: 13, fontWeight: '700', color: color.accentLine, lineHeight: 18 },
   heroScoreRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, marginTop: space.xs },
-  heroScore: { fontSize: 44, fontWeight: '800', color: color.white, lineHeight: 50 },
+  heroScore: { fontSize: 40, fontWeight: '800', color: color.white, lineHeight: 46 },
   heroScoreMax: { fontSize: 16, fontWeight: '700', color: color.accentLine, marginBottom: 8 },
   heroSub: { fontSize: 13, fontWeight: '600', color: color.white, lineHeight: 18 },
-  heroStats: { flexDirection: 'row', gap: space.sm },
-  heroStat: { flex: 1, backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: radius.control, padding: space.sm },
+  heroStats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  heroStat: { flex: 1, minWidth: 90, backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: radius.control, padding: space.sm },
   heroStatVal: { fontSize: 18, fontWeight: '800', color: color.white, lineHeight: 24 },
   heroStatLbl: { fontSize: 11, fontWeight: '600', color: color.accentLine, lineHeight: 15 },
 
   // KPI grid
   grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -space.xs },
-  kpiCell: { width: '50%', padding: space.xs },
+  kpiCell: { minWidth: 140, flex: 1, padding: space.xs },
   kpi: {
     backgroundColor: color.surface,
     borderRadius: radius.card,
@@ -773,8 +773,8 @@ const styles = StyleSheet.create({
   },
 
   // Beneficiaries
-  benefRow: { flexDirection: 'row', gap: space.sm, marginTop: space.sm },
-  benef: { flex: 1, alignItems: 'center', borderRadius: radius.control, borderWidth: 1, paddingVertical: space.md, gap: 2 },
+  benefRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.sm },
+  benef: { flex: 1, minWidth: 90, alignItems: 'center', borderRadius: radius.control, borderWidth: 1, paddingVertical: space.md, gap: 2 },
 
   // Worker row
   rowHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },

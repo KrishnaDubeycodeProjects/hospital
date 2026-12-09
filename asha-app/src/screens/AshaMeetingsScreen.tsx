@@ -1,9 +1,6 @@
 /**
- * Meetings & Synchronisation Hub (Section 30):
- *  - Replaces standalone Sync tab with Meetings while retaining full Sync Hub functionality
- *    (manual sync, auto-sync status, pending upload/download info, progress, failures + retry,
- *     last sync timestamp, and ANM QR hand-off).
- *  - Explicit Attendance Action required (GPS location capture never auto-marks ASHA present).
+ * Meetings & Uploads — Meetings attendance log + simplified upload status
+ * (`Pending uploads`, `Upload now`, retry action, last updated time, ANM QR hand-off).
  */
 import React, { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -12,6 +9,7 @@ import {
   CalendarDays,
   CheckCircle2,
   CircleCheck,
+  Clock,
   CloudOff,
   FileText,
   MapPin,
@@ -24,7 +22,7 @@ import {
   Wifi,
 } from 'lucide-react-native';
 import { SpeakButton } from '../components/SpeakButton';
-import { MetricStrip, StackedBarChart } from '../components/VisualCharts';
+import { MetricStrip } from '../components/VisualCharts';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { acquireCurrentLocation } from '../services/locationService';
@@ -40,10 +38,10 @@ import {
   EmptyState,
   Field,
   IconBadge,
+  ListRow,
   Screen,
   Segmented,
   Sheet,
-  Stat,
   StatusPill,
   color,
   space,
@@ -52,7 +50,7 @@ import {
 } from '../ui';
 
 type MeetingType = AshaMeetingRecord['meetingType'];
-type MeetingsSubTab = 'meetings' | 'sync';
+type MeetingsSubTab = 'meetings' | 'uploads';
 
 interface AshaMeetingsScreenProps {
   onBack?: () => void;
@@ -95,8 +93,7 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
   const [capturingGps, setCapturingGps] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Sync busy state
-  const [syncBusy, setSyncBusy] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
 
   const typeLabel = (t: MeetingType) =>
     t === 'VHSNC'
@@ -127,15 +124,15 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
       const res = await acquireCurrentLocation({ requireHighAccuracy: false });
       if (res.ok && res.point) {
         setMeetingGps(res.point);
-        // Capturing GPS NEVER auto-marks attendance!
+        // Capturing location never auto-marks attendance.
         setGpsStatusMsg(
           tr(
-            'GPS coordinates recorded. Tap "Mark My Attendance Present" below to confirm attendance.',
-            'GPS ठिकाण नोंदवले आहे. हजेरी नोंदवण्यासाठी खालील "माझी उपस्थिती नोंदवा" बटनावर टॅप करा.'
+            'Venue location saved. Tap "Mark My Attendance Present" below to confirm attendance.',
+            'बैठकीचे ठिकाण नोंदवले आहे. हजेरी नोंदवण्यासाठी खालील "माझी उपस्थिती नोंदवा" बटनावर टॅप करा.'
           )
         );
       } else {
-        setGpsStatusMsg(res.message || tr('GPS unavailable', 'GPS उपलब्ध नाही'));
+        setGpsStatusMsg(res.message || tr('Location unavailable', 'ठिकाण उपलब्ध नाही'));
       }
     } finally {
       setCapturingGps(false);
@@ -154,8 +151,8 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
     if (!explicitAttendanceConfirmed) {
       setError(
         tr(
-          'Explicit attendance action required: check "Mark My Attendance Present" before saving.',
-          'हजेरी नोंदवणे आवश्यक आहे: जतन करण्यापूर्वी "माझी उपस्थिती नोंदवा" तपासा.'
+          'Please check "Mark My Attendance Present" before saving.',
+          'जतन करण्यापूर्वी कृपया "माझी उपस्थिती नोंदवा" निवडा.'
         )
       );
       return;
@@ -181,35 +178,36 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
     setOpen(false);
   };
 
-  const syncedOutboxCount = outbox.filter((o) => o.status === 'SYNCED').length;
+  const uploadedCount = outbox.filter((o) => o.status === 'SYNCED').length;
+  const totalPendingCount = pendingSyncCount + failedSyncCount;
   const failedItems = outbox.filter((o) => o.status === 'FAILED');
-  const lastSyncDisplay = lastSyncedAt
+  const lastUpdatedDisplay = lastSyncedAt
     ? new Date(lastSyncedAt).toLocaleString(localeCode, {
         day: '2-digit',
         month: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
       })
-    : '—';
+    : tr('Not yet', 'अद्याप नाही');
 
-  const runSyncAction = async (fn: () => Promise<unknown>) => {
-    if (syncBusy) return;
-    setSyncBusy(true);
+  const runUploadAction = async (fn: () => Promise<unknown>) => {
+    if (uploadBusy) return;
+    setUploadBusy(true);
     try {
       await fn();
     } finally {
-      setSyncBusy(false);
+      setUploadBusy(false);
     }
   };
 
-  const syncTone = failedSyncCount > 0 ? 'red' : pendingSyncCount > 0 ? 'amber' : 'green';
-  const allClear = pendingSyncCount === 0 && failedSyncCount === 0;
+  const uploadTone = failedSyncCount > 0 ? 'red' : pendingSyncCount > 0 ? 'amber' : 'green';
+  const allClear = totalPendingCount === 0;
 
   return (
     <View style={styles.flex}>
       {onBack ? (
         <AppBar
-          title={tr('Meetings & Sync', 'बैठका व सिंक')}
+          title={tr('Meetings & Uploads', 'बैठका व अपलोड')}
           onBack={onBack}
           backLabel={tr('Back', 'मागे')}
         />
@@ -222,8 +220,8 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
           options={[
             { key: 'meetings', label: `${tr('Meetings', 'बैठका')} (${meetings.length})`, icon: CalendarDays },
             {
-              key: 'sync',
-              label: `${tr('Sync Hub', 'सिंक केंद्र')}${pendingSyncCount + failedSyncCount > 0 ? ` (${pendingSyncCount + failedSyncCount})` : ''}`,
+              key: 'uploads',
+              label: `${tr('Uploads', 'अपलोड')}${totalPendingCount > 0 ? ` (${totalPendingCount})` : ''}`,
               icon: RefreshCw,
             },
           ]}
@@ -232,7 +230,7 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
         {sectionTab === 'meetings' ? (
           <>
             <Button
-              label={tr('Log Meeting & Mark Attendance', 'बैठक व हजेरी नोंदवा')}
+              label={tr('Log Meeting & Attendance', 'बैठक व हजेरी नोंदवा')}
               icon={Plus}
               onPress={() => setOpen(true)}
             />
@@ -249,13 +247,13 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
                 return (
                   <Card key={m.id}>
                     <View style={styles.head}>
-                      <View style={styles.flex}>
+                      <View style={styles.flexMin}>
                         <Text style={text.heading}>{typeLabel(m.meetingType)}</Text>
                         <View style={styles.meta}>
                           <CalendarDays size={14} color={color.muted} />
                           <Text style={text.caption}>{m.meetingDate}</Text>
                           <MapPin size={14} color={color.muted} />
-                          <Text style={[text.caption, styles.flex]} numberOfLines={1}>
+                          <Text style={[text.caption, styles.flexMin]} numberOfLines={2}>
                             {m.venue}
                           </Text>
                         </View>
@@ -273,14 +271,14 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
                     {m.materialsAvailable ? (
                       <View style={styles.meta}>
                         <Package size={15} color={color.muted} />
-                        <Text style={[text.caption, styles.flex]}>{m.materialsAvailable}</Text>
+                        <Text style={[text.caption, styles.flexMin]}>{m.materialsAvailable}</Text>
                       </View>
                     ) : null}
 
                     {m.decisionsTaken ? (
                       <View style={styles.meta}>
                         <FileText size={15} color={color.muted} />
-                        <Text style={[text.body, styles.flex]}>{m.decisionsTaken}</Text>
+                        <Text style={[text.body, styles.flexMin]}>{m.decisionsTaken}</Text>
                       </View>
                     ) : null}
                   </Card>
@@ -289,110 +287,120 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
             )}
           </>
         ) : (
-          /* Embedded Full Sync Hub */
-          <View style={styles.syncWrap}>
-            <Card tone={syncTone}>
+          <View style={styles.uploadWrap}>
+            <Card tone={uploadTone}>
               <View style={styles.hero}>
-                <IconBadge icon={allClear ? CircleCheck : isOnline ? RefreshCw : CloudOff} tone={syncTone} size="lg" />
-                <View style={styles.flex}>
+                <IconBadge icon={allClear ? CircleCheck : isOnline ? RefreshCw : CloudOff} tone={uploadTone} size="lg" />
+                <View style={styles.flexMin}>
                   <Text style={text.title}>
                     {isSyncing
-                      ? tr('Synchronising...', 'सिंक सुरू आहे...')
+                      ? tr('Updating recent changes…', 'नवीन बदल अपडेट करत आहे…')
                       : allClear
-                      ? tr('All Data Synchronised', 'सर्व माहिती सिंक झाली आहे')
+                      ? tr('All records uploaded', 'सर्व नोंदी पाठवल्या आहेत')
                       : failedSyncCount > 0
-                      ? tr('Attention Needed', 'काही नोंदी तपासणे आवश्यक')
-                      : tr('Uploads Pending', 'डेटा पाठवणे बाकी')}
+                      ? tr('Some uploads need retry', 'काही नोंदी पुन्हा पाठवा')
+                      : tr('Pending uploads', 'पाठवणे बाकी')}
                   </Text>
                   <StatusPill
                     tone={isOnline ? 'green' : 'amber'}
                     icon={isOnline ? Wifi : CloudOff}
                     label={
                       isOnline
-                        ? tr('Online · Auto-sync enabled', 'ऑनलाइन · स्वयंचलित सिंक सक्रिय')
-                        : tr('Offline · Saved safely on phone', 'ऑफलाइन · माहिती फोनमध्ये सुरक्षित')
+                        ? tr('Online · Ready to upload', 'ऑनलाइन · पाठवण्यासाठी तयार')
+                        : tr('Offline · Saved on phone', 'ऑफलाइन · फोनमध्ये सुरक्षित')
                     }
                   />
                 </View>
                 <SpeakButton
-                  id="sync-hub-status"
+                  id="upload-hub-status"
                   text={
                     language === 'mr'
-                      ? `सिंक स्थिती. पाठवणे बाकी ${pendingSyncCount}. अयशस्वी ${failedSyncCount}. शेवटचा सिंक ${lastSyncDisplay}.`
-                      : `Sync status. Pending uploads ${pendingSyncCount}. Failed ${failedSyncCount}. Last sync ${lastSyncDisplay}.`
+                      ? `पाठवणे बाकी ${totalPendingCount}. पाठवले ${uploadedCount}. शेवटचे अपडेट ${lastUpdatedDisplay}.`
+                      : `Pending uploads ${totalPendingCount}. Uploaded ${uploadedCount}. Last updated ${lastUpdatedDisplay}.`
                   }
                 />
               </View>
               {isSyncing ? (
                 <View style={styles.progressRow}>
                   <ActivityIndicator size="small" color={color.accent} />
-                  <Text style={text.caption}>{tr('Exchanging encrypted records with server...', 'सर्व्हरशी नोंदी सिंक होत आहेत...')}</Text>
+                  <Text style={[text.caption, styles.flexMin]}>
+                    {tr('Updating recent changes…', 'नवीन बदल अपडेट करत आहे…')}
+                  </Text>
                 </View>
               ) : null}
             </Card>
 
             <MetricStrip
               items={[
-                { key: 'pend', value: pendingSyncCount, label: tr('Pending', 'बाकी'), icon: RefreshCw, tone: pendingSyncCount > 0 ? 'amber' : 'neutral' },
-                { key: 'fail', value: failedSyncCount, label: tr('Failed', 'अयशस्वी'), icon: AlertTriangle, tone: failedSyncCount > 0 ? 'red' : 'neutral' },
-                { key: 'ok', value: syncedOutboxCount, label: tr('Synced', 'सिंक'), icon: CircleCheck, tone: 'green' },
+                {
+                  key: 'pend',
+                  value: totalPendingCount,
+                  label: tr('Pending uploads', 'पाठवणे बाकी'),
+                  icon: RefreshCw,
+                  tone: failedSyncCount > 0 ? 'red' : pendingSyncCount > 0 ? 'amber' : 'neutral',
+                },
+                {
+                  key: 'ok',
+                  value: uploadedCount,
+                  label: tr('Uploaded', 'पाठवले'),
+                  icon: CircleCheck,
+                  tone: 'green',
+                },
               ]}
             />
 
-            <StackedBarChart
-              title={tr('Sync Ratio', 'सिंक स्थिती')}
-              totalLabel={lastSyncDisplay}
-              segments={[
-                { key: 'ok', label: tr('Synced', 'पूर्ण'), value: syncedOutboxCount, tone: 'green' },
-                { key: 'pend', label: tr('Pending', 'बाकी'), value: pendingSyncCount, tone: 'amber' },
-                { key: 'fail', label: tr('Failed', 'अयशस्वी'), value: failedSyncCount, tone: 'red' },
-              ]}
+            <ListRow
+              icon={Clock}
+              tone="neutral"
+              title={tr('Last updated', 'शेवटचे अपडेट')}
+              right={<Text style={text.label}>{lastUpdatedDisplay}</Text>}
             />
 
             {lastSyncResult?.message ? (
-              <Card>
+              <Card tone={lastSyncResult.success ? 'green' : 'amber'}>
                 <Text style={text.caption}>{lastSyncResult.message}</Text>
               </Card>
             ) : null}
 
             <Button
-              label={tr('Sync Now (Manual)', 'आता सिंक करा')}
+              label={tr('Upload now', 'आता पाठवा')}
               icon={RefreshCw}
-              loading={isSyncing || syncBusy}
-              onPress={() => runSyncAction(triggerSync)}
+              loading={isSyncing || uploadBusy}
+              onPress={() => runUploadAction(triggerSync)}
             />
 
             {failedSyncCount > 0 ? (
-              <Button
-                label={`${tr('Retry Failed Records', 'अयशस्वी नोंदी पुन्हा पाठवा')} (${failedSyncCount})`}
-                icon={RotateCcw}
-                variant="danger"
-                loading={syncBusy}
-                onPress={() => runSyncAction(retryFailedRecords)}
-              />
-            ) : null}
-
-            {failedItems.length > 0 ? (
-              <Card tone="red">
-                <Text style={[text.heading, { color: color.redText }]}>
-                  {tr('Failed Synchronisation Details', 'अयशस्वी सिंक तपशील')}
-                </Text>
-                <View style={{ gap: 6, marginTop: 6 }}>
-                  {failedItems.map((fi) => (
-                    <View key={fi.id} style={styles.failRow}>
-                      <AlertTriangle size={15} color={color.redText} />
-                      <Text style={[text.caption, styles.flex, { color: color.redText }]}>
-                        {fi.action}: {formatSyncFailureReason(fi.lastError, tr)}
-                      </Text>
+              <>
+                <Button
+                  label={`${tr('Retry pending uploads', 'पुन्हा पाठवा')} (${failedSyncCount})`}
+                  icon={RotateCcw}
+                  variant="danger"
+                  loading={uploadBusy}
+                  onPress={() => runUploadAction(retryFailedRecords)}
+                />
+                {failedItems.length > 0 ? (
+                  <Card tone="red">
+                    <Text style={[text.label, { color: color.redText }]}>
+                      {tr('Records needing attention', 'तपासणी आवश्यक नोंदी')}
+                    </Text>
+                    <View style={{ gap: 6, marginTop: 6 }}>
+                      {failedItems.slice(0, 5).map((fi) => (
+                        <View key={fi.id} style={styles.failRow}>
+                          <AlertTriangle size={15} color={color.redText} />
+                          <Text style={[text.caption, styles.flexMin, { color: color.redText }]}>
+                            {formatSyncFailureReason(fi.lastError, tr)}
+                          </Text>
+                        </View>
+                      ))}
                     </View>
-                  ))}
-                </View>
-              </Card>
+                  </Card>
+                ) : null}
+              </>
             ) : null}
 
             {onOpenSendToAnm ? (
               <Button
-                label={tr('Send Report to ANM (QR)', 'एएनएम ला अहवाल पाठवा (QR)')}
+                label={tr('Send Report to ANM (QR)', 'एएनएमला अहवाल पाठवा (QR)')}
                 icon={QrCode}
                 variant="secondary"
                 onPress={onOpenSendToAnm}
@@ -408,6 +416,7 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
         onClose={() => setOpen(false)}
         title={tr('Log Meeting & Attendance', 'बैठक व हजेरी नोंद')}
         closeLabel={tr('Close', 'बंद करा')}
+        scrollable
       >
         <View style={styles.form}>
           <Text style={text.label}>{tr('Meeting type', 'बैठकीचा प्रकार')}</Text>
@@ -420,10 +429,10 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
             }))}
           />
           <View style={styles.row2}>
-            <View style={styles.flex}>
+            <View style={styles.colHalf}>
               <Field label={tr('Date', 'तारीख')} value={meetingDate} onChangeText={(v) => { setMeetingDate(v); setError(null); }} />
             </View>
-            <View style={styles.flex}>
+            <View style={styles.colHalf}>
               <Field
                 label={tr('Attendees', 'उपस्थित संख्या')}
                 voice="number"
@@ -437,16 +446,16 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
           <Field label={tr('Kit supplies (optional)', 'किट साहित्य (ऐच्छिक)')} voice="text" value={materialsAvailable} onChangeText={setMaterialsAvailable} />
           <Field label={tr('Decisions taken', 'निर्णय')} value={decisionsTaken} onChangeText={(v) => { setDecisionsTaken(v); setError(null); }} multiline voice="long" />
 
-          {/* Optional GPS capture (never auto-marks attendance!) */}
+          {/* Optional venue location capture (never auto-marks attendance) */}
           <View style={styles.attBox}>
             <TouchableOpacity onPress={handleCaptureMeetingGps} disabled={capturingGps} style={styles.gpsBtn}>
               <MapPin size={15} color={color.accent} />
               <Text style={styles.gpsBtnText}>
                 {capturingGps
-                  ? tr('Capturing venue GPS...', 'बैठक स्थळाचे GPS घेत आहे...')
+                  ? tr('Getting venue location...', 'बैठक स्थळाचे ठिकाण घेत आहे...')
                   : meetingGps
-                  ? `${tr('Venue GPS Recorded', 'स्थळ GPS नोंदवले')} (${meetingGps.latitude.toFixed(4)}, ${meetingGps.longitude.toFixed(4)})`
-                  : tr('Capture Venue GPS (Optional)', 'स्थळाचे GPS घ्या (ऐच्छिक)')}
+                  ? tr('Venue Location Saved', 'स्थळ नोंदवले')
+                  : tr('Save Venue Location (Optional)', 'स्थळाचे ठिकाण घ्या (ऐच्छिक)')}
               </Text>
             </TouchableOpacity>
             {gpsStatusMsg ? <Text style={text.caption}>{gpsStatusMsg}</Text> : null}
@@ -458,10 +467,10 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
               <View style={[styles.checkSquare, explicitAttendanceConfirmed && styles.checkSquareOn]}>
                 {explicitAttendanceConfirmed ? <CheckCircle2 size={14} color="#FFF" /> : null}
               </View>
-              <Text style={[text.label, styles.flex]}>
+              <Text style={[text.label, styles.flexMin]}>
                 {tr(
-                  'Mark My Attendance Present (explicit confirmation)',
-                  'माझी उपस्थिती नोंदवा (स्पष्ट पुष्टीकरण)'
+                  'Mark My Attendance Present',
+                  'माझी उपस्थिती नोंदवा'
                 )}
               </Text>
             </TouchableOpacity>
@@ -482,20 +491,21 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  flexMin: { flex: 1, minWidth: 0 },
   head: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: space.sm, flexWrap: 'wrap' },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.sm },
   form: { gap: space.md },
-  row2: { flexDirection: 'row', gap: space.md },
-  syncWrap: { gap: space.md },
+  row2: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
+  colHalf: { flex: 1, minWidth: 120 },
+  uploadWrap: { gap: space.md },
   hero: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: space.sm },
-  statsRow: { flexDirection: 'row', gap: space.sm },
-  failRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  failRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   attBox: { borderWidth: 1, borderColor: color.line, borderRadius: 12, padding: 12, backgroundColor: color.canvas, gap: 10 },
-  gpsBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: color.accentLine, backgroundColor: color.surface },
-  gpsBtnText: { fontSize: 13, fontWeight: '700', color: color.accent },
-  explicitAttRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
-  checkSquare: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: color.accent, alignItems: 'center', justifyContent: 'center', backgroundColor: color.surface },
+  gpsBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: color.accentLine, backgroundColor: color.surface },
+  gpsBtnText: { fontSize: 13, fontWeight: '700', color: color.accent, flexShrink: 1 },
+  explicitAttRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, minHeight: 44 },
+  checkSquare: { width: 24, height: 24, borderRadius: 6, borderWidth: 1.5, borderColor: color.accent, alignItems: 'center', justifyContent: 'center', backgroundColor: color.surface, flexShrink: 0 },
   checkSquareOn: { backgroundColor: color.green, borderColor: color.green },
 });

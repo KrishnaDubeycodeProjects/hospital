@@ -1,5 +1,5 @@
 /**
- * भेजा गया — sync result: online-synced or offline QR handoff ready.
+ * Sent — upload result: uploaded to server or offline QR handoff ready.
  */
 import React, { useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';

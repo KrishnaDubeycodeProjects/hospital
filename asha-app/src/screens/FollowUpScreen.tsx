@@ -1,6 +1,6 @@
 /**
- * फॉलो-अप / रेफरल — referral & follow-up tasks with R/A/G status.
- * Physical referral validation only (CHO-validated = green "सत्यापित"); no teleconsultation.
+ * Follow-ups & referrals — referral and follow-up tasks with priority status.
+ * Physical referral validation only (CHO-validated = green verified).
  */
 import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Linking } from 'react-native';
@@ -201,25 +201,27 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
 };
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  head: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  flex: { flex: 1, minWidth: 0 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
   gapTop: { marginTop: space.md },
   meta: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, marginTop: space.sm },
   rx: { backgroundColor: color.amberSoft, borderRadius: radius.control, padding: space.sm },
-  actions: { flexDirection: 'row', gap: space.sm, marginTop: space.md },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.md },
   actionBtn: {
     flex: 1,
+    minWidth: 120,
     minHeight: touch,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    paddingHorizontal: space.sm,
     borderRadius: radius.control,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
   actionDone: { backgroundColor: color.green, borderColor: color.green },
-  actionText: { ...text.label, color: color.accent },
+  actionText: { ...text.label, color: color.accent, flexShrink: 1 },
   pressed: { transform: [{ scale: 0.98 }] },
 });

@@ -54,12 +54,12 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
     ? result.message
     : hasSavedGps
     ? tr(
-        `Verify you are within ${FAMILY_EDIT_RADIUS_METERS}m of this family house to submit changes.`,
-        `बदल जतन करण्यासाठी या कुटुंबाच्या घरापासून ${FAMILY_EDIT_RADIUS_METERS} मीटरच्या आत असल्याची खात्री करा.`
+        `Be within ${FAMILY_EDIT_RADIUS_METERS}m of this house to save changes.`,
+        `बदल जतन करण्यासाठी या घरापासून ${FAMILY_EDIT_RADIUS_METERS} मीटरच्या आत असणे आवश्यक आहे.`
       )
     : tr(
-        'No baseline GPS saved for this family yet. Current GPS will be captured as evidence.',
-        'या कुटुंबाचे पूर्वीचे GPS नोंदवलेले नाही. सध्याचे GPS ठिकाण पुरावा म्हणून जोडले जाईल.'
+        'No saved house location yet. Your current location will be saved with this record.',
+        'या घराचे पूर्वीचे ठिकाण नोंदवलेले नाही. सध्याचे ठिकाण या नोंदीसोबत जतन केले जाईल.'
       );
 
   const isPass = result?.valid === true;
@@ -91,7 +91,7 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
               isBlocked && { color: color.redText },
             ]}
           >
-            {tr('50m Location Verification', '५० मी. ठिकाण पडताळणी')}
+            {tr('Location Check (50m)', 'ठिकाण तपासणी (५० मी.)')}
           </Text>
         </View>
         <SpeakButton id={`loc-gate-${family?.id || 'none'}`} text={message} />
@@ -101,13 +101,13 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
 
       {result?.currentPoint ? (
         <Text style={styles.meta}>
-          {tr('GPS:', 'GPS:')} {result.currentPoint.latitude.toFixed(5)},{' '}
+          {tr('Location:', 'ठिकाण:')} {result.currentPoint.latitude.toFixed(5)},{' '}
           {result.currentPoint.longitude.toFixed(5)}
           {result.currentPoint.accuracy != null
-            ? ` • ${tr('Accuracy', 'अचूकता')}: ${Math.round(result.currentPoint.accuracy)}m`
+            ? ` · ${tr('Signal', 'सिग्नल')}: ±${Math.round(result.currentPoint.accuracy)}m`
             : ''}
           {result.distanceMeters != null
-            ? ` • ${tr('Distance', 'अंतर')}: ${Math.round(result.distanceMeters)}m / ${FAMILY_EDIT_RADIUS_METERS}m`
+            ? ` · ${tr('Distance', 'अंतर')}: ${Math.round(result.distanceMeters)}m / ${FAMILY_EDIT_RADIUS_METERS}m`
             : ''}
         </Text>
       ) : null}
@@ -118,11 +118,11 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
           disabled={checking}
           style={styles.retryBtn}
           accessibilityRole="button"
-          accessibilityLabel={tr('Verify Location', 'ठिकाण तपासा')}
+          accessibilityLabel={tr('Check Location', 'ठिकाण तपासा')}
         >
           <RefreshCw size={14} color={color.accent} />
           <Text style={styles.retryText}>
-            {checking ? tr('Checking GPS...', 'GPS तपासत आहे...') : tr('Verify GPS Now', 'आता GPS तपासा')}
+            {checking ? tr('Checking location...', 'ठिकाण तपासत आहे...') : tr('Check Location', 'ठिकाण तपासा')}
           </Text>
         </TouchableOpacity>
         {result &&
@@ -170,17 +170,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     flex: 1,
+    minWidth: 0,
   },
   title: {
     fontSize: 13,
     fontWeight: '700',
     color: color.ink,
+    flexShrink: 1,
   },
   msg: {
     fontSize: 13,
@@ -188,7 +191,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   meta: {
-    fontSize: 11,
+    fontSize: 12,
     color: color.muted,
     fontVariant: ['tabular-nums'],
   },
@@ -203,15 +206,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 40,
-    borderRadius: 8,
+    paddingVertical: 10,
+    minHeight: 44,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: color.accent,
     backgroundColor: color.surface,
   },
   retryText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: color.accent,
   },
@@ -220,15 +223,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 40,
-    borderRadius: 8,
+    paddingVertical: 10,
+    minHeight: 44,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
   settingsText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: color.ink,
   },

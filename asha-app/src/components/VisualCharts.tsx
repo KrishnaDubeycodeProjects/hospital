@@ -10,31 +10,23 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Check, type LucideIcon } from 'lucide-react-native';
-import { color, radius, space, tabularNum } from '../ui/theme';
+import { color, radius, space, tabularNum, tonePalette, type Tone } from '../ui/theme';
 
 export interface MetricItem {
   key: string;
   value: number | string;
   label: string;
   icon: LucideIcon;
-  tone?: 'accent' | 'green' | 'amber' | 'red' | 'neutral';
+  tone?: Tone;
   active?: boolean;
   onPress?: () => void;
 }
-
-const TONE_MAP = {
-  accent: { fg: color.accent, bg: color.accentSoft, border: color.accentLine, text: color.accentPressed },
-  green: { fg: color.green, bg: color.greenSoft, border: color.greenLine, text: color.greenText },
-  amber: { fg: color.amber, bg: color.amberSoft, border: color.amberLine, text: color.amberText },
-  red: { fg: color.red, bg: color.redSoft, border: color.redLine, text: color.redText },
-  neutral: { fg: color.muted, bg: color.canvas, border: color.line, text: color.ink },
-};
 
 export const MetricStrip: React.FC<{ items: MetricItem[] }> = ({ items }) => (
   <View style={styles.stripRow}>
     {items.map((item) => {
       const Icon = item.icon;
-      const pal = TONE_MAP[item.tone || 'neutral'];
+      const pal = tonePalette(item.tone || 'neutral');
       const Wrapper: React.ComponentType<any> = item.onPress ? Pressable : View;
       return (
         <Wrapper
@@ -54,7 +46,7 @@ export const MetricStrip: React.FC<{ items: MetricItem[] }> = ({ items }) => (
           <Text style={[styles.metricValue, tabularNum, { color: item.tone && item.tone !== 'neutral' ? pal.text : color.ink }]} numberOfLines={1}>
             {item.value}
           </Text>
-          <Text style={styles.metricLabel} numberOfLines={1}>
+          <Text style={styles.metricLabel} numberOfLines={2}>
             {item.label}
           </Text>
         </Wrapper>
@@ -67,7 +59,7 @@ export interface StackedSegment {
   key: string;
   label: string;
   value: number;
-  tone: 'accent' | 'green' | 'amber' | 'red' | 'neutral';
+  tone: Tone;
   onPress?: () => void;
 }
 
@@ -99,7 +91,7 @@ export const StackedBarChart: React.FC<{
                   styles.barSeg,
                   {
                     flex: s.value,
-                    backgroundColor: TONE_MAP[s.tone].fg,
+                    backgroundColor: tonePalette(s.tone).fg,
                   },
                 ]}
               />
@@ -109,7 +101,7 @@ export const StackedBarChart: React.FC<{
 
       <View style={styles.legendRow}>
         {segments.map((s) => {
-          const pal = TONE_MAP[s.tone];
+          const pal = tonePalette(s.tone);
           const Wrapper: React.ComponentType<any> = s.onPress ? Pressable : View;
           return (
             <Wrapper
@@ -134,7 +126,7 @@ export interface ColumnBarDatum {
   key: string;
   label: string;
   value: number;
-  tone?: 'accent' | 'green' | 'amber' | 'red' | 'neutral';
+  tone?: Tone;
   onPress?: () => void;
 }
 
@@ -149,7 +141,7 @@ export const MiniColumnChart: React.FC<{
       {title ? <Text style={styles.chartTitle}>{title}</Text> : null}
       <View style={[styles.colChartWrap, { minHeight: height + 40 }]}>
         {data.map((d) => {
-          const pal = TONE_MAP[d.tone || 'accent'];
+          const pal = tonePalette(d.tone || 'accent');
           const barH = d.value <= 0 ? 4 : Math.max(10, Math.round((d.value / maxVal) * height));
           const Wrapper: React.ComponentType<any> = d.onPress ? Pressable : View;
           return (
@@ -248,16 +240,18 @@ export const StepProgressTrack: React.FC<{ steps: StepNode[] }> = ({ steps }) =>
 const styles = StyleSheet.create({
   stripRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: space.sm,
   },
   metricTile: {
     flex: 1,
+    minWidth: 72,
     backgroundColor: color.surface,
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: color.line,
     paddingVertical: 10,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     alignItems: 'center',
     gap: 3,
   },
@@ -277,6 +271,8 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: color.muted,
+    textAlign: 'center',
+    lineHeight: 15,
   },
   chartCard: {
     backgroundColor: color.surface,

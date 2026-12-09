@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -43,10 +45,10 @@ interface PregnancyCareModalProps {
 }
 
 const DELIVERY_OUTCOMES: { key: DeliveryOutcome; labelEn: string; labelMr: string }[] = [
-  { key: 'live_birth', labelEn: 'Live Birth', labelMr: 'जीवंत जन्म (Live Birth)' },
-  { key: 'stillbirth', labelEn: 'Stillbirth', labelMr: 'मृत जन्म (Stillbirth)' },
-  { key: 'miscarriage', labelEn: 'Miscarriage', labelMr: 'गर्भपात (Miscarriage)' },
-  { key: 'abortion', labelEn: 'MTP', labelMr: 'वैद्यकीय गर्भपात (MTP)' },
+  { key: 'live_birth', labelEn: 'Live Birth', labelMr: 'जीवंत जन्म' },
+  { key: 'stillbirth', labelEn: 'Stillbirth', labelMr: 'मृत जन्म' },
+  { key: 'miscarriage', labelEn: 'Miscarriage', labelMr: 'गर्भपात' },
+  { key: 'abortion', labelEn: 'MTP', labelMr: 'वैद्यकीय गर्भपात' },
 ];
 
 const QUICK_CARE_ITEMS: { code: string; nameEn: string; nameMr: string }[] = [
@@ -254,24 +256,28 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title}>{liveMember.name}</Text>
-              <Text style={styles.subtitle}>
-                {timeline.phase === 'POSTNATAL'
-                  ? tr('Postnatal Care (HBNC) Timeline', 'प्रसूतीपश्चात काळजी (HBNC) वेळापत्रक')
-                  : tr('Pregnancy Care & ANC Timeline', 'गर्भवती काळजी व प्रसूतीपूर्व वेळापत्रक')}
-                {timeline.gestationalWeeks != null ? ` • ${timeline.gestationalWeeks} ${tr('wks', 'आठवडे')}` : ''}
-              </Text>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.sheetKbd}
+        >
+          <View style={styles.sheet}>
+            <View style={styles.header}>
+              <View style={styles.headerText}>
+                <Text style={styles.title} numberOfLines={2}>{liveMember.name}</Text>
+                <Text style={styles.subtitle} numberOfLines={2}>
+                  {timeline.phase === 'POSTNATAL'
+                    ? tr('Postnatal Care (HBNC)', 'प्रसूतीपश्चात काळजी (HBNC)')
+                    : tr('Pregnancy Care (ANC)', 'गर्भवती काळजी (ANC)')}
+                  {timeline.gestationalWeeks != null ? ` · ${timeline.gestationalWeeks} ${tr('wks', 'आठवडे')}` : ''}
+                </Text>
+              </View>
+              <SpeakButton id={`preg-summary-${liveMember.id}`} text={progressSpeech} />
+              <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel={tr('Close', 'बंद करा')}>
+                <X size={20} color={color.ink} />
+              </TouchableOpacity>
             </View>
-            <SpeakButton id={`preg-summary-${liveMember.id}`} text={progressSpeech} />
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <X size={20} color={color.ink} />
-            </TouchableOpacity>
-          </View>
 
-          <ScrollView contentContainerStyle={styles.body}>
+            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <LocationGateBanner family={family} onStatusChange={setProximity} />
 
             {/* Visual Progress & Milestone Track */}
@@ -548,8 +554,9 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                 {saving ? tr('Saving...', 'जतन होत आहे...') : tr('Save Maternal Care Record', 'मातृत्व काळजी नोंद जतन करा')}
               </Text>
             </TouchableOpacity>
-          </ScrollView>
-        </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -557,7 +564,8 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '92%' },
+  sheetKbd: { width: '100%', maxHeight: '92%' },
+  sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '100%' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -567,10 +575,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: color.line,
   },
-  title: { fontSize: 18, fontWeight: '800', color: color.ink },
-  subtitle: { fontSize: 12, color: color.muted, marginTop: 2 },
-  closeBtn: { padding: 8, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  body: { padding: 16, paddingBottom: 32, gap: 10 },
+  headerText: { flex: 1, minWidth: 0 },
+  title: { fontSize: 18, fontWeight: '700', color: color.ink, lineHeight: 24 },
+  subtitle: { fontSize: 12, color: color.muted, marginTop: 2, lineHeight: 17 },
+  closeBtn: { padding: 8, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  body: { padding: 16, paddingBottom: 64, gap: 10 },
   progressCard: {
     borderWidth: 1,
     borderColor: color.line,
@@ -579,13 +588,13 @@ const styles = StyleSheet.create({
     backgroundColor: color.canvas,
     gap: 8,
   },
-  progressTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sectionTitle: { fontSize: 14, fontWeight: '800', color: color.ink, marginTop: 4 },
+  progressTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  sectionTitle: { fontSize: 14, fontWeight: '700', color: color.ink, marginTop: 4, flexShrink: 1 },
   metricsRow: { flexDirection: 'row', gap: 8 },
   metricBox: { flex: 1, backgroundColor: color.surface, borderRadius: 10, padding: 10, alignItems: 'center', borderWidth: 1, borderColor: color.line },
   metricNum: { fontSize: 18, fontWeight: '800', color: color.ink },
   metricLbl: { fontSize: 11, color: color.muted, fontWeight: '600' },
-  nextActionText: { fontSize: 12, color: color.accent, fontWeight: '700' },
+  nextActionText: { fontSize: 12, color: color.accent, fontWeight: '700', lineHeight: 17 },
   alertBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -596,17 +605,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.amber,
   },
-  alertText: { flex: 1, fontSize: 12, color: color.amberText, lineHeight: 17 },
-  row2: { flexDirection: 'row', gap: 10 },
+  alertText: { flex: 1, minWidth: 0, fontSize: 12, color: color.amberText, lineHeight: 18 },
+  row2: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   lbl: { fontSize: 12, fontWeight: '600', color: color.muted, marginBottom: 4 },
   input: {
     borderWidth: 1,
     borderColor: color.line,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 46,
     backgroundColor: color.surface,
-    fontSize: 14,
+    fontSize: 15,
     color: color.ink,
   },
   cardBox: {
@@ -617,21 +627,22 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: color.surface,
   },
-  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, minHeight: 44 },
   checkbox: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     borderRadius: 6,
     borderWidth: 1.5,
     borderColor: color.line,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: color.surface,
+    flexShrink: 0,
   },
   checkboxDanger: { borderColor: color.red, backgroundColor: color.red },
   checkboxOk: { borderColor: color.green, backgroundColor: color.green },
-  checkTitle: { fontSize: 13, fontWeight: '700', color: color.ink },
-  checkSub: { fontSize: 11, color: color.muted, marginTop: 2 },
+  checkTitle: { fontSize: 13, fontWeight: '700', color: color.ink, lineHeight: 19 },
+  checkSub: { fontSize: 12, color: color.muted, marginTop: 2, lineHeight: 17 },
   msCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -639,40 +650,47 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.line,
     borderRadius: 10,
-    padding: 10,
+    padding: 12,
+    minHeight: 48,
     backgroundColor: color.surface,
   },
   msCardDone: { borderColor: color.green, backgroundColor: color.greenSoft },
-  msTitle: { fontSize: 13, fontWeight: '700', color: color.ink },
-  msSub: { fontSize: 11, color: color.muted, marginTop: 2 },
+  msTitle: { fontSize: 13, fontWeight: '700', color: color.ink, lineHeight: 19 },
+  msSub: { fontSize: 12, color: color.muted, marginTop: 2, lineHeight: 17 },
   pncWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   pncChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
   pncChipOn: { backgroundColor: color.green, borderColor: color.green },
-  pncText: { fontSize: 12, fontWeight: '700', color: color.ink },
+  pncText: { fontSize: 13, fontWeight: '700', color: color.ink },
   tagsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tagPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.canvas,
   },
-  tagText: { fontSize: 12, color: color.ink },
-  errText: { fontSize: 12, color: color.redText, fontWeight: '700' },
+  tagText: { fontSize: 13, color: color.ink },
+  errText: { fontSize: 13, color: color.redText, fontWeight: '700' },
   saveBtn: {
     backgroundColor: color.accent,
-    borderRadius: 10,
+    borderRadius: 12,
+    minHeight: 48,
     paddingVertical: 13,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 6,
   },
-  saveBtnText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+  saveBtnText: { color: '#FFF', fontSize: 15, fontWeight: '700' },
 });

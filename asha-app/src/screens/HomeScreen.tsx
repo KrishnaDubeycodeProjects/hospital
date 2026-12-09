@@ -7,7 +7,6 @@ import {
   ScrollView,
   TextInput,
 } from 'react-native';
-import { Colors } from '../theme/colors';
 import {
   Baby,
   Syringe,
@@ -15,20 +14,20 @@ import {
   ShieldAlert,
   ArrowRight,
   CheckCircle,
-  Clock,
-  Sparkles,
   Users,
   LayoutGrid,
   ListFilter,
   Send,
   QrCode,
+  X,
+  Phone,
 } from 'lucide-react-native';
 import { DotGrid, HouseholdDot } from '../components/DotGrid';
 import { FamilyBottomSheet } from '../components/FamilyBottomSheet';
 import { NhmCoursesCard } from '../components/NhmCoursesCard';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { useLanguage } from '../context/LanguageContext';
-import { useTr } from '../ui';
+import { color, radius, space, touch, useTr } from '../ui';
 import { FamilyMember } from '../types/storage';
 
 interface HomeScreenProps {
@@ -68,6 +67,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [childFilter, setChildFilter] = useState<'all' | 'due' | 'growth'>('all');
   const [otherCategory, setOtherCategory] = useState<'fp' | 'pnc' | 'adolescent'>('fp');
   const [allRegisterFilter, setAllRegisterFilter] = useState<'all' | 'pregnancy' | 'child' | 'other'>('all');
+  const [quickSavedName, setQuickSavedName] = useState<string | null>(null);
 
   // Map local storage families to HouseholdDot items for the hierarchical heatmap
   const dots: HouseholdDot[] = families
@@ -191,7 +191,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onPress={() => setActiveSection('All')}
           activeOpacity={0.8}
         >
-          <LayoutGrid size={15} color={activeSection === 'All' ? Colors.primary : '#64748B'} />
+          <LayoutGrid size={15} color={activeSection === 'All' ? color.accent : color.muted} />
           <Text style={[styles.tabText, activeSection === 'All' && styles.tabTextActive]} numberOfLines={1}>
             {t('allHouses')}
           </Text>
@@ -202,7 +202,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onPress={() => setActiveSection('Pregnancy')}
           activeOpacity={0.8}
         >
-          <Baby size={15} color={activeSection === 'Pregnancy' ? '#DC2626' : '#64748B'} />
+          <Baby size={15} color={activeSection === 'Pregnancy' ? color.red : color.muted} />
           <Text style={[styles.tabText, activeSection === 'Pregnancy' && styles.tabTextActive]} numberOfLines={1}>
             {t('pregnant')}
           </Text>
@@ -213,7 +213,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onPress={() => setActiveSection('Child')}
           activeOpacity={0.8}
         >
-          <Syringe size={15} color={activeSection === 'Child' ? '#0284C7' : '#64748B'} />
+          <Syringe size={15} color={activeSection === 'Child' ? color.info : color.muted} />
           <Text style={[styles.tabText, activeSection === 'Child' && styles.tabTextActive]} numberOfLines={1}>
             {t('childHealth')}
           </Text>
@@ -224,7 +224,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onPress={() => setActiveSection('OtherServices')}
           activeOpacity={0.8}
         >
-          <HeartPulse size={15} color={activeSection === 'OtherServices' ? '#059669' : '#64748B'} />
+          <HeartPulse size={15} color={activeSection === 'OtherServices' ? color.accent : color.muted} />
           <Text style={[styles.tabText, activeSection === 'OtherServices' && styles.tabTextActive]} numberOfLines={1}>
             {t('otherServices')}
           </Text>
@@ -238,8 +238,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onPress={() => setViewMode('grid')}
           activeOpacity={0.8}
         >
-          <LayoutGrid size={15} color={viewMode === 'grid' ? Colors.primary : '#64748B'} />
-          <Text style={[styles.viewModeBtnText, viewMode === 'grid' && styles.viewModeBtnTextActive]}>
+          <LayoutGrid size={15} color={viewMode === 'grid' ? color.accent : color.muted} />
+          <Text style={[styles.viewModeBtnText, viewMode === 'grid' && styles.viewModeBtnTextActive]} numberOfLines={1}>
             {t('houseList')}
           </Text>
         </TouchableOpacity>
@@ -249,8 +249,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onPress={() => setViewMode('dueList')}
           activeOpacity={0.8}
         >
-          <ListFilter size={15} color={viewMode === 'dueList' ? Colors.primary : '#64748B'} />
-          <Text style={[styles.viewModeBtnText, viewMode === 'dueList' && styles.viewModeBtnTextActive]}>
+          <ListFilter size={15} color={viewMode === 'dueList' ? color.accent : color.muted} />
+          <Text style={[styles.viewModeBtnText, viewMode === 'dueList' && styles.viewModeBtnTextActive]} numberOfLines={1}>
             {t('registerList')}
           </Text>
         </TouchableOpacity>
@@ -260,12 +260,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onPress={() => setViewMode('families')}
           activeOpacity={0.8}
         >
-          <Users size={15} color={viewMode === 'families' ? Colors.primary : '#64748B'} />
-          <Text style={[styles.viewModeBtnText, viewMode === 'families' && styles.viewModeBtnTextActive]}>
+          <Users size={15} color={viewMode === 'families' ? color.accent : color.muted} />
+          <Text style={[styles.viewModeBtnText, viewMode === 'families' && styles.viewModeBtnTextActive]} numberOfLines={1}>
             {tr('Family List', 'कुटुंब यादी')} ({families.length})
           </Text>
         </TouchableOpacity>
       </View>
+
+      {quickSavedName ? (
+        <View style={styles.quickToast}>
+          <CheckCircle size={16} color={color.green} />
+          <Text style={styles.quickToastText}>
+            {tr(`Saved vaccine dose for ${quickSavedName}`, `${quickSavedName} साठी लस नोंद जतन केली`)}
+          </Text>
+          <TouchableOpacity onPress={() => setQuickSavedName(null)} style={styles.clearIconBtn}>
+            <X size={16} color={color.muted} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       <ScrollView contentContainerStyle={styles.scrollList} showsVerticalScrollIndicator={false}>
         {/* ============================================================== */}
@@ -293,8 +305,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <View style={styles.senderDataIconWrap}>
                   <Send size={18} color="#FFFFFF" />
                 </View>
-                <View style={{ flex: 1, marginLeft: 10 }}>
-                  <Text style={styles.senderDataTitle}>📤 {t('anmDataSender')}</Text>
+                <View style={{ flex: 1, minWidth: 0, marginLeft: 10 }}>
+                  <Text style={styles.senderDataTitle}>{t('anmDataSender')}</Text>
                   <Text style={styles.senderDataSubtitle}>
                     {t('anmDataSub')}
                   </Text>
@@ -309,7 +321,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               {/* Data Category Metrics Pills */}
               <View style={styles.senderMetricsRow}>
                 <View style={styles.senderMetricItem}>
-                  <Syringe size={14} color={Colors.primary} />
+                  <Syringe size={14} color={color.accent} />
                   <Text style={styles.senderMetricVal}>{childVaccinations?.length || 0}</Text>
                   <Text style={styles.senderMetricLabel}>{t('vaccination')}</Text>
                 </View>
@@ -396,8 +408,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 return (
                   <View key={`all-preg-${woman.id}`} style={styles.cleanCard}>
                     <View style={styles.cardHeader}>
-                      <View style={[styles.avatarCircle, { backgroundColor: '#FEE2E2' }]}>
-                        <Text style={[styles.avatarText, { color: '#DC2626' }]}>🤰</Text>
+                      <View style={[styles.avatarCircle, { backgroundColor: color.redSoft }]}>
+                        <Baby size={16} color={color.red} />
                       </View>
                       <View style={{ flex: 1 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -444,8 +456,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 return (
                   <View key={`all-child-${child.id}`} style={styles.cleanCard}>
                     <View style={styles.cardHeader}>
-                      <View style={[styles.avatarCircle, { backgroundColor: '#E0F2FE' }]}>
-                        <Text style={[styles.avatarText, { color: '#0369A1' }]}>👶</Text>
+                      <View style={[styles.avatarCircle, { backgroundColor: color.infoSoft }]}>
+                        <Syringe size={16} color={color.info} />
                       </View>
                       <View style={{ flex: 1 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -473,7 +485,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         style={styles.quickVaxBtn}
                         onPress={async () => {
                           await updateChildVaccine(child.id, 'Penta-1', 'Given');
-                          alert(`✓ ${child.name}`);
+                          setQuickSavedName(child.name);
                         }}
                         activeOpacity={0.8}
                       >
@@ -502,8 +514,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 return (
                   <View key={`all-other-${member.id}`} style={styles.cleanCard}>
                     <View style={styles.cardHeader}>
-                      <View style={[styles.avatarCircle, { backgroundColor: '#ECFDF5' }]}>
-                        <Text style={[styles.avatarText, { color: '#047857' }]}>🌸</Text>
+                      <View style={[styles.avatarCircle, { backgroundColor: color.greenSoft }]}>
+                        <HeartPulse size={16} color={color.green} />
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.cleanCardTitle}>{member.name}</Text>
@@ -716,7 +728,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       style={styles.quickVaxBtn}
                       onPress={async () => {
                         await updateChildVaccine(child.id, 'Penta-1', 'Given');
-                        alert(`✓ ${child.name}`);
+                        setQuickSavedName(child.name);
                       }}
                       activeOpacity={0.8}
                     >
@@ -844,8 +856,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 onChangeText={setHomeFamilySearch}
               />
               {homeFamilySearch ? (
-                <TouchableOpacity onPress={() => setHomeFamilySearch('')} style={{ padding: 4 }}>
-                  <Text style={{ fontSize: 12, color: '#94A3B8' }}>✕</Text>
+                <TouchableOpacity onPress={() => setHomeFamilySearch('')} style={{ minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' }}>
+                  <X size={16} color={color.muted} />
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -871,21 +883,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 return (
                   <View key={fam.id} style={styles.cleanCard}>
                     <View style={styles.cardHeader}>
-                      <View style={[styles.avatarCircle, { backgroundColor: '#F0FDF4' }]}>
-                        <Text style={[styles.avatarText, { color: '#15803D' }]}>#{fam.houseNumber}</Text>
+                      <View style={[styles.avatarCircle, { backgroundColor: color.greenSoft }]}>
+                        <Text style={[styles.avatarText, { color: color.greenText }]}>#{fam.houseNumber}</Text>
                       </View>
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.cleanCardTitle}>{fam.headName}</Text>
                         <Text style={styles.cleanCardSub}>
-                          {tr('House', 'घर')} #{fam.houseNumber} • 📞 {fam.primaryPhone} • {famMembers.length || fam.totalMembers} {tr('members', 'सदस्य')}
+                          {tr('House', 'घर')} #{fam.houseNumber}
+                          {fam.primaryPhone ? ` • ${fam.primaryPhone}` : ''} • {famMembers.length || fam.totalMembers} {tr('members', 'सदस्य')}
                         </Text>
                       </View>
                       <TouchableOpacity
                         style={{
-                          backgroundColor: '#004D40',
-                          paddingVertical: 6,
+                          minHeight: 44,
+                          backgroundColor: color.accent,
+                          paddingVertical: 8,
                           paddingHorizontal: 12,
-                          borderRadius: 8,
+                          borderRadius: radius.control,
                           flexDirection: 'row',
                           alignItems: 'center',
                           gap: 4,
@@ -896,8 +910,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           }
                         }}
                       >
-                        <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>{tr('View members', 'सदस्य पहा')}</Text>
-                        <ArrowRight size={13} color="#FFFFFF" />
+                        <Text style={{ color: color.white, fontSize: 12, fontWeight: '700' }}>{tr('View members', 'सदस्य पहा')}</Text>
+                        <ArrowRight size={13} color={color.white} />
                       </TouchableOpacity>
                     </View>
 
@@ -907,22 +921,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         <View
                           key={m.id}
                           style={{
-                            backgroundColor: '#F8FAFC',
+                            backgroundColor: color.canvas,
                             borderWidth: 1,
-                            borderColor: '#E2E8F0',
+                            borderColor: color.line,
                             borderRadius: 6,
-                            paddingVertical: 3,
+                            paddingVertical: 4,
                             paddingHorizontal: 8,
                             flexDirection: 'row',
                             alignItems: 'center',
                             gap: 4,
                           }}
                         >
-                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#1E293B' }}>{m.name}</Text>
-                          <Text style={{ fontSize: 11, color: '#64748B' }}>({m.age} {tr('yrs', 'वर्षे')}, {m.gender === 'Female' ? tr('Female', 'स्त्री') : tr('Male', 'पुरुष')})</Text>
-                          {m.gender === 'Female' && m.isPregnant && <Text style={{ fontSize: 10 }}>🤰</Text>}
-                          {(m.isChild || (m.age && m.age <= 5)) && <Text style={{ fontSize: 10 }}>👶</Text>}
-                          {(m.hasChronicCondition || m.isNcdPatient) && <Text style={{ fontSize: 10 }}>🩺</Text>}
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: color.ink }}>{m.name}</Text>
+                          <Text style={{ fontSize: 11, color: color.muted }}>({m.age} {tr('yrs', 'वर्षे')}, {m.gender === 'Female' ? tr('Female', 'स्त्री') : tr('Male', 'पुरुष')})</Text>
+                          {m.gender === 'Female' && m.isPregnant && <Baby size={12} color={color.accent} />}
+                          {(m.isChild || (m.age && m.age <= 5)) && <Syringe size={12} color={color.info} />}
+                          {(m.hasChronicCondition || m.isNcdPatient) && <HeartPulse size={12} color={color.red} />}
                         </View>
                       ))}
                     </View>
@@ -951,97 +965,132 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: color.canvas,
   },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
+    flexWrap: 'wrap',
+    backgroundColor: color.surface,
     padding: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    gap: 8,
+    borderBottomColor: color.line,
+    gap: 6,
   },
   tabBtn: {
     flex: 1,
+    minWidth: 74,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 4,
-    borderRadius: 10,
-    backgroundColor: '#F8FAFC',
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: radius.control,
+    backgroundColor: color.canvas,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: color.line,
     gap: 4,
   },
   tabBtnActive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#10B981',
+    backgroundColor: color.accentSoft,
+    borderColor: color.accent,
   },
   tabText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
-    color: '#475569',
+    color: color.muted,
+    flexShrink: 1,
   },
   tabTextActive: {
-    color: '#065F46',
-    fontWeight: '800',
+    color: color.accentPressed,
+    fontWeight: '700',
   },
   viewModeToggleRow: {
     flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
+    flexWrap: 'wrap',
+    backgroundColor: color.surface,
+    paddingHorizontal: space.md,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    gap: 10,
+    borderBottomColor: color.line,
+    gap: 8,
   },
   viewModeBtn: {
     flex: 1,
+    minWidth: 94,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 8,
+    borderRadius: radius.control,
+    backgroundColor: color.canvas,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: color.line,
     gap: 6,
   },
   viewModeBtnActive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#10B981',
+    backgroundColor: color.accentSoft,
+    borderColor: color.accent,
   },
   viewModeBtnText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#64748B',
+    color: color.muted,
+    flexShrink: 1,
   },
   viewModeBtnTextActive: {
-    color: '#065F46',
-    fontWeight: '800',
+    color: color.accentPressed,
+    fontWeight: '700',
+  },
+  quickToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: space.md,
+    marginTop: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    borderRadius: radius.control,
+    backgroundColor: color.greenSoft,
+    borderWidth: 1,
+    borderColor: color.greenLine,
+  },
+  quickToastText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    fontWeight: '700',
+    color: color.greenText,
+  },
+  clearIconBtn: {
+    minWidth: 36,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   suchiSummaryBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    backgroundColor: color.surface,
+    borderRadius: radius.card,
     padding: 14,
     marginTop: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: color.line,
   },
   suchiSummaryTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: color.ink,
   },
   suchiSummaryHint: {
     fontSize: 12,
-    color: '#64748B',
+    color: color.muted,
     marginTop: 3,
   },
   scrollList: {
-    padding: 16,
-    paddingBottom: 40,
+    padding: space.md,
+    paddingBottom: 96,
   },
   filterPillsRow: {
     flexDirection: 'row',
@@ -1050,62 +1099,64 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   pillBtn: {
+    minHeight: 40,
+    justifyContent: 'center',
     paddingVertical: 6,
     paddingHorizontal: 12,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    borderRadius: radius.pill,
+    backgroundColor: color.surface,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: color.line,
   },
   pillBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: color.accent,
+    borderColor: color.accent,
   },
   pillText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#475569',
+    color: color.muted,
   },
   pillTextActive: {
-    color: '#FFFFFF',
+    color: color.white,
     fontWeight: '700',
   },
   listHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 10,
     marginTop: 4,
   },
   listHeaderTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#0F172A',
+    color: color.ink,
   },
   listHeaderBadge: {
     fontSize: 11,
     fontWeight: '700',
-    color: Colors.primary,
-    backgroundColor: '#ECFDF5',
+    color: color.accentPressed,
+    backgroundColor: color.accentSoft,
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   cleanCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: color.surface,
+    borderRadius: radius.card,
     padding: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000',
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 1,
+    borderColor: color.line,
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 10,
   },
   avatarCircle: {
@@ -1217,135 +1268,145 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   openFormBtn: {
-    backgroundColor: Colors.primary,
+    minHeight: touch,
+    backgroundColor: color.accent,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 10,
-    borderRadius: 10,
+    borderRadius: radius.control,
     gap: 6,
   },
   openFormBtnText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: color.white,
   },
   cardButtonRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   quickVaxBtn: {
     flex: 1,
+    minWidth: 120,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ECFDF5',
+    backgroundColor: color.greenSoft,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
-    borderRadius: 10,
+    borderColor: color.greenLine,
+    borderRadius: radius.control,
     paddingVertical: 9,
+    paddingHorizontal: 8,
   },
   quickVaxText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#059669',
+    color: color.greenText,
   },
   openFormBtnSmall: {
     flex: 1,
+    minWidth: 120,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.primary,
-    borderRadius: 10,
+    backgroundColor: color.accent,
+    borderRadius: radius.control,
     paddingVertical: 9,
+    paddingHorizontal: 8,
   },
   senderDataCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: color.surface,
+    borderRadius: radius.card,
     padding: 16,
     marginTop: 16,
     marginBottom: 20,
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: color.line,
   },
   senderDataHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 12,
   },
   senderDataIconWrap: {
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: Colors.primary,
+    backgroundColor: color.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   senderDataTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#0F172A',
+    color: color.ink,
   },
   senderDataSubtitle: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12,
+    color: color.muted,
     marginTop: 1,
   },
   pendingBadge: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: color.amberSoft,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: color.amberLine,
   },
   pendingBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#92400E',
+    color: color.amberText,
   },
   senderMetricsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginBottom: 14,
   },
   senderMetricItem: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 10,
+    minWidth: 84,
+    backgroundColor: color.canvas,
+    borderRadius: radius.control,
     paddingVertical: 8,
     paddingHorizontal: 6,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: color.line,
   },
   senderMetricVal: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#0F172A',
+    color: color.ink,
     marginVertical: 2,
   },
   senderMetricLabel: {
-    fontSize: 10,
-    color: '#64748B',
+    fontSize: 11,
+    color: color.muted,
     fontWeight: '600',
+    textAlign: 'center',
   },
   senderActionBtn: {
-    backgroundColor: Colors.primary,
-    borderRadius: 12,
+    minHeight: touch,
+    backgroundColor: color.accent,
+    borderRadius: radius.control,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
+    paddingHorizontal: 14,
   },
   senderActionBtnText: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: color.white,
   },
 });

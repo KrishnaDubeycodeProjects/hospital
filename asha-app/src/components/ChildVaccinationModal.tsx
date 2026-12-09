@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -50,10 +52,10 @@ const DOSE_STATUS_OPTIONS: {
   labelEn: string;
   labelMr: string;
 }[] = [
-  { status: 'Administered', labelEn: 'Administered', labelMr: 'दिलेली (Administered)' },
-  { status: 'Deferred', labelEn: 'Deferred', labelMr: 'पुढे ढकलली (Deferred)' },
-  { status: 'Missed', labelEn: 'Missed', labelMr: 'चुकली (Missed)' },
-  { status: 'Record Verification Required', labelEn: 'Needs Verification', labelMr: 'पडताळणी आवश्यक' },
+  { status: 'Administered', labelEn: 'Given', labelMr: 'दिलेली' },
+  { status: 'Deferred', labelEn: 'Postponed', labelMr: 'पुढे ढकलली' },
+  { status: 'Missed', labelEn: 'Missed', labelMr: 'चुकली' },
+  { status: 'Record Verification Required', labelEn: 'Needs Check', labelMr: 'तपासणी आवश्यक' },
 ];
 
 export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
@@ -238,22 +240,26 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title}>{liveChild.childName}</Text>
-              <Text style={styles.subtitle}>
-                {tr('UIP Immunisation Timeline', 'राष्ट्रीय लसीकरण वेळापत्रक (UIP)')} •{' '}
-                {timeline.dobIso ? `${tr('DOB', 'जन्मतारीख')}: ${timeline.dobIso}` : tr('DOB Missing', 'जन्मतारीख नाही')}
-              </Text>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.sheetKbd}
+        >
+          <View style={styles.sheet}>
+            <View style={styles.header}>
+              <View style={styles.headerText}>
+                <Text style={styles.title} numberOfLines={2}>{liveChild.childName}</Text>
+                <Text style={styles.subtitle} numberOfLines={2}>
+                  {tr('Child Vaccination Schedule', 'बाल लसीकरण वेळापत्रक')} ·{' '}
+                  {timeline.dobIso ? `${tr('DOB', 'जन्मतारीख')}: ${timeline.dobIso}` : tr('DOB Missing', 'जन्मतारीख नाही')}
+                </Text>
+              </View>
+              <SpeakButton id={`child-vax-${liveChild.childMemberId}`} text={summarySpeech} />
+              <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel={tr('Close', 'बंद करा')}>
+                <X size={20} color={color.ink} />
+              </TouchableOpacity>
             </View>
-            <SpeakButton id={`child-vax-${liveChild.childMemberId}`} text={summarySpeech} />
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button">
-              <X size={20} color={color.ink} />
-            </TouchableOpacity>
-          </View>
 
-          <ScrollView contentContainerStyle={styles.body}>
+            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <LocationGateBanner family={family} onStatusChange={setProximity} />
 
             {!timeline.dobReliable ? (
@@ -278,7 +284,7 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
             />
 
             <StackedBarChart
-              title={tr('UIP Progress', 'लसीकरण प्रगती')}
+              title={tr('Vaccination Progress', 'लसीकरण प्रगती')}
               totalLabel={`${timeline.counts.administered}/${timeline.counts.total}`}
               segments={[
                 { key: 'given', label: tr('Given', 'पूर्ण'), value: timeline.counts.administered, tone: 'green' },
@@ -394,11 +400,11 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
               return (
                 <View key={dose.key} style={styles.doseCard}>
                   <View style={styles.doseTop}>
-                    <View style={{ flex: 1 }}>
+                    <View style={styles.doseInfo}>
                       <Text style={styles.doseName}>{tr(dose.vaccineNameEn, dose.vaccineNameMr)}</Text>
                       <Text style={styles.doseMeta}>
-                        {dose.doseNumber} • {tr(dose.scheduledAgeEn, dose.scheduledAgeMr)}
-                        {dose.dueDateIso ? ` • ${tr('Due', 'देय')}: ${dose.dueDateIso}` : ''}
+                        {dose.doseNumber} · {tr(dose.scheduledAgeEn, dose.scheduledAgeMr)}
+                        {dose.dueDateIso ? ` · ${tr('Due', 'देय')}: ${dose.dueDateIso}` : ''}
                       </Text>
                     </View>
                     <SpeakButton id={`dose-${dose.key}`} text={lineSpeech} size="sm" />
@@ -407,8 +413,8 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
                   {dose.awaitingLocalApproval ? (
                     <Text style={styles.localApprovalNote}>
                       {tr(
-                        'Configurable endemic vaccine — awaiting MBMC/district approval',
-                        'स्थानिक निर्देशानुसार — जिल्हा/एमबीएमसी मंजुरीच्या अधीन'
+                        'Regional vaccine — only given if approved in your area',
+                        'स्थानिक निर्देशानुसार — तुमच्या भागात लागू असल्यास दिली जाते'
                       )}
                     </Text>
                   ) : null}
@@ -437,8 +443,8 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
 
                   {dose.actualDateIso ? (
                     <Text style={styles.detailLine}>
-                      {tr('Administered on', 'दिल्याची तारीख')}: {dose.actualDateIso}
-                      {dose.facilityOrProvider ? ` • ${dose.facilityOrProvider}` : ''}
+                      {tr('Given on', 'दिल्याची तारीख')}: {dose.actualDateIso}
+                      {dose.facilityOrProvider ? ` · ${dose.facilityOrProvider}` : ''}
                     </Text>
                   ) : null}
                   {dose.deferralReason ? (
@@ -455,8 +461,9 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
                 </View>
               );
             })}
-          </ScrollView>
-        </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -464,7 +471,8 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '92%' },
+  sheetKbd: { width: '100%', maxHeight: '92%' },
+  sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '100%' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -474,10 +482,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: color.line,
   },
-  title: { fontSize: 18, fontWeight: '800', color: color.ink },
-  subtitle: { fontSize: 12, color: color.muted, marginTop: 2 },
-  closeBtn: { padding: 8, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  body: { padding: 16, paddingBottom: 32, gap: 10 },
+  headerText: { flex: 1, minWidth: 0 },
+  title: { fontSize: 18, fontWeight: '700', color: color.ink, lineHeight: 24 },
+  subtitle: { fontSize: 12, color: color.muted, marginTop: 2, lineHeight: 17 },
+  closeBtn: { padding: 8, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  body: { padding: 16, paddingBottom: 64, gap: 10 },
   warnBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -488,7 +497,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 10,
   },
-  warnText: { flex: 1, fontSize: 13, color: color.ink, lineHeight: 18 },
+  warnText: { flex: 1, minWidth: 0, fontSize: 13, color: color.ink, lineHeight: 19 },
   countsRow: { flexDirection: 'row', gap: 8 },
   countPill: { flex: 1, borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
   countNum: { fontSize: 18, fontWeight: '800' },
@@ -501,53 +510,59 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 8,
   },
-  editorHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  editorTitle: { fontSize: 15, fontWeight: '800', color: color.ink, flex: 1 },
-  cancelLink: { fontSize: 13, fontWeight: '700', color: color.accent },
+  editorHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  editorTitle: { fontSize: 15, fontWeight: '700', color: color.ink, flex: 1, minWidth: 0 },
+  cancelLink: { fontSize: 13, fontWeight: '700', color: color.accent, paddingVertical: 8, paddingHorizontal: 4 },
   fieldLabel: { fontSize: 12, fontWeight: '700', color: color.ink, marginTop: 4 },
   statusGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   statusOpt: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
   statusOptSelected: { borderColor: color.accent, backgroundColor: color.accentSoft },
-  statusOptText: { fontSize: 12, color: color.ink },
+  statusOptText: { fontSize: 13, color: color.ink },
   input: {
     borderWidth: 1,
     borderColor: color.line,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 46,
     backgroundColor: color.surface,
-    fontSize: 14,
+    fontSize: 15,
     color: color.ink,
   },
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, minHeight: 44 },
   checkbox: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     borderRadius: 6,
     borderWidth: 1.5,
     borderColor: color.accent,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: color.surface,
+    flexShrink: 0,
   },
   checkboxOn: { backgroundColor: color.accent },
-  checkText: { flex: 1, fontSize: 12, color: color.ink, lineHeight: 17 },
-  errText: { fontSize: 12, color: color.redText, fontWeight: '600' },
+  checkText: { flex: 1, minWidth: 0, fontSize: 13, color: color.ink, lineHeight: 19 },
+  errText: { fontSize: 13, color: color.redText, fontWeight: '600' },
   saveBtn: {
     backgroundColor: color.accent,
-    borderRadius: 10,
+    borderRadius: 12,
+    minHeight: 48,
     paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 4,
   },
-  saveBtnText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+  saveBtnText: { color: '#FFF', fontSize: 15, fontWeight: '700' },
   doseCard: {
     borderWidth: 1,
     borderColor: color.line,
@@ -557,10 +572,11 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   doseTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-  doseName: { fontSize: 15, fontWeight: '700', color: color.ink },
-  doseMeta: { fontSize: 12, color: color.muted, marginTop: 2 },
-  localApprovalNote: { fontSize: 11, color: color.amberText, backgroundColor: color.amberSoft, padding: 6, borderRadius: 6 },
-  doseBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
+  doseInfo: { flex: 1, minWidth: 0 },
+  doseName: { fontSize: 15, fontWeight: '700', color: color.ink, lineHeight: 21 },
+  doseMeta: { fontSize: 12, color: color.muted, marginTop: 2, lineHeight: 17 },
+  localApprovalNote: { fontSize: 12, color: color.amberText, backgroundColor: color.amberSoft, padding: 8, borderRadius: 8, lineHeight: 17 },
+  doseBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 2 },
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -568,19 +584,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
+    flexShrink: 1,
   },
-  badgeText: { fontSize: 12, fontWeight: '700' },
+  badgeText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
   updateBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
     backgroundColor: color.canvas,
     borderWidth: 1,
     borderColor: color.line,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
   },
-  updateBtnText: { fontSize: 12, fontWeight: '700', color: color.accent },
-  detailLine: { fontSize: 12, color: color.muted },
+  updateBtnText: { fontSize: 13, fontWeight: '700', color: color.accent },
+  detailLine: { fontSize: 12, color: color.muted, lineHeight: 17 },
 });

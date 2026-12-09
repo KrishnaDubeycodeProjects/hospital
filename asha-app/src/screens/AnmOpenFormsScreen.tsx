@@ -1,8 +1,8 @@
 /**
  * ANM home — three bottom-tab views on the shared design kit:
- *   आज  (queue)   : survey forms ASHAs sent to this ANM, grouped per ASHA, awaiting review
- *   आशा (workers) : ASHAs assigned to this ANM
- *   सत्र (session): VHND session folders · create · session QR · receive ASHA data QR
+ *   Today   (queue)   : survey forms ASHAs sent to this ANM, grouped per ASHA, awaiting review
+ *   Workers (workers) : ASHAs assigned to this ANM
+ *   Session (session) : VHND session folders, create, session QR, receive ASHA data QR
  * ANM is the clinical validator (BP, Hb, vaccines with batch). Only real data is shown.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -54,7 +54,7 @@ import {
 
 interface AnmOpenFormsScreenProps {
   onSelectAsha?: (worker: { name: string; village: string; phone: string }) => void;
-  /** Bottom-tab view: आज (form queue) · आशा (workers) · सत्र (VHND session QR). */
+  /** Bottom-tab view: queue (form queue), workers, or VHND session QR. */
   view?: 'queue' | 'workers' | 'session';
 }
 
@@ -350,7 +350,7 @@ export const AnmOpenFormsScreen: React.FC<AnmOpenFormsScreenProps> = ({ onSelect
       )}
 
       {/* Create session */}
-      <Sheet visible={showCreate} onClose={() => setShowCreate(false)} title={tr('New session', 'नवीन सत्र')} closeLabel={tr('Close', 'बंद करा')}>
+      <Sheet visible={showCreate} scrollable onClose={() => setShowCreate(false)} title={tr('New session', 'नवीन सत्र')} closeLabel={tr('Close', 'बंद करा')}>
         <Chips
           value={newCategory}
           onChange={setNewCategory}
@@ -437,6 +437,7 @@ export const AnmOpenFormsScreen: React.FC<AnmOpenFormsScreenProps> = ({ onSelect
       {/* Receive ASHA data QR */}
       <Sheet
         visible={showScan}
+        scrollable
         onClose={() => {
           setShowScan(false);
           setScanNotice(null);
@@ -465,12 +466,12 @@ export const AnmOpenFormsScreen: React.FC<AnmOpenFormsScreenProps> = ({ onSelect
 };
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   center: { textAlign: 'center' },
-  statsRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  statsRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
   vr: { width: 1, alignSelf: 'stretch', backgroundColor: color.line },
   list: { gap: space.sm },
-  actionsRow: { flexDirection: 'row', gap: space.md },
-  sessionActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.md },
+  actionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
+  sessionActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, marginTop: space.md },
   qrWrap: { alignItems: 'center', gap: space.md },
 });

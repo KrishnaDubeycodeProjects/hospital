@@ -1,7 +1,8 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, SafeAreaView, ScrollView } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Colors } from '../theme/colors';
+import { AlertTriangle } from 'lucide-react-native';
+import { color, radius, space } from '../ui/theme';
 import { cachedLanguage, pick } from '../utils/storedLanguage';
 
 interface Props {
@@ -55,14 +56,16 @@ export class ErrorBoundary extends Component<Props, State> {
           <ScrollView contentContainerStyle={styles.content}>
             <View style={styles.card}>
               <View style={styles.iconCircle}>
-                <Text style={{ fontSize: 32 }}>⚠️</Text>
+                <AlertTriangle size={30} color={color.amber} strokeWidth={2} />
               </View>
-              <Text style={styles.title}>{tr('AarogyaFlow - Health Worker', 'आरोग्यफ्लो - आरोग्य कार्यकर्ती')}</Text>
-              <Text style={styles.subtitle}>{tr('Safe recovery from a technical error', 'तांत्रिक त्रुटीपासून सुरक्षित पुनर्प्राप्ती')}</Text>
+              <Text style={styles.title}>{tr('AarogyaFlow', 'आरोग्यफ्लो')}</Text>
+              <Text style={styles.subtitle}>
+                {tr('Something went wrong. You can restart safely.', 'काहीतरी चूक झाली. तुम्ही अ‍ॅप पुन्हा सुरू करू शकता.')}
+              </Text>
 
               <View style={styles.errorBox}>
                 <Text style={styles.errorText}>
-                  {this.state.error?.message || tr('An unexpected error occurred', 'अनपेक्षित तांत्रिक त्रुटी आली')}
+                  {this.state.error?.message || tr('Please restart the app to continue.', 'पुढे जाण्यासाठी अ‍ॅप पुन्हा सुरू करा.')}
                 </Text>
               </View>
 
@@ -79,7 +82,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 onPress={this.handleResetCacheAndRestart}
                 activeOpacity={0.85}
               >
-                <Text style={styles.secondaryBtnText}>{tr('Clear Cache & Reset', 'कॅश साफ करून रीसेट करा')}</Text>
+                <Text style={styles.secondaryBtnText}>{tr('Reset App Data', 'अ‍ॅप डेटा रीसेट करा')}</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -94,88 +97,88 @@ export class ErrorBoundary extends Component<Props, State> {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: color.canvas,
   },
   content: {
     flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: space.xl,
   },
   card: {
     width: '100%',
     maxWidth: 420,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 24,
+    backgroundColor: color.surface,
+    borderRadius: radius.card,
+    padding: space.xl,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    elevation: 4,
+    borderColor: color.line,
   },
   iconCircle: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: '#FEF3C7',
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: color.amberSoft,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: space.lg,
   },
   title: {
     fontSize: 18,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontWeight: '700',
+    color: color.ink,
     textAlign: 'center',
   },
   subtitle: {
-    fontSize: 13,
-    color: '#64748B',
-    marginTop: 4,
-    marginBottom: 16,
+    fontSize: 14,
+    color: color.muted,
+    marginTop: space.xs,
+    marginBottom: space.lg,
     textAlign: 'center',
+    lineHeight: 20,
   },
   errorBox: {
     width: '100%',
-    backgroundColor: '#FEF2F2',
+    backgroundColor: color.redSoft,
     borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 20,
+    borderColor: color.redLine,
+    borderRadius: radius.control,
+    padding: space.md,
+    marginBottom: space.lg,
   },
   errorText: {
-    fontSize: 12,
-    color: '#991B1B',
-    fontFamily: 'monospace',
+    fontSize: 13,
+    color: color.redText,
+    lineHeight: 18,
   },
   primaryBtn: {
     width: '100%',
-    backgroundColor: Colors.primary,
-    paddingVertical: 14,
-    borderRadius: 12,
+    minHeight: 48,
+    backgroundColor: color.accent,
+    paddingVertical: 12,
+    borderRadius: radius.control,
     alignItems: 'center',
-    marginBottom: 10,
+    justifyContent: 'center',
+    marginBottom: space.sm,
   },
   primaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
+    color: color.white,
+    fontSize: 15,
     fontWeight: '700',
   },
   secondaryBtn: {
     width: '100%',
-    backgroundColor: '#F1F5F9',
+    minHeight: 48,
+    backgroundColor: color.lineSoft,
     paddingVertical: 12,
-    borderRadius: 12,
+    borderRadius: radius.control,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   secondaryBtnText: {
-    color: '#475569',
-    fontSize: 13,
+    color: color.muted,
+    fontSize: 14,
     fontWeight: '600',
   },
 });

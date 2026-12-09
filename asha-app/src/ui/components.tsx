@@ -1,6 +1,6 @@
 /**
- * AarogyaFlow UI kit — the only building blocks screens should use.
- * Visual-abstract rules: icon + ≤3-word label, 48 dp targets, semantic tone colours, no emoji.
+ * AarogyaFlow UI kit — the unified building blocks used across all screens.
+ * Responsive (320px+ safe), Devanagari-friendly, >= 48dp touch targets, allowFontScaling compatible.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -21,7 +21,7 @@ import {
 } from 'react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react-native';
-import { color, radius, space, touch, icon as iconSize, text, tonePalette, Tone, elevation } from './theme';
+import { color, radius, space, touch, icon as iconSize, text, tonePalette, Tone, elevation, sansFont } from './theme';
 import { useTr } from './useTr';
 import { VoiceMic, VoiceState } from './VoiceMic';
 import type { VoiceKind } from '../voice/smartExtract';
@@ -34,17 +34,34 @@ export const Screen: React.FC<{
   children: React.ReactNode;
   scroll?: boolean;
   padded?: boolean;
+  keyboardAvoid?: boolean;
   footer?: React.ReactNode;
-}> = ({ children, scroll = true, padded = true, footer }) => {
+}> = ({ children, scroll = true, padded = true, keyboardAvoid = true, footer }) => {
   const body = padded ? styles.screenPad : undefined;
+  const content = scroll ? (
+    <ScrollView
+      contentContainerStyle={[body, styles.screenScroll]}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      {children}
+    </ScrollView>
+  ) : (
+    <View style={[styles.flex, body]}>{children}</View>
+  );
+
   return (
     <View style={styles.screen}>
-      {scroll ? (
-        <ScrollView contentContainerStyle={[body, styles.screenScroll]} keyboardShouldPersistTaps="handled">
-          {children}
-        </ScrollView>
+      {keyboardAvoid ? (
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
+        >
+          {content}
+        </KeyboardAvoidingView>
       ) : (
-        <View style={[styles.flex, body]}>{children}</View>
+        content
       )}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
@@ -66,7 +83,7 @@ export const AppBar: React.FC<{
       <View style={styles.appBarSpacer} />
     )}
     <View style={styles.appBarTitles}>
-      <Text style={text.heading} numberOfLines={1}>
+      <Text style={text.heading} numberOfLines={2}>
         {title}
       </Text>
       {subtitle ? (
@@ -85,7 +102,7 @@ export const SectionTitle: React.FC<{ label: string; count?: number; action?: Re
   action,
 }) => (
   <View style={styles.sectionTitle}>
-    <Text style={text.label}>
+    <Text style={[text.label, styles.flexShrink]}>
       {label}
       {count != null ? <Text style={styles.sectionCount}>  {count}</Text> : null}
     </Text>
@@ -126,8 +143,8 @@ export const IconBadge: React.FC<{ icon: LucideIcon; tone?: Tone; size?: 'sm' | 
   size = 'md',
 }) => {
   const p = tonePalette(tone);
-  const box = size === 'lg' ? 56 : size === 'sm' ? 32 : 44;
-  const glyph = size === 'lg' ? iconSize.xl - 4 : size === 'sm' ? iconSize.sm : iconSize.md;
+  const box = size === 'lg' ? 52 : size === 'sm' ? 32 : 44;
+  const glyph = size === 'lg' ? iconSize.xl - 2 : size === 'sm' ? iconSize.sm : iconSize.md;
   return (
     <View style={[styles.iconBadge, { width: box, height: box, borderRadius: box / 2, backgroundColor: p.bg }]}>
       <Icon size={glyph} color={p.fg} strokeWidth={iconSize.stroke} />
@@ -135,7 +152,7 @@ export const IconBadge: React.FC<{ icon: LucideIcon; tone?: Tone; size?: 'sm' | 
   );
 };
 
-/** Big square action tile: icon + ≤3-word label. */
+/** Big square action tile: icon + short label. */
 export const Tile: React.FC<{
   icon: LucideIcon;
   label: string;
@@ -165,8 +182,12 @@ export const StatusPill: React.FC<{ tone: Tone; label: string; icon?: LucideIcon
   const p = tonePalette(tone);
   return (
     <View style={[styles.pill, { backgroundColor: p.bg, borderColor: p.line }]}>
-      {Icon ? <Icon size={13} color={p.fg} strokeWidth={iconSize.stroke} /> : <View style={[styles.dot, { backgroundColor: p.fg }]} />}
-      <Text style={[styles.pillText, { color: p.text }]} numberOfLines={1}>
+      {Icon ? (
+        <Icon size={13} color={p.fg} strokeWidth={iconSize.stroke} />
+      ) : (
+        <View style={[styles.dot, { backgroundColor: p.fg }]} />
+      )}
+      <Text style={[styles.pillText, { color: p.text }]} numberOfLines={2}>
         {label}
       </Text>
     </View>
@@ -184,7 +205,7 @@ export const Stat: React.FC<{ value: number | string; label: string; tone?: Tone
   const inner = (
     <>
       <Text style={[text.display, { color: tone === 'neutral' ? color.ink : p.fg }]}>{value}</Text>
-      <Text style={text.caption} numberOfLines={1}>
+      <Text style={text.caption} numberOfLines={2}>
         {label}
       </Text>
     </>
@@ -238,7 +259,7 @@ export const Button: React.FC<{
       ) : Icon ? (
         <Icon size={iconSize.md} color={v.fg} strokeWidth={iconSize.stroke} />
       ) : null}
-      <Text style={[styles.buttonText, { color: v.fg }]} numberOfLines={1}>
+      <Text style={[styles.buttonText, { color: v.fg }]} numberOfLines={2}>
         {label}
       </Text>
     </Pressable>
@@ -261,7 +282,7 @@ function buttonVariant(variant: 'primary' | 'secondary' | 'danger' | 'ghost') {
 export const IconButton: React.FC<{
   icon: LucideIcon;
   onPress: () => void;
-  label: string; // a11y only (not rendered)
+  label: string;
   tone?: Tone;
   filled?: boolean;
 }> = ({ icon: Icon, onPress, label, tone = 'neutral', filled }) => {
@@ -297,16 +318,18 @@ export const ListRow: React.FC<{
     <>
       {leading ?? (icon ? <IconBadge icon={icon} tone={tone} /> : null)}
       <View style={styles.rowTexts}>
-        <Text style={text.heading} numberOfLines={1}>
+        <Text style={text.heading} numberOfLines={2}>
           {title}
         </Text>
         {subtitle ? (
-          <Text style={text.caption} numberOfLines={2}>
+          <Text style={text.caption} numberOfLines={3}>
             {subtitle}
           </Text>
         ) : null}
       </View>
-      {right ?? (onPress ? <ChevronRight size={iconSize.md} color={color.faint} strokeWidth={iconSize.stroke} /> : null)}
+      <View style={styles.rowRight}>
+        {right ?? (onPress ? <ChevronRight size={iconSize.md} color={color.faint} strokeWidth={iconSize.stroke} /> : null)}
+      </View>
     </>
   );
   return onPress ? (
@@ -323,7 +346,7 @@ export const ListRow: React.FC<{
   );
 };
 
-/** Two- or three-way toggle (e.g. सूची ↔ ग्रिड). */
+/** Multi-option segmented control with wrapping support for longer Marathi labels. */
 export function Segmented<K extends string>({
   options,
   value,
@@ -347,8 +370,14 @@ export function Segmented<K extends string>({
             accessibilityLabel={o.label}
             style={[styles.segment, active && styles.segmentActive]}
           >
-            {Icon ? <Icon size={iconSize.sm + 2} color={active ? color.accent : color.muted} strokeWidth={active ? 2.4 : iconSize.stroke} /> : null}
-            <Text style={[styles.segmentText, active && styles.segmentTextActive]} numberOfLines={1}>
+            {Icon ? (
+              <Icon
+                size={iconSize.sm + 1}
+                color={active ? color.accent : color.muted}
+                strokeWidth={active ? 2.3 : iconSize.stroke}
+              />
+            ) : null}
+            <Text style={[styles.segmentText, active && styles.segmentTextActive]} numberOfLines={2}>
               {o.label}
             </Text>
           </Pressable>
@@ -358,41 +387,48 @@ export function Segmented<K extends string>({
   );
 }
 
-/** Horizontal filter chips. */
+/** Filter chips (horizontal scroll by default, or wrapping flex grid when `wrap` is set). */
 export function Chips<K extends string>({
   options,
   value,
   onChange,
+  wrap = false,
 }: {
   options: { key: K; label: string; count?: number; tone?: Tone }[];
   value: K;
   onChange: (k: K) => void;
+  wrap?: boolean;
 }) {
+  const items = options.map((o) => {
+    const active = o.key === value;
+    const p = tonePalette(o.tone || 'accent');
+    return (
+      <Pressable
+        key={o.key}
+        onPress={() => onChange(o.key)}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
+        style={[styles.chip, active && { backgroundColor: p.bg, borderColor: p.fg }]}
+      >
+        <Text style={[styles.chipText, active && { color: p.text }]} numberOfLines={2}>
+          {o.label}
+          {o.count != null ? `  ${o.count}` : ''}
+        </Text>
+      </Pressable>
+    );
+  });
+
+  if (wrap) {
+    return <View style={[styles.chips, styles.chipsWrap]}>{items}</View>;
+  }
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-      {options.map((o) => {
-        const active = o.key === value;
-        const p = tonePalette(o.tone || 'accent');
-        return (
-          <Pressable
-            key={o.key}
-            onPress={() => onChange(o.key)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active }}
-            style={[styles.chip, active && { backgroundColor: p.bg, borderColor: p.fg }]}
-          >
-            <Text style={[styles.chipText, active && { color: p.text }]} numberOfLines={1}>
-              {o.label}
-              {o.count != null ? `  ${o.count}` : ''}
-            </Text>
-          </Pressable>
-        );
-      })}
+      {items}
     </ScrollView>
   );
 }
 
-/** Labelled input: label above, error below (no placeholder-as-label). */
+/** Labelled input: label above, helper or error below. */
 export const Field: React.FC<{
   label: string;
   value: string;
@@ -408,7 +444,6 @@ export const Field: React.FC<{
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   autoCorrect?: boolean;
   right?: React.ReactNode;
-  /** Adds a mic: speak to fill. The answer is cleaned for this kind (phone, name, age, bp…). */
   voice?: VoiceKind;
 }> = ({
   label,
@@ -433,6 +468,7 @@ export const Field: React.FC<{
   useEffect(() => {
     setAltDismissed(false);
   }, [vs.altValue, vs.listening]);
+
   const voiceLine = vs.listening
     ? vs.partial
       ? `${tr('Listening', 'ऐकत आहे')}: ${vs.partial}`
@@ -444,10 +480,17 @@ export const Field: React.FC<{
     : null;
   const hasVoiceError = !vs.listening && !!(vs.error || vs.notUnderstood);
   const showAltChip = Boolean(!vs.listening && !altDismissed && vs.altLabel && vs.altValue && value !== vs.altValue);
+
   return (
     <View style={styles.field}>
       <Text style={text.label}>{label}</Text>
-      <View style={[styles.inputWrap, (error || hasVoiceError) ? styles.inputError : null, vs.listening ? styles.inputListening : null]}>
+      <View
+        style={[
+          styles.inputWrap,
+          error || hasVoiceError ? styles.inputError : null,
+          vs.listening ? styles.inputListening : null,
+        ]}
+      >
         <TextInput
           value={value}
           onChangeText={onChangeText}
@@ -476,7 +519,7 @@ export const Field: React.FC<{
       </View>
       {showAltChip ? (
         <View style={styles.altWrap}>
-          <Text style={styles.altText} numberOfLines={1}>
+          <Text style={styles.altText} numberOfLines={2}>
             {vs.altLabel}
           </Text>
           <Pressable
@@ -531,7 +574,6 @@ export const EmptyState: React.FC<{ icon: LucideIcon; title: string; tone?: Tone
   </View>
 );
 
-/** Skeleton block with a gentle pulse (respects layout of the final content). */
 export const Skeleton: React.FC<{ height?: number; width?: number | `${number}%`; style?: StyleProp<ViewStyle> }> = ({
   height = 16,
   width = '100%',
@@ -574,20 +616,38 @@ export const Sheet: React.FC<{
   onClose: () => void;
   title?: string;
   closeLabel: string;
+  scrollable?: boolean;
   children: React.ReactNode;
-}> = ({ visible, onClose, title, closeLabel, children }) => (
+}> = ({ visible, onClose, title, closeLabel, scrollable = false, children }) => (
   <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel={closeLabel} />
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={styles.sheet}>
-        <View style={styles.sheetHandle} />
-        <View style={styles.sheetHeader}>
-          <Text style={text.title}>{title}</Text>
-          <IconButton icon={X} onPress={onClose} label={closeLabel} />
+    <View style={styles.sheetOverlay}>
+      <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel={closeLabel} />
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.sheetKbd}
+      >
+        <View style={styles.sheet}>
+          <View style={styles.sheetHandle} />
+          <View style={styles.sheetHeader}>
+            <Text style={[text.title, styles.sheetTitle]} numberOfLines={2}>
+              {title}
+            </Text>
+            <IconButton icon={X} onPress={onClose} label={closeLabel} />
+          </View>
+          {scrollable ? (
+            <ScrollView
+              contentContainerStyle={styles.sheetScroll}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {children}
+            </ScrollView>
+          ) : (
+            children
+          )}
         </View>
-        {children}
-      </View>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </View>
   </Modal>
 );
 
@@ -595,10 +655,11 @@ export const Sheet: React.FC<{
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  flexShrink: { flexShrink: 1, minWidth: 0 },
   center: { textAlign: 'center' },
   screen: { flex: 1, backgroundColor: color.canvas },
   screenPad: { padding: space.lg },
-  screenScroll: { paddingBottom: space.xxl * 2, gap: space.lg },
+  screenScroll: { paddingBottom: 96, gap: space.md },
   footer: {
     padding: space.lg,
     backgroundColor: color.surface,
@@ -606,18 +667,27 @@ const styles = StyleSheet.create({
     borderTopColor: color.line,
   },
   appBar: {
-    minHeight: 60,
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
     backgroundColor: color.surface,
     borderBottomWidth: 1,
     borderBottomColor: color.line,
+    gap: space.xs,
   },
   appBarSpacer: { width: touch },
-  appBarTitles: { flex: 1, paddingHorizontal: space.xs },
-  appBarRight: { minWidth: touch, alignItems: 'flex-end' },
-  sectionTitle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 32 },
+  appBarTitles: { flex: 1, minWidth: 0, paddingHorizontal: space.xs },
+  appBarRight: { minWidth: touch, flexShrink: 0, alignItems: 'flex-end' },
+  sectionTitle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 32,
+    gap: space.sm,
+    flexWrap: 'wrap',
+  },
   sectionCount: { color: color.muted, fontWeight: '700' },
   card: {
     backgroundColor: color.surface,
@@ -628,10 +698,11 @@ const styles = StyleSheet.create({
     ...elevation.card,
   },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
-  iconBadge: { alignItems: 'center', justifyContent: 'center' },
+  iconBadge: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   tile: {
     flex: 1,
-    minHeight: 132,
+    minWidth: 0,
+    minHeight: 120,
     backgroundColor: color.surface,
     borderRadius: radius.card,
     borderWidth: 1,
@@ -642,13 +713,13 @@ const styles = StyleSheet.create({
     gap: space.sm,
     ...elevation.card,
   },
-  tileLabel: { ...text.label, textAlign: 'center' },
+  tileLabel: { ...text.label, textAlign: 'center', flexShrink: 1 },
   tileBadge: {
     position: 'absolute',
     top: space.sm,
     right: space.sm,
     minWidth: 24,
-    height: 24,
+    minHeight: 24,
     paddingHorizontal: 6,
     borderRadius: radius.pill,
     backgroundColor: color.red,
@@ -661,17 +732,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
+    flexShrink: 1,
     paddingHorizontal: 10,
+    paddingVertical: 3,
     minHeight: 26,
     borderRadius: radius.pill,
     borderWidth: 1,
   },
-  dot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontSize: 12, fontWeight: '700', lineHeight: 17 },
-  stat: { flex: 1, minHeight: touch, paddingVertical: space.xs },
+  dot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
+  pillText: { fontSize: 12, fontWeight: '700', lineHeight: 17, flexShrink: 1 },
+  stat: { flex: 1, minWidth: 0, minHeight: touch, paddingVertical: space.xs },
   button: {
-    minHeight: 52,
-    paddingHorizontal: space.lg,
+    minHeight: touch,
+    paddingVertical: 10,
+    paddingHorizontal: space.md,
     borderRadius: radius.control,
     borderWidth: 1,
     flexDirection: 'row',
@@ -680,7 +755,14 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   buttonFull: { alignSelf: 'stretch' },
-  buttonText: { fontSize: 16, fontWeight: '800', lineHeight: 22 },
+  buttonText: {
+    ...(sansFont ? { fontFamily: sansFont } : {}),
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 21,
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   disabled: { opacity: 0.5 },
   iconButton: {
     width: touch,
@@ -688,9 +770,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.control,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   row: {
-    minHeight: 68,
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
@@ -701,7 +784,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.line,
   },
-  rowTexts: { flex: 1, gap: 2 },
+  rowTexts: { flex: 1, minWidth: 0, gap: 2 },
+  rowRight: { flexShrink: 0, maxWidth: '42%', alignItems: 'flex-end' },
   segmented: {
     flexDirection: 'row',
     backgroundColor: color.lineSoft,
@@ -711,30 +795,49 @@ const styles = StyleSheet.create({
   },
   segment: {
     flex: 1,
+    minWidth: 0,
     minHeight: 44,
-    borderRadius: radius.control - 4,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+    borderRadius: radius.control - 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
   },
   segmentActive: { backgroundColor: color.surface, ...elevation.card },
-  segmentText: { fontSize: 14, fontWeight: '700', color: color.muted, lineHeight: 19 },
+  segmentText: {
+    ...(sansFont ? { fontFamily: sansFont } : {}),
+    fontSize: 13,
+    fontWeight: '700',
+    color: color.muted,
+    lineHeight: 18,
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   segmentTextActive: { color: color.accent },
   chips: { gap: space.sm, paddingVertical: 2 },
+  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap' },
   chip: {
-    minHeight: 40,
-    paddingHorizontal: space.lg,
+    minHeight: 44,
+    paddingHorizontal: space.md,
+    paddingVertical: 8,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
     justifyContent: 'center',
   },
-  chipText: { fontSize: 14, fontWeight: '700', color: color.text, lineHeight: 19 },
-  field: { gap: space.sm },
+  chipText: {
+    ...(sansFont ? { fontFamily: sansFont } : {}),
+    fontSize: 13,
+    fontWeight: '700',
+    color: color.text,
+    lineHeight: 18,
+  },
+  field: { gap: space.xs },
   inputWrap: {
-    minHeight: 56,
+    minHeight: 52,
     borderRadius: radius.control,
     borderWidth: 1,
     borderColor: '#CBD5E1',
@@ -745,11 +848,20 @@ const styles = StyleSheet.create({
   },
   inputListening: { borderColor: color.red },
   inputError: { borderColor: color.red, backgroundColor: color.redSoft },
-  input: { flex: 1, fontSize: 18, fontWeight: '600', color: color.ink, paddingVertical: space.md },
-  inputMultiline: { minHeight: 96, textAlignVertical: 'top' },
+  input: {
+    flex: 1,
+    minWidth: 0,
+    ...(sansFont ? { fontFamily: sansFont } : {}),
+    fontSize: 16,
+    fontWeight: '500',
+    color: color.ink,
+    paddingVertical: space.md,
+  },
+  inputMultiline: { minHeight: 92, textAlignVertical: 'top' },
   altWrap: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: space.sm,
     paddingHorizontal: space.md,
     paddingVertical: 6,
@@ -758,15 +870,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.accentLine,
   },
-  altText: { flex: 1, fontSize: 13, fontWeight: '700', color: color.accentPressed },
+  altText: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '700', color: color.accentPressed },
   altUseBtn: {
+    minHeight: 36,
     paddingHorizontal: space.md,
-    paddingVertical: 4,
+    paddingVertical: 6,
     borderRadius: radius.pill,
     backgroundColor: color.accent,
+    justifyContent: 'center',
   },
   altUseText: { fontSize: 12, fontWeight: '800', color: color.white },
-  altDismissBtn: { paddingHorizontal: 6, paddingVertical: 2 },
+  altDismissBtn: { minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
   altDismissText: { fontSize: 16, fontWeight: '700', color: color.muted },
   errorText: { ...text.caption, color: color.redText, fontWeight: '700' },
   empty: {
@@ -781,23 +895,32 @@ const styles = StyleSheet.create({
   },
   skeleton: { backgroundColor: color.line, borderRadius: 8 },
   skeletonRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  scrim: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  sheetOverlay: { flex: 1, justifyContent: 'flex-end' },
+  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  sheetKbd: { width: '100%', maxHeight: '90%' },
   sheet: {
     backgroundColor: color.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     paddingHorizontal: space.lg,
-    paddingBottom: space.xxl,
-    gap: space.lg,
-    maxHeight: 640,
+    paddingBottom: space.xl,
+    gap: space.md,
+    maxHeight: '100%',
   },
+  sheetScroll: { gap: space.md, paddingBottom: space.xxl },
   sheetHandle: {
     alignSelf: 'center',
     width: 44,
-    height: 5,
-    borderRadius: 3,
+    height: 4,
+    borderRadius: 2,
     backgroundColor: color.line,
     marginTop: space.sm,
   },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  sheetTitle: { flex: 1, minWidth: 0 },
 });

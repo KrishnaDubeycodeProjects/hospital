@@ -179,7 +179,7 @@ export const AnmFormDetailScreen: React.FC<AnmFormDetailScreenProps> = ({ member
 };
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: color.canvas },
+  flex: { flex: 1, minWidth: 0, backgroundColor: color.canvas },
   list: { gap: space.sm },
-  summaryHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: space.md },
+  summaryHead: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, alignItems: 'center', justifyContent: 'space-between', marginBottom: space.md },
 });

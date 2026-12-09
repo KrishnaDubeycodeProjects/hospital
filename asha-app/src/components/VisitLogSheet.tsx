@@ -226,8 +226,8 @@ export const VisitLogSheet: React.FC<{
           <Card tone="amber">
             <Text style={[text.caption, { color: color.amberText }]}>
               {tr(
-                'Incomplete status records attendance but will not increment Completed flats.',
-                'अपूर्ण भेटीमुळे हजेरी नोंदवली जाईल पण पूर्ण फ्लॅट संख्येत वाढ होणार नाही.'
+                'If the house is locked or the person is away, your visit is saved without marking it completed.',
+                'घर बंद असल्यास किंवा व्यक्ती घरी नसल्यास भेट नोंदवली जाईल पण काम पूर्ण मानले जाणार नाही.'
               )}
             </Text>
           </Card>
@@ -261,8 +261,8 @@ export const VisitLogSheet: React.FC<{
 };
 
 const styles = StyleSheet.create({
-  body: { gap: space.md, paddingBottom: space.xl },
+  body: { gap: space.md, paddingBottom: space.xxl },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   timeRow: { marginTop: space.sm, alignItems: 'flex-start' },
 });
