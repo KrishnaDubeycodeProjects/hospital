@@ -24,7 +24,7 @@ interface AnmWorkerDetailScreenProps {
 
 export const categoryMeta = (
   code: string,
-  tr: (hi: string, mr: string, en?: string) => string
+  tr: (en: string, mr: string) => string
 ): { icon: LucideIcon; tone: Tone; label: string } =>
   code === 'PREGNANCY'
     ? { icon: HeartPulse, tone: 'red', label: tr('Pregnancy', 'गर्भधारणा') }
@@ -123,8 +123,8 @@ export const AnmWorkerDetailScreen: React.FC<AnmWorkerDetailScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: color.canvas },
-  statsRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  flex: { flex: 1, minWidth: 0, backgroundColor: color.canvas },
+  statsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.md },
   vr: { width: 1, alignSelf: 'stretch', backgroundColor: color.line },
   list: { gap: space.sm },
 });

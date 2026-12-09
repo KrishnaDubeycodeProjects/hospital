@@ -54,7 +54,10 @@ export const VoicePackBanner: React.FC<{ onOpenVoiceSettings?: () => void }> = (
     return () => clearTimeout(t);
   }, [voiceNotice]);
 
-  const langTitle = langKey === 'mr' ? tr('Marathi Voice', 'मराठी आवाज') : tr('English Voice', 'इंग्रजी आवाज');
+  const langTitle =
+    langKey === 'mr'
+      ? tr('Marathi Language Pack', 'मराठी भाषा पॅक')
+      : tr('English Language Pack', 'इंग्रजी भाषा पॅक');
 
   if (voiceNotice) {
     return (
@@ -99,9 +102,9 @@ export const VoicePackBanner: React.FC<{ onOpenVoiceSettings?: () => void }> = (
     return (
       <Pressable onPress={onOpenVoiceSettings} style={[styles.bar, styles.accent]} accessibilityRole="progressbar">
         <View style={styles.progressCol}>
-          <Text style={[styles.text, { color: color.accentPressed }]} numberOfLines={1}>
+          <Text style={[styles.text, { color: color.accentPressed }]} numberOfLines={2}>
             {model.status === 'installing'
-              ? tr(`Installing ${langTitle}…`, `${langTitle} स्थापित होत आहे…`)
+              ? tr('Checking downloaded language files…', 'डाउनलोड केलेल्या भाषा फाइल्स तपासत आहे…')
               : `${langTitle} — ${dl} / ${tot} (${pct})`}
           </Text>
           <View style={styles.miniTrack}>
@@ -179,6 +182,7 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: space.sm,
     paddingHorizontal: space.md,
     paddingVertical: 6,
@@ -189,19 +193,19 @@ const styles = StyleSheet.create({
   green: { backgroundColor: color.greenSoft, borderBottomColor: color.greenLine },
   amber: { backgroundColor: color.amberSoft, borderBottomColor: color.amberLine },
   red: { backgroundColor: color.redSoft, borderBottomColor: color.redLine },
-  text: { flex: 1, fontSize: 13, fontWeight: '700', lineHeight: 18 },
-  progressCol: { flex: 1, gap: 4 },
+  text: { flex: 1, minWidth: 140, fontSize: 13, fontWeight: '700', lineHeight: 18 },
+  progressCol: { flex: 1, minWidth: 0, gap: 4 },
   miniTrack: { height: 6, borderRadius: 3, backgroundColor: color.line, overflow: 'hidden' },
   miniFill: { height: '100%', backgroundColor: color.accent, borderRadius: 3 },
   action: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 38,
-    paddingHorizontal: 10,
+    minHeight: 44,
+    paddingHorizontal: 12,
     borderRadius: radius.control,
     backgroundColor: color.accent,
   },
   actionText: { color: color.white, fontSize: 12, fontWeight: '800', lineHeight: 16 },
-  close: { width: touch - 8, height: touch - 8, alignItems: 'center', justifyContent: 'center' },
+  close: { width: touch, height: touch, alignItems: 'center', justifyContent: 'center' },
 });

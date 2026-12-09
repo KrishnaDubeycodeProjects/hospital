@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   ScrollView,
 } from 'react-native';
-import { Colors } from '../theme/colors';
 import { DotGrid, HouseholdDot } from '../components/DotGrid';
 import { FamilyBottomSheet } from '../components/FamilyBottomSheet';
 import { QrCode, X, Filter } from 'lucide-react-native';
@@ -14,7 +13,7 @@ import { useOfflineData } from '../context/OfflineDataContext';
 import { useLanguage } from '../context/LanguageContext';
 import { VoiceGuideBanner } from '../components/VoiceGuideBanner';
 import { calculatePregnancyMetrics } from '../services/maternalMath';
-import { useTr } from '../ui';
+import { color, radius, space, touch, useTr } from '../ui';
 
 interface GridScreenProps {
   onNavigateToFamilyDetail: (houseNo: number, familyName: string) => void;
@@ -260,7 +259,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
         {/* 2. Sub-Filter Bar directly below categories (In-Place UX, No page jump) */}
         <View style={styles.subFilterSection}>
           <View style={styles.subFilterHeader}>
-            <Filter size={13} color={Colors.primary} style={{ marginRight: 5 }} />
+            <Filter size={13} color={color.accent} style={{ marginRight: 5 }} />
             <Text style={styles.subFilterTitle}>
               {activeCategory === 'All'
                 ? tr('Priority filter:', 'प्राधान्य फिल्टर:')
@@ -355,46 +354,52 @@ export const GridScreen: React.FC<GridScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: color.canvas,
   },
   scrollContent: {
-    padding: 14,
-    paddingBottom: 40,
+    padding: space.md,
+    paddingBottom: 96,
   },
   mainTabRow: {
     flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    padding: 3,
+    flexWrap: 'wrap',
+    backgroundColor: color.surface,
+    borderRadius: radius.control,
+    padding: 4,
+    gap: 4,
     marginBottom: 8,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: color.line,
   },
   mainTabBtn: {
     flex: 1,
-    paddingVertical: 9,
+    minWidth: 74,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 6,
     alignItems: 'center',
-    borderRadius: 7,
+    borderRadius: 8,
   },
   mainTabBtnActive: {
-    backgroundColor: Colors.primary,
+    backgroundColor: color.accent,
   },
   mainTabText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: Colors.textSecondary,
+    color: color.muted,
+    textAlign: 'center',
   },
   mainTabTextActive: {
-    color: '#FFFFFF',
+    color: color.white,
   },
-  // Sub-Filter Section (In-Place)
   subFilterSection: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
+    backgroundColor: color.surface,
+    borderRadius: radius.control,
     padding: 10,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: color.line,
   },
   subFilterHeader: {
     flexDirection: 'row',
@@ -402,98 +407,108 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   subFilterTitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: Colors.primary,
+    color: color.accent,
   },
   subScrollRow: {
     flexDirection: 'row',
   },
   subPill: {
-    backgroundColor: '#F3F4F6',
-    borderRadius: 16,
-    paddingHorizontal: 11,
+    minHeight: 40,
+    justifyContent: 'center',
+    backgroundColor: color.canvasAlt,
+    borderRadius: radius.pill,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     marginRight: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: color.line,
   },
   subPillSelected: {
-    backgroundColor: '#DCFCE7',
-    borderColor: Colors.primary,
+    backgroundColor: color.accentSoft,
+    borderColor: color.accent,
   },
   subPillText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
-    color: Colors.textSecondary,
+    color: color.muted,
   },
   subPillTextSelected: {
-    color: Colors.primaryDark,
+    color: color.accentPressed,
     fontWeight: '700',
   },
   activeFilterChipRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginTop: 8,
     paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
+    borderTopColor: color.line,
   },
   activeFilterBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.primary,
-    borderRadius: 14,
+    backgroundColor: color.accent,
+    borderRadius: radius.pill,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
   activeFilterText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: color.white,
     marginRight: 6,
   },
   clearFilterBtn: {
-    padding: 2,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.3)',
+    minWidth: 28,
+    minHeight: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.25)',
   },
   matchCountText: {
-    fontSize: 11,
-    color: Colors.textSecondary,
+    fontSize: 12,
+    color: color.muted,
     fontWeight: '600',
   },
   cardWrapper: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    backgroundColor: color.surface,
+    borderRadius: radius.card,
     padding: 10,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: color.line,
     marginBottom: 12,
   },
   legendContainer: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
+    backgroundColor: color.surface,
+    borderRadius: radius.control,
     padding: 12,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: color.line,
     marginBottom: 12,
   },
   legendTitle: {
     fontSize: 12,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: color.ink,
     marginBottom: 8,
   },
   legendRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
     justifyContent: 'space-between',
   },
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    width: '48%',
+    minWidth: 130,
+    flex: 1,
   },
   legendBox: {
     width: 14,
@@ -502,20 +517,22 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   legendText: {
-    fontSize: 11,
-    color: Colors.textSecondary,
+    fontSize: 12,
+    color: color.muted,
     fontWeight: '500',
+    flexShrink: 1,
   },
   sendDataButton: {
-    backgroundColor: Colors.primary,
+    minHeight: touch,
+    backgroundColor: color.accent,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 14,
-    borderRadius: 10,
+    borderRadius: radius.control,
   },
   sendDataText: {
-    color: '#FFFFFF',
+    color: color.white,
     fontSize: 14,
     fontWeight: '700',
   },

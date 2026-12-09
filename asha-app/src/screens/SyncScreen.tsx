@@ -1,6 +1,5 @@
 /**
- * सिंक (Sync) — one place for the offline outbox:
- * connection state · pending / failed counts · sync now · resend failed · send to ANM (QR).
+ * Uploads screen — connection state, pending/retry counts, upload now, share with ANM (QR).
  */
 import React, { useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
@@ -51,7 +50,7 @@ export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
           <IconBadge icon={allClear ? CircleCheck : isOnline ? RefreshCw : CloudOff} tone={heroTone} size="lg" />
           <View style={styles.heroText}>
             <Text style={text.title}>
-              {allClear ? tr('All safe', 'सर्व सुरक्षित') : failedSyncCount > 0 ? tr('Needs attention', 'लक्ष द्या') : tr('Ready to send', 'पाठवणे बाकी')}
+              {allClear ? tr('All uploaded', 'सर्व पाठवले आहे') : failedSyncCount > 0 ? tr('Needs attention', 'लक्ष द्या') : tr('Pending uploads', 'पाठवणे बाकी')}
             </Text>
             <StatusPill
               tone={isOnline ? 'green' : 'amber'}
@@ -62,30 +61,30 @@ export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
         </View>
         <View style={styles.stats}>
           <Stat value={pendingSyncCount} label={tr('Pending', 'बाकी')} tone="amber" />
-          <Stat value={failedSyncCount} label={tr('Failed', 'पाठवले नाहीत')} tone="red" />
-          <Stat value={syncedCount} label={tr('Synced', 'पाठवले')} tone="green" />
+          <Stat value={failedSyncCount} label={tr('Could not send', 'पाठवता आले नाही')} tone="red" />
+          <Stat value={syncedCount} label={tr('Uploaded', 'पाठवले')} tone="green" />
         </View>
       </Card>
 
       <Button
-        label={tr('Send now', 'आता पाठवा')}
+        label={tr('Upload now', 'आता पाठवा')}
         icon={RefreshCw}
         loading={isSyncing || busy}
         disabled={isSyncing || busy}
         onPress={() => run(triggerSync)}
       />
       {!isOnline ? (
-        <Text style={styles.note}>{tr('Syncs automatically when network is available', 'नेटवर्क मिळताच आपोआप सिंक होईल')}</Text>
+        <Text style={styles.note}>{tr('Uploads automatically when internet is available', 'इंटरनेट मिळताच आपोआप पाठवले जाईल')}</Text>
       ) : null}
 
       {failedSyncCount > 0 ? (
         <>
-          <Button label={tr('Resend', 'पुन्हा पाठवा')} icon={RotateCcw} variant="danger" loading={busy} onPress={() => run(retryFailedRecords)} />
+          <Button label={tr('Retry', 'पुन्हा प्रयत्न करा')} icon={RotateCcw} variant="danger" loading={busy} onPress={() => run(retryFailedRecords)} />
           <Text style={styles.note}>
             {formatSyncFailureReason(outbox.find((o) => o.status === 'FAILED')?.lastError, tr)}
           </Text>
           <Text style={styles.note}>
-            {tr('Data is safe on this device', 'डेटा फोनमध्ये सुरक्षित आहे')}
+            {tr('Your records are safe on this phone', 'तुमची माहिती या फोनवर सुरक्षित आहे')}
           </Text>
         </>
       ) : null}
@@ -104,17 +103,17 @@ export const SyncScreen: React.FC<SyncScreenProps> = ({ onOpenSendToAnm }) => {
       ) : null}
 
       <SectionTitle label={tr('Other', 'इतर')} />
-      <ListRow icon={QrCode} title={tr('Send to ANM', 'एएनएमला पाठवा')} subtitle={tr('QR or code', 'QR किंवा कोड')} onPress={onOpenSendToAnm} />
-      <ListRow icon={Clock} tone="neutral" title={tr('Last sync', 'शेवटचा सिंक')} right={<Text style={text.label}>{lastSyncedText}</Text>} />
+      <ListRow icon={QrCode} title={tr('Share with ANM', 'एएनएमला पाठवा')} subtitle={tr('Show code on screen', 'स्क्रीनवर कोड दाखवा')} onPress={onOpenSendToAnm} />
+      <ListRow icon={Clock} tone="neutral" title={tr('Last updated', 'शेवटचा अपडेट')} right={<Text style={text.label}>{lastSyncedText}</Text>} />
     </Screen>
   );
 };
 
 const styles = StyleSheet.create({
-  hero: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  heroText: { flex: 1, gap: space.sm },
-  stats: { flexDirection: 'row', marginTop: space.lg, gap: space.md },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
+  heroText: { flex: 1, minWidth: 0, gap: space.sm },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', marginTop: space.lg, gap: space.md },
   note: { ...text.caption, textAlign: 'center' },
   msgRow: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start' },
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
 });

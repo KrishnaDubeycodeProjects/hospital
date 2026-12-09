@@ -99,7 +99,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
             </View>
           ) : null}
         </View>
-        <Text style={[styles.label, active && styles.labelActive]} numberOfLines={1}>
+        <Text style={[styles.label, active && styles.labelActive]} numberOfLines={2}>
           {t.label}
         </Text>
       </Pressable>
@@ -118,11 +118,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         <Pressable
           onPress={centerAction}
           accessibilityRole="button"
-          accessibilityLabel={tr('Nearby Locations', 'जवळपास शोधा')}
+          accessibilityLabel={tr('Nearby', 'जवळपास')}
           style={({ pressed }) => [styles.addWrap, pressed && { transform: [{ scale: 0.95 }] }]}
         >
           <View style={styles.addButton}>
-            <Compass size={26} color={color.white} strokeWidth={2.4} />
+            <Compass size={24} color={color.white} strokeWidth={2.2} />
           </View>
         </Pressable>
       ) : null}
@@ -138,17 +138,19 @@ const styles = StyleSheet.create({
     backgroundColor: color.surface,
     borderTopWidth: 1,
     borderTopColor: color.line,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     paddingTop: 6,
     paddingBottom: 10,
-    minHeight: 72,
+    minHeight: 68,
   },
   tab: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-    minHeight: 54,
+    minHeight: 52,
+    paddingHorizontal: 2,
   },
   iconPill: {
     width: 48,
@@ -183,6 +185,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: color.muted,
+    lineHeight: 14,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   labelActive: {
     color: color.accentPressed,

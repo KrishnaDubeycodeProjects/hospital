@@ -66,10 +66,11 @@ interface NearbyFamilyItem {
   reasonMr: string;
 }
 
-const PRIORITY_RANK: Record<HealthcarePriorityLevel, number> = {
+const PRIORITY_RANK: Record<string, number> = {
   Urgent: 0,
   Due: 1,
-  Routine: 2,
+  Upcoming: 2,
+  Routine: 3,
 };
 
 export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
@@ -190,24 +191,25 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
     [nearbyFamilies]
   );
 
-  const badgeStyle = (level: HealthcarePriorityLevel) => {
-    if (level === 'Urgent') return { bg: '#FEE2E2', text: '#B91C1C', label: tr('Urgent', 'तातडीचे') };
-    if (level === 'Due') return { bg: '#FEF3C7', text: '#B45309', label: tr('Due', 'देय') };
-    return { bg: '#F1F5F9', text: '#475569', label: tr('Routine', 'नियमित') };
+  const badgeStyle = (level: string) => {
+    if (level === 'Urgent') return { bg: color.redSoft, text: color.redText, label: tr('Urgent', 'तातडीचे') };
+    if (level === 'Due') return { bg: color.amberSoft, text: color.amberText, label: tr('Due', 'देय') };
+    if (level === 'Upcoming') return { bg: color.infoSoft, text: color.infoText, label: tr('Upcoming', 'लवकरच') };
+    return { bg: color.canvasAlt, text: color.muted, label: tr('Routine', 'नियमित') };
   };
 
   return (
     <View style={styles.container}>
       <AppBar
-        title={tr('Nearby (500m Discovery)', 'जवळपास (५०० मी. शोध)')}
+        title={tr('Nearby Families (500m)', 'जवळपासची कुटुंबे (५०० मी.)')}
         subtitle={
           gpsState?.ok && gpsState.point
             ? `${gpsState.point.latitude.toFixed(4)}, ${gpsState.point.longitude.toFixed(4)}`
-            : tr('GPS Status', 'GPS स्थिती')
+            : tr('Location Status', 'ठिकाणाची स्थिती')
         }
         onBack={onBack}
         backLabel={tr('Back', 'मागे')}
-        right={<IconButton icon={RefreshCw} label={tr('Refresh GPS', 'GPS रीफ्रेश')} onPress={refreshLocation} />}
+        right={<IconButton icon={RefreshCw} label={tr('Refresh Location', 'ठिकाण तपासा')} onPress={refreshLocation} />}
       />
 
       <View style={styles.topPanel}>
@@ -272,7 +274,7 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
       {loadingGps ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={color.accent} />
-          <Text style={styles.loadingText}>{tr('Getting your GPS location...', 'तुमचे GPS ठिकाण घेत आहे...')}</Text>
+          <Text style={styles.loadingText}>{tr('Finding your location...', 'तुमचे ठिकाण तपासत आहे...')}</Text>
         </View>
       ) : !gpsState?.ok ? (
         <View style={styles.center}>
@@ -282,7 +284,7 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
           </Text>
           <View style={styles.errBtns}>
             <TouchableOpacity onPress={refreshLocation} style={styles.primaryBtn}>
-              <Text style={styles.primaryBtnText}>{tr('Retry GPS', 'पुन्हा प्रयत्न करा')}</Text>
+              <Text style={styles.primaryBtnText}>{tr('Try Again', 'पुन्हा प्रयत्न करा')}</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => openDeviceLocationSettings()} style={styles.secondaryBtn}>
               <Settings size={15} color={color.ink} />
@@ -333,8 +335,8 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
               <Compass size={34} color={color.muted} />
               <Text style={styles.loadingText}>
                 {tr(
-                  'No GPS-mapped families found within 500 metres.',
-                  '५०० मीटर परिसरात कोणतीही GPS-नोंदवलेली कुटुंबे सापडली नाहीत.'
+                  'No mapped families found within 500 metres.',
+                  '५०० मीटर परिसरात कोणतीही नोंदवलेली कुटुंबे सापडली नाहीत.'
                 )}
               </Text>
             </View>
@@ -360,12 +362,13 @@ const styles = StyleSheet.create({
     paddingRight: 4,
     minHeight: 46,
   },
-  searchInput: { flex: 1, fontSize: 14, color: color.ink },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 14, color: color.ink },
   areaChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   areaChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minHeight: 36,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
@@ -374,9 +377,9 @@ const styles = StyleSheet.create({
     borderColor: color.accentLine,
   },
   areaChipText: { fontSize: 12, fontWeight: '700', color: color.accent },
-  crumbBar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
+  crumbBar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, flexWrap: 'wrap' },
   crumbText: { fontSize: 12, fontWeight: '700', color: color.accent },
-  ruleHint: { fontSize: 11, color: color.muted, lineHeight: 16 },
+  ruleHint: { fontSize: 12, color: color.muted, lineHeight: 18 },
   listPad: { padding: 14, gap: 10, paddingBottom: 100 },
   card: {
     backgroundColor: color.surface,
@@ -386,20 +389,38 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 4,
   },
-  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
   prioPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   prioText: { fontSize: 12, fontWeight: '800' },
-  distText: { flex: 1, fontSize: 13, fontWeight: '700', color: color.accent },
+  distText: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '700', color: color.accent },
   cardHead: { fontSize: 16, fontWeight: '800', color: color.ink, marginTop: 2 },
   cardLoc: { fontSize: 12, color: color.muted, fontWeight: '600' },
   cardReason: { fontSize: 13, color: color.ink, lineHeight: 18, marginTop: 2 },
-  dueText: { fontSize: 11, color: color.muted, marginTop: 2 },
+  dueText: { fontSize: 12, color: color.muted, marginTop: 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 12 },
-  loadingText: { fontSize: 14, color: color.muted, textAlign: 'center' },
-  errMsg: { fontSize: 14, color: color.redText, textAlign: 'center', fontWeight: '600' },
-  errBtns: { flexDirection: 'row', gap: 10 },
-  primaryBtn: { backgroundColor: color.accent, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10 },
+  loadingText: { fontSize: 14, color: color.muted, textAlign: 'center', lineHeight: 20 },
+  errMsg: { fontSize: 14, color: color.redText, textAlign: 'center', fontWeight: '600', lineHeight: 20 },
+  errBtns: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  primaryBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    backgroundColor: color.accent,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
   primaryBtnText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
-  secondaryBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: color.line, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: color.surface },
+  secondaryBtn: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: color.line,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: color.surface,
+  },
   secondaryBtnText: { color: color.ink, fontWeight: '700', fontSize: 13 },
 });

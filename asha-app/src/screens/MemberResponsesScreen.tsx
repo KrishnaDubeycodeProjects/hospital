@@ -1,5 +1,5 @@
 /**
- * सदस्य सारांश — member profile · tap-to-hear clinical summary · detailed answers · CHO referral (physical).
+ * Member summary — member profile, audio health summary, detailed answers, and CHO referral.
  */
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Linking } from 'react-native';
@@ -346,6 +346,7 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
 
       <Sheet
         visible={showReferModal}
+        scrollable
         onClose={() => {
           setShowReferModal(false);
           setReferError(null);
@@ -386,8 +387,8 @@ export const MemberResponsesScreen: React.FC<MemberResponsesScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  inline: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  flex: { flex: 1, minWidth: 0 },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
   inlineTop: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
   gapTop: { marginTop: space.md },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.md },
@@ -434,7 +435,7 @@ const styles = StyleSheet.create({
   },
   answerAlert: { backgroundColor: color.redSoft },
   answerLong: { borderRadius: radius.control, marginLeft: 28 + space.md },
-  row2: { flexDirection: 'row', gap: space.md },
-  form: { gap: space.md },
+  row2: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
+  form: { gap: space.md, paddingBottom: space.xl },
   success: { alignItems: 'center', gap: space.md, paddingVertical: space.xl },
 });

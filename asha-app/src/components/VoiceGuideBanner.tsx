@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Volume2, VolumeX } from 'lucide-react-native';
-import { Colors } from '../theme/colors';
+import { color, radius, space, touch } from '../ui/theme';
 import { useLanguage } from '../context/LanguageContext';
 import { SpeechEngine } from '../voice/speechEngine';
 import { emitVoiceNotice, getTtsDisabledMessage } from '../voice/voiceFeedback';
@@ -71,9 +71,9 @@ export const VoiceGuideBanner: React.FC<VoiceGuideBannerProps> = ({
         }
       >
         {isSpeaking ? (
-          <VolumeX size={16} color="#FFFFFF" />
+          <VolumeX size={18} color="#FFFFFF" />
         ) : (
-          <Volume2 size={16} color={Colors.primary} />
+          <Volume2 size={18} color={color.accent} />
         )}
       </TouchableOpacity>
     </View>
@@ -82,40 +82,43 @@ export const VoiceGuideBanner: React.FC<VoiceGuideBannerProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#F0FDF4',
+    backgroundColor: color.accentSoft,
     borderWidth: 1,
-    borderColor: '#BBF7D0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: 10,
+    borderColor: color.accentLine,
+    borderRadius: radius.control,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    marginBottom: space.sm,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: space.sm,
   },
   containerSpeaking: {
-    backgroundColor: '#DCFCE7',
-    borderColor: '#4ADE80',
+    backgroundColor: color.greenSoft,
+    borderColor: color.greenLine,
   },
   titleText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    color: Colors.primaryDark,
+    color: color.accentPressed,
     flex: 1,
+    minWidth: 0,
+    lineHeight: 18,
   },
   speakerBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#DCFCE7',
+    width: touch,
+    height: touch,
+    borderRadius: radius.pill,
+    backgroundColor: color.surface,
     borderWidth: 1,
-    borderColor: '#86EFAC',
+    borderColor: color.accentLine,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: 8,
+    flexShrink: 0,
   },
   speakerBtnSpeaking: {
-    backgroundColor: '#16A34A',
-    borderColor: '#15803D',
+    backgroundColor: color.green,
+    borderColor: color.green,
   },
 });

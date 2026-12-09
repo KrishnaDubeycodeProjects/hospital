@@ -38,13 +38,13 @@ export const Header: React.FC<HeaderProps> = ({ onRolePress }) => {
 
       <View style={styles.right}>
         {isSyncing ? (
-          <StatusPill tone="accent" icon={RefreshCw} label={tr('Syncing', 'सिंक')} />
+          <StatusPill tone="accent" icon={RefreshCw} label={tr('Updating', 'अपडेट होत आहे')} />
         ) : (
           <StatusPill tone={isOnline ? 'green' : 'amber'} icon={isOnline ? Wifi : CloudOff} label={isOnline ? tr('Online', 'ऑनलाइन') : tr('Offline', 'ऑफलाइन')} />
         )}
         <Pressable onPress={onRolePress} accessibilityRole="button" accessibilityLabel={cadre} style={styles.cadre} hitSlop={6}>
           <Shield size={13} color={color.accent} strokeWidth={2.2} />
-          <Text style={styles.cadreText}>{cadre}</Text>
+          <Text style={styles.cadreText} numberOfLines={1}>{cadre}</Text>
         </Pressable>
       </View>
     </View>
@@ -55,23 +55,26 @@ const styles = StyleSheet.create({
   container: {
     minHeight: 56,
     paddingHorizontal: space.lg,
+    paddingVertical: space.xs,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: space.sm,
     backgroundColor: color.surface,
     borderBottomWidth: 1,
     borderBottomColor: color.line,
   },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1, minWidth: 0 },
   // Brand logo: clear emblem
   logoSquircle: {
-    width: 36,
-    height: 36,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   logo: { width: '100%', height: '100%' },
-  right: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  right: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexShrink: 0 },
   cadre: {
     flexDirection: 'row',
     alignItems: 'center',

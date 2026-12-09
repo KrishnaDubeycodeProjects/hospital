@@ -1,7 +1,6 @@
 /**
- * परिवार फ़ोल्डर (Family detail) — house header · mark visit (R/A/neutral revisit priority) ·
- * household info · member list (tap → member; child → immunisation card) · add / delete member.
- * Same props as before.
+ * Family folder detail — house header, record visit, revisit priority,
+ * household info, member list (tap member or child/maternal care), add / delete member.
  */
 import {
   LIMITS,
@@ -941,6 +940,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       {/* Edit family */}
       <Sheet
         visible={showEditFamily}
+        scrollable
         onClose={() => {
           setShowEditFamily(false);
           setEditError(null);
@@ -1067,6 +1067,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       {/* Add member */}
       <Sheet
         visible={showAdd}
+        scrollable
         onClose={() => {
           setShowAdd(false);
           setFormError(null);
@@ -1189,18 +1190,18 @@ const FlagToggle: React.FC<{ label: string; icon: typeof Baby; tone: Tone; on: b
 const styles = StyleSheet.create({
   deleteFamilyWrap: { marginTop: space.xl },
   container: { flex: 1, backgroundColor: color.canvas },
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   content: { padding: space.lg, gap: space.md, paddingBottom: space.xxl * 2 },
   pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
-  headRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  headRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
   houseBadge: { width: 64, height: 64, paddingHorizontal: 4, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
   houseBadgeDisplay: { ...monoCode, fontSize: 24, fontWeight: '800', textAlign: 'center' },
   houseBadgeCompact: { ...monoCode, fontSize: 15, fontWeight: '800', textAlign: 'center' },
-  headAction: { marginTop: space.md },
+  headAction: { marginTop: space.md, gap: space.sm },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: 4 },
   alertRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  infoGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.md },
-  infoItem: { width: '50%', flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, paddingRight: space.sm },
+  infoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
+  infoItem: { minWidth: 130, flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
   memberWrap: { gap: space.sm },
   memberCard: {
     flexDirection: 'row',
@@ -1215,20 +1216,22 @@ const styles = StyleSheet.create({
   },
   memberMainPress: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
   },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 18, fontWeight: '800' },
-  memberText: { flex: 1, gap: 2 },
+  memberText: { flex: 1, minWidth: 0, gap: 2 },
   vaxRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
     minHeight: touch,
-    paddingHorizontal: space.lg,
-    marginLeft: space.lg,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xs,
+    marginLeft: space.md,
     borderRadius: radius.control,
     backgroundColor: color.amberSoft,
     borderWidth: 1,
@@ -1239,9 +1242,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: space.sm,
     minHeight: touch,
-    paddingHorizontal: space.lg,
+    paddingHorizontal: space.md,
     paddingVertical: space.xs,
-    marginLeft: space.lg,
+    marginLeft: space.md,
     borderRadius: radius.control,
     backgroundColor: color.accentSoft,
     borderWidth: 1,
@@ -1275,8 +1278,8 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
   },
   priorityDot: { width: 16, height: 16, borderRadius: 8 },
-  form: { gap: space.lg, paddingBottom: space.lg },
-  twoCol: { flexDirection: 'row', gap: space.md },
+  form: { gap: space.lg, paddingBottom: 64 },
+  twoCol: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   flagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   flag: {

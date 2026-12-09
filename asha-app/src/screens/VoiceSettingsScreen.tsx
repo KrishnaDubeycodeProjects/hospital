@@ -1,10 +1,10 @@
 /**
- * Language & Offline Voice Model Settings Screen.
+ * Language & Voice Settings Screen.
  *
  * Clearly separates:
  *  - Selected Application Language (English / Marathi)
- *  - Independent English & Marathi Offline Voice Model cards (download, progress, pause/resume,
- *    retry, error guidance, sample playback, usable device voice selection, speech speed, delete)
+ *  - Independent English & Marathi Offline Phrase & Pronunciation Packs + Device Speech Voices
+ *    (download, byte progress, pause/resume, retry, error recovery, play sample, speech speed, remove)
  */
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Linking } from 'react-native';
@@ -89,15 +89,15 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
   const statusMeta = (st: VoiceModelState): { tone: Tone; label: string } => {
     switch (st.status) {
       case 'ready':
-        return { tone: 'green', label: tr('Installed & Ready', 'स्थापित आणि तयार') };
+        return { tone: 'green', label: tr('Ready', 'तयार') };
       case 'installing':
-        return { tone: 'accent', label: tr('Installing…', 'स्थापित होत आहे…') };
+        return { tone: 'accent', label: tr('Checking files…', 'फाइल्स तपासत आहे…') };
       case 'downloaded':
-        return { tone: 'accent', label: tr('Download Completed', 'डाउनलोड पूर्ण') };
+        return { tone: 'accent', label: tr('Downloaded', 'डाउनलोड पूर्ण') };
       case 'downloading':
-        return { tone: 'accent', label: tr('Downloading', 'डाउनलोड सुरू आहे') };
+        return { tone: 'accent', label: tr('Downloading', 'डाउनलोड सुरू') };
       case 'pending':
-        return { tone: 'amber', label: tr('Download Pending', 'डाउनलोड प्रतीक्षेत') };
+        return { tone: 'amber', label: tr('Waiting', 'प्रतीक्षेत') };
       case 'paused':
         return { tone: 'amber', label: tr('Paused', 'थांबवले') };
       case 'failed':
@@ -105,7 +105,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
       case 'unavailable':
         return { tone: 'red', label: tr('Unavailable', 'उपलब्ध नाही') };
       default:
-        return { tone: 'neutral', label: tr('Not Downloaded', 'डाउनलोड केलेले नाही') };
+        return { tone: 'neutral', label: tr('Not Downloaded', 'डाउनलोड नाही') };
     }
   };
 
@@ -131,23 +131,29 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
     );
   };
 
-  const renderModelCard = (st: VoiceModelState) => {
+  const renderPackCard = (st: VoiceModelState) => {
     const isMr = st.lang === 'mr';
-    const title = isMr ? tr('Marathi Voice', 'मराठी आवाज') : tr('English Voice', 'इंग्रजी आवाज');
+    const title = isMr ? tr('Marathi Language Pack', 'मराठी भाषा पॅक') : tr('English Language Pack', 'इंग्रजी भाषा पॅक');
     const meta = statusMeta(st);
     const downloadedLabel = formatBytesCompact(st.bytesDownloaded);
     const totalLabel = formatBytesCompact(st.totalBytes);
     const pctText = `${Math.round(st.percent * 10) / 10}%`;
     const activeDownload = st.status === 'downloading' || st.status === 'pending' || st.status === 'installing';
     const hasOsVoice = st.osTtsVoices.length > 0;
+    const packSummary = (st as any).packSummaryEn || (st as any).packSummaryMr
+      ? tr(
+          (st as any).packSummaryEn || 'Phrase & pronunciation pack',
+          (st as any).packSummaryMr || 'शब्द व उच्चार पॅक'
+        )
+      : tr('Phrase & pronunciation pack', 'शब्द व उच्चार पॅक');
 
     return (
       <Card key={st.lang} tone={st.status === 'failed' ? 'red' : st.status === 'ready' ? 'green' : undefined}>
         <View style={styles.cardHeader}>
-          <View style={styles.flex}>
+          <View style={styles.flexMin}>
             <Text style={text.heading}>{title}</Text>
             <Text style={text.caption}>
-              {tr('Model size', 'मॉडेल आकार')}: {totalLabel} · {isMr ? 'mr-IN' : 'en-IN'}
+              {packSummary} · {totalLabel} · {isMr ? 'mr-IN' : 'en-IN'}
             </Text>
           </View>
           <StatusPill
@@ -159,26 +165,34 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
 
         <View style={styles.metaGrid}>
           <Text style={text.caption}>
-            {tr('Offline bundle', 'ऑफलाइन पॅक')}:{' '}
+            {tr('Phrase pack', 'शब्द पॅक')}:{' '}
             <Text style={text.label}>
-              {st.status === 'ready' ? tr('Installed', 'स्थापित') : tr('Not installed', 'स्थापित नाही')}
+              {st.status === 'ready' ? tr('Downloaded', 'डाउनलोड झाले') : tr('Not downloaded', 'डाउनलोड नाही')}
             </Text>
           </Text>
           <Text style={text.caption}>
-            {tr('Device speech voice', 'डिव्हाइस आवाज')}:{' '}
+            {tr('Device speech voices', 'फोनमधील आवाज')}:{' '}
             <Text style={text.label}>
               {hasOsVoice
                 ? `${st.osTtsVoices.length} ${tr('available', 'उपलब्ध')}`
-                : tr('System voice needed', 'सिस्टम आवाज आवश्यक')}
+                : tr('Phone voice needed', 'फोनचा आवाज आवश्यक')}
             </Text>
           </Text>
         </View>
+
+        {st.status === 'installing' && (
+          <View style={styles.checkingBox}>
+            <Text style={[text.caption, { color: color.accentPressed }]}>
+              {tr('Checking downloaded language files…', 'डाउनलोड केलेल्या भाषा फाइल्स तपासत आहे…')}
+            </Text>
+          </View>
+        )}
 
         {/* Live download progress bar */}
         {(st.status === 'downloading' || st.status === 'paused' || st.status === 'downloaded' || st.status === 'installing') && (
           <View style={styles.progressBlock}>
             <View style={styles.progressLabels}>
-              <Text style={text.label}>
+              <Text style={[text.label, styles.flexMin]}>
                 {title} — {downloadedLabel} / {totalLabel}
               </Text>
               <Text style={[text.label, { color: color.accent }]}>{pctText}</Text>
@@ -189,21 +203,21 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           </View>
         )}
 
-        {/* Clear user-facing error + action */}
+        {/* Clear user-facing error + recovery action */}
         {st.status === 'failed' || st.status === 'unavailable' ? (
           <View style={styles.errorBox}>
             <AlertTriangle size={16} color={color.red} strokeWidth={2} />
-            <Text style={[text.caption, styles.flex, { color: color.redText }]}>
+            <Text style={[text.caption, styles.flexMin, { color: color.redText }]}>
               {st.errorMessage ||
-                tr('The download could not be completed. Please try again.', 'डाउनलोड पूर्ण होऊ शकले नाही. कृपया पुन्हा प्रयत्न करा.')}
+                tr('Could not download language files. Please try again.', 'भाषा फाइल्स डाउनलोड होऊ शकल्या नाहीत. कृपया पुन्हा प्रयत्न करा.')}
             </Text>
           </View>
         ) : null}
 
-        {/* Usable device voices selector (no hard-coded unavailable identifiers) */}
+        {/* Device speech voices selector */}
         {st.osTtsVoices.length > 0 ? (
           <View style={styles.voicesSection}>
-            <Text style={text.caption}>{tr('Installed device voices', 'उपलब्ध डिव्हाइस आवाज')}</Text>
+            <Text style={text.caption}>{tr('Device speech voices', 'फोनमधील उपलब्ध आवाज')}</Text>
             <Chips
               value={st.selectedVoiceId || st.osTtsVoices[0].identifier}
               onChange={(id) => selectPreferredVoice(st.lang, id)}
@@ -217,10 +231,10 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
         ) : (
           <Pressable onPress={openSystemVoiceSettings} accessibilityRole="button" style={styles.ttsTip}>
             <Settings size={15} color={color.amberText} strokeWidth={2} />
-            <Text style={[text.caption, styles.flex, { color: color.amberText }]}>
+            <Text style={[text.caption, styles.flexMin, { color: color.amberText }]}>
               {isMr
-                ? tr('Tap to install Marathi voice in Android TTS settings if audio is silent', 'आवाज येत नसल्यास Android TTS सेटिंग्जमधून मराठी आवाज स्थापित करा')
-                : tr('Tap to verify English voice in Android TTS settings', 'Android TTS सेटिंग्जमधून इंग्रजी आवाज तपासा')}
+                ? tr('Tap to add Marathi speech voice in phone settings if audio is silent', 'आवाज येत नसल्यास फोन सेटिंग्जमधून मराठी आवाज जोडा')
+                : tr('Tap to check English speech voice in phone settings', 'फोन सेटिंग्जमधून इंग्रजी आवाज तपासा')}
             </Text>
           </Pressable>
         )}
@@ -228,7 +242,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
         {/* Action controls */}
         <View style={styles.actionRow}>
           {st.status === 'not_downloaded' && (
-            <View style={styles.flex}>
+            <View style={styles.btnCol}>
               <Button
                 label={tr('Download', 'डाउनलोड करा')}
                 icon={Download}
@@ -238,7 +252,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           )}
           {st.status === 'downloading' && (
             <>
-              <View style={styles.flex}>
+              <View style={styles.btnCol}>
                 <Button
                   label={tr('Pause', 'थांबवा')}
                   icon={Pause}
@@ -246,7 +260,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
                   onPress={() => pauseVoiceModelDownload(st.lang)}
                 />
               </View>
-              <View style={styles.flex}>
+              <View style={styles.btnCol}>
                 <Button
                   label={tr('Cancel', 'रद्द करा')}
                   icon={X}
@@ -258,14 +272,14 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           )}
           {st.status === 'paused' && (
             <>
-              <View style={styles.flex}>
+              <View style={styles.btnCol}>
                 <Button
                   label={tr('Resume', 'पुढे सुरू करा')}
                   icon={Play}
                   onPress={() => downloadVoiceModel(st.lang, language)}
                 />
               </View>
-              <View style={styles.flex}>
+              <View style={styles.btnCol}>
                 <Button
                   label={tr('Cancel', 'रद्द करा')}
                   icon={X}
@@ -277,7 +291,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           )}
           {(st.status === 'failed' || st.status === 'unavailable') && (
             <>
-              <View style={styles.flex}>
+              <View style={styles.btnCol}>
                 <Button
                   label={tr('Retry', 'पुन्हा प्रयत्न करा')}
                   icon={RotateCcw}
@@ -285,7 +299,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
                 />
               </View>
               {st.errorAction === 'open_settings' || st.errorAction === 'check_storage' ? (
-                <View style={styles.flex}>
+                <View style={styles.btnCol}>
                   <Button
                     label={st.errorAction === 'check_storage' ? tr('Check Storage', 'स्टोरेज तपासा') : tr('Open Settings', 'सेटिंग्ज उघडा')}
                     icon={Settings}
@@ -298,7 +312,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           )}
 
           {!activeDownload && (
-            <View style={styles.flex}>
+            <View style={styles.btnCol}>
               <Button
                 label={playingSample === st.lang ? tr('Stop Sample', 'थांबवा') : tr('Play Sample', 'नमुना ऐका')}
                 icon={playingSample === st.lang ? Square : Volume2}
@@ -314,17 +328,17 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
             <View style={styles.confirmBox}>
               <Text style={[text.caption, { color: color.redText }]}>
                 {tr(
-                  'Delete this offline voice model? Family and patient records will NOT be affected.',
-                  'हे ऑफलाइन आवाज मॉडेल काढून टाकायचे का? कुटुंब आणि रुग्णांच्या नोंदी सुरक्षित राहतील.'
+                  'Remove this language pack? Your family and health records will not be affected.',
+                  'हा भाषा पॅक काढायचा का? तुमची कुटुंब व आरोग्य माहिती सुरक्षित राहील.'
                 )}
               </Text>
               <View style={styles.actionRow}>
-                <View style={styles.flex}>
+                <View style={styles.btnCol}>
                   <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" onPress={() => setConfirmDelete(null)} />
                 </View>
-                <View style={styles.flex}>
+                <View style={styles.btnCol}>
                   <Button
-                    label={tr('Confirm Delete', 'काढून टाका')}
+                    label={tr('Confirm Remove', 'काढून टाका')}
                     icon={Trash2}
                     variant="danger"
                     onPress={async () => {
@@ -343,7 +357,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
             >
               <Trash2 size={15} color={color.red} strokeWidth={2} />
               <Text style={[text.label, { color: color.red }]}>
-                {tr('Delete downloaded model', 'डाउनलोड केलेले मॉडेल काढा')}
+                {tr('Remove language pack', 'भाषा पॅक काढा')}
               </Text>
             </Pressable>
           )
@@ -374,14 +388,14 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
             {
               key: 'en',
               value: enState.status === 'ready' ? '100%' : `${Math.round(enState.percent)}%`,
-              label: 'EN Voice',
+              label: tr('EN Pack', 'इंग्रजी पॅक'),
               icon: Volume2,
               tone: enState.status === 'ready' ? 'green' : enState.status === 'failed' ? 'red' : 'neutral',
             },
             {
               key: 'mr',
               value: mrState.status === 'ready' ? '100%' : `${Math.round(mrState.percent)}%`,
-              label: 'MR Voice',
+              label: tr('MR Pack', 'मराठी पॅक'),
               icon: Volume2,
               tone: mrState.status === 'ready' ? 'green' : mrState.status === 'failed' ? 'red' : 'neutral',
             },
@@ -395,15 +409,14 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           ]}
         />
 
-        {/* Clear distinction: App Language vs Voice Model */}
         <Card>
           <View style={styles.cardHeader}>
             <Languages size={20} color={color.accent} strokeWidth={2} />
-            <Text style={[text.heading, styles.flex]}>{tr('App Language', 'अ‍ॅपची भाषा')}</Text>
+            <Text style={[text.heading, styles.flexMin]}>{tr('App Language', 'अ‍ॅपची भाषा')}</Text>
             <SpeakButton
               text={tr(
-                'Choose your display language. Offline voice models are managed separately below.',
-                'अ‍ॅपची भाषा निवडा. ऑफलाइन आवाज मॉडेल खाली स्वतंत्रपणे व्यवस्थापित केले जातात.'
+                'Choose your app language. Phrase packs and phone speech voices are managed below.',
+                'अ‍ॅपची भाषा निवडा. भाषा पॅक आणि फोनमधील आवाज खाली पाहता येतात.'
               )}
             />
           </View>
@@ -420,14 +433,13 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           />
         </Card>
 
-        {/* Speech speed & audio output toggle */}
         <Card>
           <View style={styles.cardHeader}>
             <Gauge size={20} color={color.accent} strokeWidth={2} />
-            <Text style={[text.heading, styles.flex]}>{tr('Playback Speed & Audio', 'आवाजाचा वेग आणि ऑडिओ')}</Text>
+            <Text style={[text.heading, styles.flexMin]}>{tr('Voice Playback & Speed', 'आवाज ऐकणे आणि वेग')}</Text>
           </View>
           <View style={styles.actionRow}>
-            <View style={styles.flex}>
+            <View style={styles.btnCol}>
               <Button
                 label={ttsEnabled ? tr('Voice Audio: ON', 'आवाज मार्गदर्शन: चालू') : tr('Voice Audio: OFF', 'आवाज मार्गदर्शन: बंद')}
                 icon={Volume2}
@@ -450,9 +462,15 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           />
         </Card>
 
-        <SectionTitle label={tr('Offline Voice Models', 'ऑफलाइन आवाज मॉडेल्स')} />
-        {renderModelCard(mrState)}
-        {renderModelCard(enState)}
+        <SectionTitle label={tr('Phrase Packs & Device Voices', 'भाषा पॅक आणि फोन आवाज')} />
+        <Text style={text.caption}>
+          {tr(
+            'Audio is spoken using your phone speech voices. Downloading a language pack adds offline health phrases and pronunciation help.',
+            'बोलण्यासाठी फोनमधील आवाज वापरला जातो. भाषा पॅक डाउनलोड केल्यास आरोग्य शब्द आणि उच्चार मदत ऑफलाइन मिळते.'
+          )}
+        </Text>
+        {renderPackCard(mrState)}
+        {renderPackCard(enState)}
       </Screen>
     </View>
   );
@@ -460,10 +478,17 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.xs },
+  flexMin: { flex: 1, minWidth: 0 },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.xs, flexWrap: 'wrap' },
   metaGrid: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.sm, marginBottom: space.sm },
+  checkingBox: {
+    padding: space.sm,
+    borderRadius: radius.control,
+    backgroundColor: color.accentSoft,
+    marginBottom: space.sm,
+  },
   progressBlock: { gap: 6, marginVertical: space.sm },
-  progressLabels: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  progressLabels: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.sm },
   progressTrack: { height: 8, borderRadius: 4, backgroundColor: color.line, overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: color.accent, borderRadius: 4 },
   errorBox: {
@@ -487,6 +512,7 @@ const styles = StyleSheet.create({
     minHeight: touch,
   },
   actionRow: { flexDirection: 'row', gap: space.sm, marginTop: space.sm, flexWrap: 'wrap' },
+  btnCol: { flex: 1, minWidth: 130 },
   confirmBox: {
     marginTop: space.md,
     padding: space.sm,

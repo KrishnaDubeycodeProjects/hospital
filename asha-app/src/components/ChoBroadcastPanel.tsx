@@ -563,18 +563,20 @@ export const ChoBroadcastPanel: React.FC = () => {
 
 const styles = StyleSheet.create({
   wrap: { gap: space.md },
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   head: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   message: { marginTop: space.sm },
   statsRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.sm, flexWrap: 'wrap' },
-  sheetBody: { gap: space.md, paddingBottom: space.xl },
+  sheetBody: { gap: space.md, paddingBottom: space.xxl },
   dueLabel: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   dateBox: { gap: space.xs },
   sectionBox: { gap: space.sm },
   pillWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: space.xs },
   selectChip: {
-    paddingHorizontal: space.sm,
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
     paddingVertical: space.xs,
     borderRadius: radius.pill,
     borderWidth: 1,

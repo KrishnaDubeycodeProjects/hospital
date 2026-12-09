@@ -29,6 +29,7 @@ export const FamilyBottomSheet: React.FC<FamilyBottomSheetProps> = ({ dot, onClo
   return (
     <Sheet
       visible={!!dot}
+      scrollable
       onClose={onClose}
       closeLabel={tr('Close', 'बंद करा')}
       title={dot.flatUnitNumber ? `${tr('Flat', 'फ्लॅट')} ${formatTileLabel(dot)}` : `${tr('House', 'घर')} ${dot.houseNo}`}

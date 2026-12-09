@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, StatusBar, Platform, BackHandler, Modal } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  SafeAreaView,
+  StatusBar,
+  Platform,
+  BackHandler,
+  Modal,
+  KeyboardAvoidingView,
+  ScrollView,
+} from 'react-native';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LanguageProvider } from './src/context/LanguageContext';
 import { OfflineDataProvider, useOfflineData } from './src/context/OfflineDataContext';
@@ -138,8 +149,13 @@ const MainAppContent: React.FC = () => {
 
   const handleForcedPasswordSave = async () => {
     setPwdErr(null);
-    if (!curTempPwd.trim() || newPwd.length < 6) {
-      setPwdErr(tr('Enter temporary password and a new password (min 6 characters).', 'तात्पुरता पासवर्ड आणि किमान ६ अक्षरांचा नवीन पासवर्ड लिहा.'));
+    if (!curTempPwd.trim() || newPwd.length < 8) {
+      setPwdErr(
+        tr(
+          'Enter temporary password and a new password (at least 8 characters).',
+          'तात्पुरता पासवर्ड आणि किमान ८ अक्षरांचा नवीन पासवर्ड लिहा.'
+        )
+      );
       return;
     }
     if (newPwd !== confirmPwd) {
@@ -150,7 +166,7 @@ const MainAppContent: React.FC = () => {
     try {
       const res = await changePassword(curTempPwd.trim(), newPwd);
       if (!res.success) {
-        setPwdErr(res.message || tr('Could not change password.', 'पासवर्ड बदलता आला नाही.'));
+        setPwdErr(res.message || tr('Could not change password. Try again.', 'पासवर्ड बदलता आला नाही. पुन्हा प्रयत्न करा.'));
       } else {
         setCurTempPwd('');
         setNewPwd('');
@@ -336,43 +352,56 @@ const MainAppContent: React.FC = () => {
 
         {/* Forced password update on next login when a temporary password was issued */}
         <Modal visible={Boolean(mustChangePassword)} transparent animationType="fade">
-          <View style={styles.tempModalOverlay}>
-            <View style={styles.tempModalCard}>
-              <Text style={styles.tempModalTitle}>
-                {tr('Update Temporary Password', 'तात्पुरता पासवर्ड बदला')}
-              </Text>
-              <Text style={styles.tempModalSub}>
-                {tr(
-                  'Your account was reset with a temporary password. Please set your new personal password to continue.',
-                  'तुमच्या खात्यासाठी तात्पुरता पासवर्ड सेट केला आहे. पुढे जाण्यासाठी कृपया तुमचा नवीन पासवर्ड सेट करा.'
-                )}
-              </Text>
-              <Field
-                label={tr('Temporary Password', 'तात्पुरता पासवर्ड')}
-                value={curTempPwd}
-                onChangeText={setCurTempPwd}
-                secureTextEntry
-              />
-              <Field
-                label={tr('New Password (min 6 chars)', 'नवीन पासवर्ड (किमान ६ अक्षरे)')}
-                value={newPwd}
-                onChangeText={setNewPwd}
-                secureTextEntry
-              />
-              <Field
-                label={tr('Confirm New Password', 'नवीन पासवर्डची पुष्टी करा')}
-                value={confirmPwd}
-                onChangeText={setConfirmPwd}
-                secureTextEntry
-              />
-              {pwdErr ? <Text style={styles.tempModalErr}>{pwdErr}</Text> : null}
-              <Button
-                label={tr('Save New Password', 'नवीन पासवर्ड जतन करा')}
-                loading={pwdSaving}
-                onPress={handleForcedPasswordSave}
-              />
-            </View>
-          </View>
+          <KeyboardAvoidingView
+            style={styles.tempModalOverlay}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
+            <ScrollView
+              contentContainerStyle={styles.tempModalScroll}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={styles.tempModalCard}>
+                <Text style={styles.tempModalTitle}>
+                  {tr('Update Temporary Password', 'तात्पुरता पासवर्ड बदला')}
+                </Text>
+                <Text style={styles.tempModalSub}>
+                  {tr(
+                    'Your account was reset with a temporary password. Please set your new personal password (at least 8 characters) to continue.',
+                    'तुमच्या खात्यासाठी तात्पुरता पासवर्ड सेट केला आहे. पुढे जाण्यासाठी कृपया तुमचा नवीन पासवर्ड (किमान ८ अक्षरे) सेट करा.'
+                  )}
+                </Text>
+                <Field
+                  label={tr('Temporary Password', 'तात्पुरता पासवर्ड')}
+                  value={curTempPwd}
+                  onChangeText={setCurTempPwd}
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+                <Field
+                  label={tr('New Password (min 8 chars)', 'नवीन पासवर्ड (किमान ८ अक्षरे)')}
+                  value={newPwd}
+                  onChangeText={setNewPwd}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  helper={tr('Use at least 8 characters.', 'किमान ८ अक्षरे वापरा.')}
+                />
+                <Field
+                  label={tr('Confirm New Password', 'नवीन पासवर्डची पुष्टी करा')}
+                  value={confirmPwd}
+                  onChangeText={setConfirmPwd}
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+                {pwdErr ? <Text style={styles.tempModalErr}>{pwdErr}</Text> : null}
+                <Button
+                  label={tr('Save New Password', 'नवीन पासवर्ड जतन करा')}
+                  loading={pwdSaving}
+                  onPress={handleForcedPasswordSave}
+                />
+              </View>
+            </ScrollView>
+          </KeyboardAvoidingView>
         </Modal>
 
         {/* Routes native speech events to whichever mic is listening (no popup). */}
@@ -457,6 +486,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: isWeb ? 480 : undefined,
     height: '100%',
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0,
     backgroundColor: '#FFFFFF',
     shadowColor: isWeb ? '#000' : undefined,
     shadowOffset: isWeb ? { width: 0, height: 4 } : undefined,
@@ -472,6 +502,9 @@ const styles = StyleSheet.create({
   tempModalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15,23,42,0.65)',
+  },
+  tempModalScroll: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: 20,
   },

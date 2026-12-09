@@ -1,7 +1,7 @@
 /**
  * CHO sector screen. Bottom-tab view selects the content:
- *   - 'referrals' (रेफरल): sector KPIs + open referrals with approve / clinical advice.
- *   - 'workers'   (आशा):   ASHA & ANM roster + CHO onboarding (the only way workers are registered).
+ *   - 'referrals' : sector KPIs + open referrals with approve / clinical advice.
+ *   - 'workers'   : ASHA & ANM roster + CHO onboarding (the only way workers are registered).
  */
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Linking, ScrollView } from 'react-native';
@@ -410,7 +410,7 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
         </View>
       </View>
 
-      <SectionTitle label={tr('Open referrals', 'खुले रेफरल')} count={urgentTasks.length} />
+      <SectionTitle label={tr('Open referrals', 'प्रलंबित संदर्भ')} count={urgentTasks.length} />
 
       {urgentTasks.length === 0 ? (
         <EmptyState icon={CircleCheck} title={tr('No referrals', 'रेफरल नाही')} />
@@ -538,6 +538,7 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
       {/* Clinical advice */}
       <Sheet
         visible={!!adviceTask}
+        scrollable
         onClose={() => setAdviceTask(null)}
         title={adviceTask?.name}
         closeLabel={tr('Close', 'बंद करा')}
@@ -587,17 +588,17 @@ const StatusBanner: React.FC<{ type: 'success' | 'error'; message: string }> = (
 );
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   list: { gap: space.md },
   pressed: { opacity: 0.85 },
-  inline: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
 
   // KPI grid (2 × 2)
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -space.xs },
-  statCell: { width: '50%', padding: space.xs },
+  statCell: { minWidth: 140, flex: 1, padding: space.xs },
 
   // Workers
-  workerHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  workerHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
   avatar: {
     width: 44,
     height: 44,
@@ -609,7 +610,7 @@ const styles = StyleSheet.create({
   avatarAnm: { backgroundColor: color.lineSoft },
   avatarText: { fontSize: 15, fontWeight: '800', color: color.accentPressed },
   avatarTextAnm: { color: color.text },
-  statRow: { flexDirection: 'row', gap: space.md, marginTop: space.md },
+  statRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, marginTop: space.md },
   pillLeft: { flexDirection: 'row', marginTop: space.md },
 
   // Referrals
@@ -617,7 +618,7 @@ const styles = StyleSheet.create({
   reason: { marginTop: space.sm },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, marginTop: space.md },
   callChip: {
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
@@ -633,11 +634,11 @@ const styles = StyleSheet.create({
   infoAccent: { backgroundColor: color.accentSoft, borderColor: color.accentLine },
   infoLine: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
   infoLabel: { fontWeight: '700' },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginTop: space.md },
-  actions: { flexDirection: 'row', gap: space.md, marginTop: space.lg },
+  metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.md, marginTop: space.md },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, marginTop: space.lg },
 
   // Sheets
-  sheetBody: { gap: space.lg, paddingBottom: space.lg },
+  sheetBody: { gap: space.lg, paddingBottom: space.xxl },
   banner: {
     flexDirection: 'row',
     alignItems: 'flex-start',

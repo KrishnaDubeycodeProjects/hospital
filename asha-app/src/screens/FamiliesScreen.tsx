@@ -247,8 +247,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
       if (!selectedExistingBuilding.location) {
         setFormError(
           tr(
-            'Selected building has no saved GPS coordinates. Capture GPS before continuing.',
-            'निवडलेल्या इमारतीचे GPS ठिकाण नोंदवलेले नाही. पुढे जाण्यापूर्वी GPS घ्या.'
+            'Selected building has no saved location yet. Save its location before continuing.',
+            'निवडलेल्या इमारतीचे ठिकाण अजून नोंदवलेले नाही. पुढे जाण्यापूर्वी ठिकाण जतन करा.'
           )
         );
         return;
@@ -286,8 +286,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     if (!capturedBuildingGps) {
       setFormError(
         tr(
-          'Mandatory: capture GPS location for the building/cluster before adding families.',
-          'अनिवार्य: कुटुंब जोडण्यापूर्वी इमारत किंवा वस्तीचे GPS ठिकाण घेणे आवश्यक आहे.'
+          'Please save the building or cluster location before adding families.',
+          'कुटुंब जोडण्यापूर्वी इमारत किंवा वस्तीचे ठिकाण जतन करा.'
         )
       );
       return;
@@ -312,8 +312,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     if (!capturedFamilyGps) {
       setFormError(
         tr(
-          'Mandatory: capture separate GPS coordinates for this household before saving.',
-          'अनिवार्य: जतन करण्यापूर्वी या घराचे स्वतंत्र GPS ठिकाण घेणे आवश्यक आहे.'
+          'Please save this household location before saving the family.',
+          'जतन करण्यापूर्वी या घराचे ठिकाण जतन करा.'
         )
       );
       return;
@@ -326,8 +326,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         if (!capturedBuildingGps) {
           setFormError(
             tr(
-              'Building GPS coordinates are required.',
-              'इमारतीचे GPS ठिकाण आवश्यक आहे.'
+              'Building location is required.',
+              'इमारतीचे ठिकाण आवश्यक आहे.'
             )
           );
           return;
@@ -850,15 +850,18 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
 
       {/* Structured Family & Building Creation Modal */}
       <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={() => setShowAddModal(false)}>
-        <Pressable style={styles.scrim} onPress={() => setShowAddModal(false)} />
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalWrap}
+        >
+          <Pressable style={styles.scrim} onPress={() => setShowAddModal(false)} />
           <View style={styles.sheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <Text style={text.title}>
+              <Text style={[text.title, styles.sheetTitleText]}>
                 {wizardStep === 1
-                  ? tr('Step 1 · Place GPS', 'पायरी १ · ठिकाण GPS')
-                  : tr('Step 2 · Family GPS', 'पायरी २ · कुटुंब GPS')}
+                  ? tr('Step 1 · Place Location', 'पायरी १ · इमारतीचे ठिकाण')
+                  : tr('Step 2 · Family Location', 'पायरी २ · कुटुंबाचे ठिकाण')}
               </Text>
               <IconButton icon={X} label={tr('Close', 'बंद करा')} onPress={() => setShowAddModal(false)} />
             </View>
@@ -867,13 +870,13 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                 steps={[
                   {
                     key: 's1',
-                    label: tr('Place GPS', 'इमारत GPS'),
+                    label: tr('Building Location', 'इमारतीचे ठिकाण'),
                     status: wizardStep === 2 ? 'done' : 'active',
                     onPress: () => setWizardStep(1),
                   },
                   {
                     key: 's2',
-                    label: tr('Family GPS', 'कुटुंब GPS'),
+                    label: tr('Family Location', 'कुटुंबाचे ठिकाण'),
                     status: wizardStep === 2 ? 'active' : 'pending',
                   },
                 ]}
@@ -968,8 +971,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                         </View>
                         <Text style={text.caption}>
                           {tr(
-                            'Required to anchor this building/cluster for 500m discovery and field accuracy.',
-                            'इमारतीची भौगोलिक नोंद करण्यासाठी GPS ठिकाण घेणे आवश्यक आहे.'
+                            'Saved to help find nearby homes within 500 metres.',
+                            'जवळपासची ५०० मीटरमधील घरे शोधण्यासाठी हे ठिकाण उपयोगी पडते.'
                           )}
                         </Text>
                         {capturedBuildingGps ? (
@@ -1002,8 +1005,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                             )}
                             <Text style={styles.gpsBtnText}>
                               {capturedBuildingGps
-                                ? tr('Re-capture Building GPS', 'इमारत GPS पुन्हा घ्या')
-                                : tr('Capture Building GPS', 'इमारत GPS घ्या')}
+                                ? tr('Update Building Location', 'इमारतीचे ठिकाण पुन्हा घ्या')
+                                : tr('Save Building Location', 'इमारतीचे ठिकाण घ्या')}
                             </Text>
                           </TouchableOpacity>
                           {buildingGpsState?.errorCode === 'permission_denied' ||
@@ -1023,7 +1026,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                         {formatBuildingLabel(selectedExistingBuilding)} · {selectedExistingBuilding.areaName}
                       </Text>
                       <Text style={text.caption}>
-                        {tr('Building GPS:', 'इमारत GPS:')} {selectedExistingBuilding.location.latitude.toFixed(5)},{' '}
+                        {tr('Building Location:', 'इमारतीचे ठिकाण:')} {selectedExistingBuilding.location.latitude.toFixed(5)},{' '}
                         {selectedExistingBuilding.location.longitude.toFixed(5)}
                       </Text>
                     </Card>
@@ -1048,13 +1051,13 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                     <View style={styles.gpsHeader}>
                       <MapPin size={18} color={capturedFamilyGps ? '#15803D' : color.accent} />
                       <Text style={[text.label, styles.flex]}>
-                        {tr('Separate Family GPS Location (Required)', 'कुटुंबाचे स्वतंत्र GPS ठिकाण (अनिवार्य)')}
+                        {tr('Household Location (Required)', 'कुटुंबाचे स्वतंत्र ठिकाण (आवश्यक)')}
                       </Text>
                     </View>
                     <Text style={text.caption}>
                       {tr(
-                        'Captured separately from building GPS. Future family edits require being within 50m of this coordinate.',
-                        'हे ठिकाण इमारतीपेक्षा वेगळे नोंदवले जाईल. भविष्यात या घराच्या ५० मी. आतच बदल करता येतील.'
+                        'Saved for this home. Future updates require being within 50m of this home.',
+                        'हे ठिकाण या घरासाठी जतन केले जाईल. पुढील बदल घराच्या ५० मी. आत राहून करता येतील.'
                       )}
                     </Text>
                     {capturedFamilyGps ? (
@@ -1086,8 +1089,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                       )}
                       <Text style={styles.gpsBtnText}>
                         {capturedFamilyGps
-                          ? tr('Re-capture Family GPS', 'कुटुंब GPS पुन्हा घ्या')
-                          : tr('Capture Family GPS', 'कुटुंब GPS घ्या')}
+                          ? tr('Update Household Location', 'घराचे ठिकाण पुन्हा घ्या')
+                          : tr('Save Household Location', 'घराचे ठिकाण घ्या')}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -1199,16 +1202,17 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: color.canvas },
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   top: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.md, gap: space.sm, backgroundColor: color.surface, borderBottomWidth: 1, borderBottomColor: color.line },
-  modeRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  modeRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   modeBtn: {
     flex: 1,
+    minWidth: 110,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: radius.control,
     borderWidth: 1,
     borderColor: color.line,
@@ -1216,12 +1220,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   modeBtnActive: { backgroundColor: color.accent, borderColor: color.accent },
-  modeBtnText: { fontSize: 13, fontWeight: '700', color: color.ink },
+  modeBtnText: { fontSize: 13, fontWeight: '700', color: color.ink, flexShrink: 1 },
   addBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
-  crumbRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  crumbBack: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 8, backgroundColor: color.accentSoft },
+  crumbRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
+  crumbBack: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, backgroundColor: color.accentSoft },
   crumbBackText: { fontSize: 12, fontWeight: '700', color: color.accent },
-  crumbPath: { flex: 1, fontSize: 12, fontWeight: '600', color: color.muted },
+  crumbPath: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '600', color: color.muted },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1234,7 +1238,7 @@ const styles = StyleSheet.create({
     paddingRight: 4,
     minHeight: 46,
   },
-  searchInput: { flex: 1, fontSize: 15, color: color.ink },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 15, color: color.ink },
   listPad: { padding: space.lg, gap: space.md, paddingBottom: 110 },
   hierCard: {
     flexDirection: 'row',
@@ -1252,29 +1256,31 @@ const styles = StyleSheet.create({
   houseNo: { width: 52, height: 52, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   houseNoDisplay: { fontSize: 19, fontWeight: '800' },
   houseNoCompact: { fontSize: 13, fontWeight: '800' },
-  familyText: { flex: 1, gap: 3 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  familyText: { flex: 1, minWidth: 0, gap: 3 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 },
   memberChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: space.md, paddingBottom: space.md },
-  memberChip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: color.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  memberChip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, borderWidth: 1, borderColor: color.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   memberChipText: { fontSize: 13, fontWeight: '600', color: color.ink },
   matchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: space.md, paddingVertical: 10, borderTopWidth: 1, borderTopColor: color.line, backgroundColor: color.canvas },
+  modalWrap: { flex: 1, justifyContent: 'flex-end' },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15,23,42,0.45)' },
   sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '90%', marginTop: 'auto' },
   sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: color.line, alignSelf: 'center', marginTop: 10 },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.lg, paddingVertical: space.md, borderBottomWidth: 1, borderBottomColor: color.line },
-  form: { padding: space.lg, gap: space.md, paddingBottom: 36 },
-  twoCol: { flexDirection: 'row', gap: space.sm, alignItems: 'center' },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.md, borderBottomWidth: 1, borderBottomColor: color.line },
+  sheetTitleText: { flex: 1, minWidth: 0 },
+  form: { padding: space.lg, gap: space.md, paddingBottom: 64 },
+  twoCol: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, alignItems: 'center' },
   gpsBox: { borderWidth: 1, borderColor: color.line, borderRadius: radius.control, padding: 12, backgroundColor: color.canvas, gap: 8 },
   gpsHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   gpsCaptured: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#DCFCE7', padding: 8, borderRadius: 8 },
-  gpsOkText: { fontSize: 12, fontWeight: '700', color: '#166534' },
+  gpsOkText: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '700', color: '#166534' },
   gpsErr: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEE2E2', padding: 8, borderRadius: 8 },
-  gpsErrText: { flex: 1, fontSize: 12, color: '#991B1B' },
-  gpsBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: color.accent, borderRadius: 8, paddingVertical: 10, paddingHorizontal: 12, minHeight: 42 },
-  gpsBtnText: { fontSize: 13, fontWeight: '700', color: color.white },
-  settingsBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: color.line, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: color.surface },
+  gpsErrText: { flex: 1, minWidth: 0, fontSize: 12, color: '#991B1B' },
+  gpsBtn: { flex: 1, minWidth: 150, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: color.accent, borderRadius: 8, paddingVertical: 10, paddingHorizontal: 12, minHeight: 44 },
+  gpsBtnText: { fontSize: 13, fontWeight: '700', color: color.white, flexShrink: 1 },
+  settingsBtn: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: color.line, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: color.surface },
   settingsText: { fontSize: 12, fontWeight: '700', color: color.ink },
-  bldgPickChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface },
+  bldgPickChip: { minHeight: 38, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface },
   bldgPickChipOn: { backgroundColor: color.accent, borderColor: color.accent },
   bldgPickText: { fontSize: 12, fontWeight: '700', color: color.ink },
 });

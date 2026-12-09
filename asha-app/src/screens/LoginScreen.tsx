@@ -118,7 +118,7 @@ export const LoginScreen: React.FC = () => {
       : require('../../assets/aarogya_flow_icon_transparent_hd.png');
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.flex}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         {/* Language Selection (English & Marathi only) */}
         <View style={styles.langRow} accessibilityRole="tablist">
@@ -264,64 +264,75 @@ export const LoginScreen: React.FC = () => {
 
       {/* Forgot Password Modal */}
       <Modal visible={forgotOpen} transparent animationType="slide" onRequestClose={() => setForgotOpen(false)}>
-        <Pressable style={styles.scrim} onPress={() => setForgotOpen(false)} />
-        <View style={styles.sheet}>
-          <View style={styles.sheetHead}>
-            <View style={styles.sheetTitleRow}>
-              <IconBadge icon={KeyRound} tone="accent" size="sm" />
-              <Text style={text.heading}>{tr('Password Recovery', 'पासवर्ड पुनर्प्राप्ती')}</Text>
-            </View>
-            <IconButton icon={X} label={tr('Close', 'बंद करा')} onPress={() => setForgotOpen(false)} />
-          </View>
-          <Text style={[text.body, { color: color.muted, marginBottom: space.md }]}>
-            {tr(
-              'Submit a reset request for your Worker ID. Your CHO or administrator will issue a temporary password that you must change on your next login.',
-              'तुमच्या कार्यकर्ता आयडीसाठी रीसेट विनंती पाठवा. तुमचे सीएचओ किंवा प्रशासक तात्पुरता पासवर्ड देतील, जो तुम्हाला पुढील लॉगिनवेळी बदलावा लागेल.'
-            )}
-          </Text>
-
-          {forgotStatus ? (
-            <View
-              style={[
-                styles.status,
-                forgotStatus.type === 'error' ? styles.statusError : styles.statusOk,
-              ]}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalWrap}
+        >
+          <Pressable style={styles.scrim} onPress={() => setForgotOpen(false)} />
+          <View style={styles.sheet}>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.sheetScroll}
             >
-              <Text
-                style={[
-                  text.body,
-                  styles.flex,
-                  { color: forgotStatus.type === 'error' ? color.redText : color.greenText },
-                ]}
-              >
-                {forgotStatus.text}
+              <View style={styles.sheetHead}>
+                <View style={styles.sheetTitleRow}>
+                  <IconBadge icon={KeyRound} tone="accent" size="sm" />
+                  <Text style={[text.heading, styles.sheetTitleText]}>{tr('Password Recovery', 'पासवर्ड पुनर्प्राप्ती')}</Text>
+                </View>
+                <IconButton icon={X} label={tr('Close', 'बंद करा')} onPress={() => setForgotOpen(false)} />
+              </View>
+              <Text style={[text.body, { color: color.muted, marginBottom: space.md }]}>
+                {tr(
+                  'Submit a reset request for your Worker ID. Your CHO or administrator will issue a temporary password that you must change on your next login.',
+                  'तुमच्या कार्यकर्ता आयडीसाठी रीसेट विनंती पाठवा. तुमचे सीएचओ किंवा प्रशासक तात्पुरता पासवर्ड देतील, जो तुम्हाला पुढील लॉगिनवेळी बदलावा लागेल.'
+                )}
               </Text>
-            </View>
-          ) : null}
 
-          <View style={styles.gap}>
-            <Field
-              label={tr('ASHA Worker ID', 'आशा कार्यकर्ता आयडी')}
-              value={forgotWorkerId}
-              onChangeText={(v) => setForgotWorkerId(v.toUpperCase())}
-              autoCapitalize="characters"
-              placeholder="ASHA-3210"
-              right={<Lock size={18} color={color.faint} strokeWidth={2} />}
-            />
-            <Field
-              label={tr('Note for supervisor (optional)', 'पर्यवेक्षकांसाठी टीप (ऐच्छिक)')}
-              value={forgotReason}
-              onChangeText={setForgotReason}
-              placeholder={tr('e.g. Forgot password / new phone', 'उदा. पासवर्ड विसरले / नवीन फोन')}
-            />
-            <Button
-              label={tr('Request Reset', 'रीसेट विनंती पाठवा')}
-              icon={KeyRound}
-              loading={forgotLoading}
-              onPress={handleForgotSubmit}
-            />
+              {forgotStatus ? (
+                <View
+                  style={[
+                    styles.status,
+                    forgotStatus.type === 'error' ? styles.statusError : styles.statusOk,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      text.body,
+                      styles.flex,
+                      { color: forgotStatus.type === 'error' ? color.redText : color.greenText },
+                    ]}
+                  >
+                    {forgotStatus.text}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.gap}>
+                <Field
+                  label={tr('ASHA Worker ID', 'आशा कार्यकर्ता आयडी')}
+                  value={forgotWorkerId}
+                  onChangeText={(v) => setForgotWorkerId(v.toUpperCase())}
+                  autoCapitalize="characters"
+                  placeholder="ASHA-3210"
+                  right={<Lock size={18} color={color.faint} strokeWidth={2} />}
+                />
+                <Field
+                  label={tr('Note for supervisor (optional)', 'पर्यवेक्षकांसाठी टीप (ऐच्छिक)')}
+                  value={forgotReason}
+                  onChangeText={setForgotReason}
+                  placeholder={tr('e.g. Forgot password / new phone', 'उदा. पासवर्ड विसरले / नवीन फोन')}
+                />
+                <Button
+                  label={tr('Request Reset', 'रीसेट विनंती पाठवा')}
+                  icon={KeyRound}
+                  loading={forgotLoading}
+                  onPress={handleForgotSubmit}
+                />
+              </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </KeyboardAvoidingView>
   );
@@ -367,7 +378,7 @@ const styles = StyleSheet.create({
   },
   statusError: { backgroundColor: color.redSoft, borderColor: color.redLine },
   statusOk: { backgroundColor: color.greenSoft, borderColor: color.greenLine },
-  eyeBtn: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  eyeBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   optionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -378,19 +389,24 @@ const styles = StyleSheet.create({
   rememberWrap: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 44 },
   forgotLink: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   footnote: { ...text.caption, textAlign: 'center' },
+  modalWrap: { flex: 1, justifyContent: 'flex-end' },
   scrim: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
   sheet: {
     backgroundColor: color.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    padding: space.lg,
-    paddingBottom: space.xxl,
+    maxHeight: '90%',
+    paddingHorizontal: space.lg,
+    paddingTop: space.lg,
   },
+  sheetScroll: { paddingBottom: space.xxl },
   sheetHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: space.sm,
     marginBottom: space.sm,
   },
-  sheetTitleRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  sheetTitleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  sheetTitleText: { flex: 1, minWidth: 0 },
 });
