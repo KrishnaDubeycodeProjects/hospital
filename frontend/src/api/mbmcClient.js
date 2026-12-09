@@ -1,0 +1,127 @@
+import { client, getToken, setToken, isExpired } from './client';
+
+const MBMC_TOKEN_KEY = 'mbmc_token';
+
+export function getMbmcToken() {
+  const mbmc = localStorage.getItem(MBMC_TOKEN_KEY);
+  if (mbmc && !isExpired(mbmc)) return mbmc;
+  const admin = getToken('ADMIN');
+  if (admin && !isExpired(admin)) return admin;
+  const cho = getToken('CHO');
+  if (cho && !isExpired(cho)) return cho;
+  const anm = getToken('ANM');
+  if (anm && !isExpired(anm)) return anm;
+  return null;
+}
+
+export function setMbmcToken(token) {
+  if (token) localStorage.setItem(MBMC_TOKEN_KEY, token);
+  else localStorage.removeItem(MBMC_TOKEN_KEY);
+}
+
+export function clearMbmcSession() {
+  localStorage.removeItem(MBMC_TOKEN_KEY);
+  setToken('CHO', null);
+  setToken('ANM', null);
+}
+
+function mbmcAuth() {
+  const t = getMbmcToken();
+  return t ? { headers: { Authorization: `Bearer ${t}` } } : {};
+}
+
+async function call(promise) {
+  try {
+    const res = await promise;
+    return res.data;
+  } catch (e) {
+    if (e.response?.data) {
+      const d = e.response.data;
+      throw new Error(d.message || d.error || 'Request failed');
+    }
+    throw e;
+  }
+}
+
+const get = (url, params) => call(client.get(url, { ...mbmcAuth(), params }));
+const post = (url, data, params) => call(client.post(url, data, { ...mbmcAuth(), params }));
+const patch = (url, data) => call(client.patch(url, data, mbmcAuth()));
+const put = (url, data) => call(client.put(url, data, mbmcAuth()));
+
+export const mbmcApi = {
+  // Auth
+  login: (username, password) => call(client.post('/api/mbmc/auth/login', { username, password })),
+  me: () => get('/api/mbmc/auth/me'),
+
+  // Overview
+  overview: (facilityId) => get('/api/mbmc/overview', facilityId ? { facilityId } : undefined),
+
+  // Organisation
+  orgTree: () => get('/api/mbmc/org/tree'),
+  createOrgUnit: (body) => post('/api/mbmc/org/units', body),
+  createFacility: (body) => post('/api/mbmc/org/facilities', body),
+  toggleFacilityStatus: (id, status, reason) => patch(`/api/mbmc/org/facilities/${id}/status`, { status, reason }),
+  createServiceArea: (body) => post('/api/mbmc/org/service-areas', body),
+
+  // Users & Roles
+  listRoles: () => get('/api/mbmc/users/roles'),
+  listUsers: (params) => get('/api/mbmc/users', params),
+  createUser: (body) => post('/api/mbmc/users', body),
+  updateUser: (id, body) => patch(`/api/mbmc/users/${id}`, body),
+
+  // ASHAs
+  listAshas: (params) => get('/api/mbmc/ashas', params),
+  ashaProfile: (phone) => get(`/api/mbmc/ashas/${encodeURIComponent(phone)}/profile`),
+  createAsha: (body) => post('/api/mbmc/ashas', body),
+  updateAsha: (phone, body) => patch(`/api/mbmc/ashas/${encodeURIComponent(phone)}`, body),
+
+  // Households & Beneficiaries
+  listHouseholds: (params) => get('/api/mbmc/households', params),
+  householdHierarchy: (facilityId) => get('/api/mbmc/households/hierarchy', facilityId ? { facilityId } : undefined),
+  createHousehold: (body) => post('/api/mbmc/households', body),
+  listBeneficiaries: (params) => get('/api/mbmc/beneficiaries', params),
+  beneficiaryDetail: (id) => get(`/api/mbmc/beneficiaries/${id}`),
+  duplicateCandidates: () => get('/api/mbmc/beneficiaries/duplicates'),
+  resolveDuplicate: (body) => post('/api/mbmc/beneficiaries/duplicates/resolve', body),
+
+  // Assignments & Visits
+  listAssignments: (params) => get('/api/mbmc/assignments', params),
+  assignmentHistory: (id) => get(`/api/mbmc/assignments/${id}/history`),
+  createAssignment: (body) => post('/api/mbmc/assignments', body),
+  publishAssignment: (id) => post(`/api/mbmc/assignments/${id}/publish`, {}),
+  cancelAssignment: (id, reason) => post(`/api/mbmc/assignments/${id}/cancel`, { reason }),
+  reassignAssignment: (id, body) => post(`/api/mbmc/assignments/${id}/reassign`, body),
+  listVisits: (params) => get('/api/mbmc/visits', params),
+  reviewVisit: (id, decision, reason) => post(`/api/mbmc/visits/${id}/review`, { decision, reason }),
+
+  // Programmes
+  mchWorkspace: (facilityId) => get('/api/mbmc/programmes/mch', facilityId ? { facilityId } : undefined),
+  updateMchRiskFlag: (body) => post('/api/mbmc/programmes/mch/risk-flag', body),
+  immunisationQueue: (facilityId) => get('/api/mbmc/programmes/immunisation', facilityId ? { facilityId } : undefined),
+  updateImmunisationStatus: (memberId, body) => post(`/api/mbmc/programmes/immunisation/${memberId}/status`, body),
+  ncdQueue: (facilityId) => get('/api/mbmc/programmes/ncd', facilityId ? { facilityId } : undefined),
+  tbReferrals: (facilityId) => get('/api/mbmc/programmes/tb', facilityId ? { facilityId } : undefined),
+  vectorSurveillance: (facilityId) => get('/api/mbmc/programmes/vector', facilityId ? { facilityId } : undefined),
+  recordVectorInspection: (body) => post('/api/mbmc/programmes/vector', body),
+  listOutreachCamps: (facilityId) => get('/api/mbmc/programmes/outreach', facilityId ? { facilityId } : undefined),
+  createOutreachCamp: (body) => post('/api/mbmc/programmes/outreach', body),
+  updateOutreachCamp: (id, body) => patch(`/api/mbmc/programmes/outreach/${id}`, body),
+
+  // Incentives & Inventory
+  listRates: (activeOnly) => get('/api/mbmc/incentives/rates', activeOnly ? { activeOnly: true } : undefined),
+  createRateVersion: (body) => post('/api/mbmc/incentives/rates', body),
+  listClaims: (params) => get('/api/mbmc/incentives/claims', params),
+  claimDetail: (id) => get(`/api/mbmc/incentives/claims/${id}`),
+  calculateClaim: (body) => post('/api/mbmc/incentives/claims/calculate', body),
+  transitionClaim: (id, status, reason, paidReference) =>
+    post(`/api/mbmc/incentives/claims/${id}/transition`, { status, reason, paidReference }),
+  inventoryOverview: (facilityId) => get('/api/mbmc/inventory', facilityId ? { facilityId } : undefined),
+  postInventoryTx: (body) => post('/api/mbmc/inventory/transactions', body),
+
+  // Reports, Audit & Settings
+  report: (reportKey, facilityId) => get(`/api/mbmc/reports/${reportKey}`, facilityId ? { facilityId } : undefined),
+  exportReport: (reportKey, facilityId) => post(`/api/mbmc/reports/${reportKey}/export`, {}, facilityId ? { facilityId } : undefined),
+  auditLogs: (params) => get('/api/mbmc/audit', params),
+  settings: () => get('/api/mbmc/settings'),
+  updateSetting: (key, valueJson, reason) => put(`/api/mbmc/settings/${encodeURIComponent(key)}`, { valueJson, reason }),
+};

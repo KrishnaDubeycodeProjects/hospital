@@ -332,6 +332,21 @@ export function formatSyncFailureReason(code?: string, tr: Tr = defaultTr): stri
       return tr('Record belongs to another worker', 'ही नोंद दुसऱ्या कार्यकर्त्याची आहे');
     case 'SESSION_EXPIRED':
       return tr('Session expired — log in again', 'सत्र संपले — पुन्हा लॉगिन करा');
+    case 'LOCATION_OUT_OF_RANGE':
+      return tr(
+        'Submitted location is outside the 50m family boundary',
+        'नोंदवलेले ठिकाण कुटुंबाच्या ५० मीटर मर्यादेबाहेर आहे'
+      );
+    case 'LOCATION_EVIDENCE_MISSING':
+      return tr(
+        'Verified GPS location evidence is required for family updates',
+        'कुटुंब नोंदीतील बदलांसाठी GPS ठिकाण पुरावा आवश्यक आहे'
+      );
+    case 'LOCATION_ACCURACY_POOR':
+      return tr(
+        'GPS accuracy was too low — capture location outdoors and retry',
+        'GPS अचूकता खूप कमी होती — मोकळ्या जागेत ठिकाण घेऊन पुन्हा प्रयत्न करा'
+      );
     case 'INVALID_DATA':
     case 'INVALID_VISIT_STATUS':
     case 'MISSING_HEAD_NAME':

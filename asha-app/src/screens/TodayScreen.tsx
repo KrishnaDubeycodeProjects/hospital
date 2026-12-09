@@ -1,47 +1,54 @@
 /**
- * आज (Today) — the ASHA's single prioritised work list.
- * Merges the old Home due-lists, follow-ups and the village house grid (सूची ↔ ग्रिड toggle).
- * Every row is computed from recorded data only; nothing is invented.
+ * My Priorities (माझी प्राधान्ये) — Visual-first, ultra-scannable ASHA home screen.
+ *
+ * - Stacked ratio bar + clickable numeric KPI strip (Urgent | Due | Routine)
+ * - Clean priority cards (80% visual / 20% essential text) with SpeakButton
+ * - Optional House Grid & Building drill-down view
  */
 import React, { useMemo, useState } from 'react';
-import { BroadcastInbox } from '../components/BroadcastInbox';
-import { Broadcast } from '../api/broadcastApi';
-import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
-import { BuildingDrillDown } from '../components/BuildingDrillDown';
-import { buildAllottedBuildings, deduplicateTasks } from '../services/taskDeduplication';
-import { View, Text, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   AlertTriangle,
   Baby,
+  Building2,
+  CalendarClock,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
   HeartPulse,
-  Home,
   LayoutGrid,
   List,
   Route,
   Syringe,
-  CircleCheck,
-  type LucideIcon,
 } from 'lucide-react-native';
-import { useOfflineData } from '../context/OfflineDataContext';
-import { FamilyMember, FamilyUnit } from '../types/storage';
+import { Broadcast } from '../api/broadcastApi';
+import { BroadcastInbox } from '../components/BroadcastInbox';
+import { BuildingDrillDown } from '../components/BuildingDrillDown';
 import { DotGrid, HouseholdDot } from '../components/DotGrid';
-import { formatLocationBreadcrumb } from '../services/locationHeatmap';
-import { calculatePregnancyMetrics } from '../services/maternalMath';
+import { SpeakButton } from '../components/SpeakButton';
+import { MetricStrip, StackedBarChart } from '../components/VisualCharts';
+import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
+import { useLanguage } from '../context/LanguageContext';
+import { useOfflineData } from '../context/OfflineDataContext';
 import {
-  Screen,
-  Card,
-  Stat,
-  ListRow,
-  StatusPill,
-  Segmented,
-  Chips,
-  SectionTitle,
+  computeMyPriorities,
+  HealthcarePriorityLevel,
+  PriorityProgramme,
+  PriorityWorkItem,
+} from '../services/clinicalPriority';
+import { buildAllottedBuildings } from '../services/taskDeduplication';
+import { FamilyMember } from '../types/storage';
+import {
   EmptyState,
+  Screen,
+  Segmented,
   SkeletonRows,
+  StatusPill,
   Tone,
   color,
+  radius,
   space,
-  text,
+  tabularNum,
   useTr,
 } from '../ui';
 
@@ -51,339 +58,348 @@ interface TodayScreenProps {
   onOpenFollowUps: () => void;
 }
 
-type TaskKind = 'referral' | 'pregnancy' | 'vaccine' | 'visit';
-interface Task {
-  id: string;
-  patientId?: string;
-  taskType: string;
-  kind: TaskKind;
-  tone: Tone;
-  icon: LucideIcon;
-  title: string;
-  subtitle: string;
-  pill: string;
-  rank: number; // lower = more urgent
-  onPress: () => void;
-}
+type PrioFilter = 'all' | 'Urgent' | 'Due' | 'Routine';
 
-const DAY = 86400000;
-
-export const TodayScreen: React.FC<TodayScreenProps> = ({ onOpenFamily, onOpenMember, onOpenFollowUps }) => {
+export const TodayScreen: React.FC<TodayScreenProps> = ({
+  onOpenFamily,
+  onOpenMember,
+  onOpenFollowUps,
+}) => {
   const tr = useTr();
-  const { families, members, followUps, childVaccinations, visitLogs, isLoading, lastSyncResult } = useOfflineData();
-  const [mode, setMode] = useState<'list' | 'grid'>('list');
-  const [filter, setFilter] = useState<'all' | 'red' | 'amber'>('all');
-  const [selectedDot, setSelectedDot] = useState<number | undefined>();
-  const [inboxRows, setInboxRows] = useState<Broadcast[]>([]);
+  const { language } = useLanguage();
+  const {
+    families,
+    members,
+    followUps,
+    childVaccinations,
+    visitLogs,
+    isLoading,
+  } = useOfflineData();
+
+  const [view, setView] = useState<'priorities' | 'grid'>('priorities');
+  const [prioFilter, setPrioFilter] = useState<PrioFilter>('all');
+  const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
 
-  const familyById = useMemo(() => new Map(families.map((f) => [f.id, f])), [families]);
-  const houseOf = (f?: FamilyUnit) => (f ? Number(f.houseNumber) || f.sequentialNumber : 0);
-  const locationOf = (f?: FamilyUnit) =>
-    f
-      ? formatLocationBreadcrumb(
-          {
-            buildingName: f.buildingName,
-            wing: f.wing,
-            floor: f.floor,
-            flatUnitNumber: f.flatUnitNumber,
-            houseNo: houseOf(f),
-            villageName: f.villageName,
-          },
-          {
-            wingPrefix: tr('Wing', 'विंग'),
-            floorPrefix: tr('Floor', 'मजला'),
-            flatPrefix: tr('Flat', 'फ्लॅट'),
-            housePrefix: tr('House', 'घर'),
-          }
-        )
-      : null;
-
-  const allottedBuildings = useMemo(
-    () => buildAllottedBuildings(families, members, visitLogs, inboxRows),
-    [families, members, visitLogs, inboxRows]
+  const priorities = useMemo(
+    () => computeMyPriorities({ families, members, followUps, childVaccinations, visitLogs }),
+    [families, members, followUps, childVaccinations, visitLogs]
   );
 
-  const tasks = useMemo<Task[]>(() => {
-    const out: Task[] = [];
-    const now = Date.now();
+  const counts = useMemo(
+    () => ({
+      urgent: priorities.filter((p) => p.priorityLevel === 'Urgent').length,
+      due: priorities.filter((p) => p.priorityLevel === 'Due').length,
+      routine: priorities.filter((p) => p.priorityLevel === 'Routine').length,
+    }),
+    [priorities]
+  );
 
-    // 1. Referrals & follow-ups
-    for (const t of followUps) {
-      if (t.isCompleted) continue;
-      const missed = /missed/i.test(t.taskType) || (t.sourceReferralId != null && !t.referredToCho);
-      const validated = t.choStatus === 'APPROVED_CHO';
-      const fam = familyById.get(t.familyUnitId);
-      out.push({
-        id: `fu-${t.id}`,
-        patientId: t.familyMemberId || t.familyUnitId,
-        taskType: t.taskType || t.referralReason || 'referral',
-        kind: 'referral',
-        tone: validated ? 'green' : missed ? 'red' : 'amber',
-        icon: validated ? CircleCheck : Route,
-        title: t.name || tr('Beneficiaries', 'लाभार्थी'),
-        subtitle: [t.referralReason, fam ? `${tr('House', 'घर')} ${houseOf(fam)}` : null].filter(Boolean).join(' • '),
-        pill: validated ? tr('Verified', 'पडताळले') : missed ? tr('Missed referral', 'चुकलेला संदर्भ') : tr('Referrals', 'संदर्भ'),
-        rank: validated ? 40 : missed ? 0 : 20,
-        onPress: onOpenFollowUps,
-      });
-    }
-
-    // 2. Pregnancies (dynamic month, EDD & HRP metrics — zero hardcoded estimates)
-    for (const m of members) {
-      if (!m.isPregnant) continue;
-      const fam = familyById.get(m.familyUnitId);
-      const pm = calculatePregnancyMetrics({
-        lmpDate: m.lmpDate,
-        expectedDeliveryDate: m.expectedDeliveryDate,
-        isHrp: m.isHrp,
-        hb: m.pregnancyCare?.hb,
-        bp: m.pregnancyCare?.bp,
-        age: m.age,
-      });
-      const daysToEdd = pm.daysToEdd;
-      const deliverySoon = pm.isDeliveryNear;
-      const high = pm.isHighRisk;
-      out.push({
-        id: `pw-${m.id}`,
-        patientId: m.id,
-        taskType: 'anc',
-        kind: 'pregnancy',
-        tone: high || deliverySoon ? 'red' : 'amber',
-        icon: high ? AlertTriangle : HeartPulse,
-        title: m.name,
-        subtitle: [
-          fam ? `${tr('House', 'घर')} ${houseOf(fam)}` : null,
-          pm.pregnancyMonth != null ? `${tr('Month', 'महिना')} ${pm.pregnancyMonth}/9` : null,
-          daysToEdd != null ? (daysToEdd >= 0 ? `${daysToEdd} ${tr('days to delivery', 'दिवसांत प्रसूती')}` : tr('Delivery date passed', 'प्रसूती तारीख उलटली')) : null,
-        ]
-          .filter(Boolean)
-          .join(' • '),
-        pill: high ? tr('High risk', 'उच्च जोखीम') : deliverySoon ? tr('Delivery near', 'प्रसूती जवळ') : tr('ANC due', 'ANC देय'),
-        rank: high ? 1 : deliverySoon ? 2 : 25,
-        onPress: () => onOpenMember(m, houseOf(fam), fam?.headName || ''),
-      });
-    }
-
-    // 3. Child vaccines due
-    for (const v of childVaccinations) {
-      const due = Object.values(v.vaccines || {}).filter((s) => s === 'Due').length;
-      if (due === 0) continue;
-      const fam = familyById.get(v.familyUnitId);
-      const child = members.find((m) => m.id === v.childMemberId);
-      out.push({
-        id: `vx-${v.id}`,
-        patientId: v.childMemberId || v.familyUnitId,
-        taskType: 'vaccine',
-        kind: 'vaccine',
-        tone: 'amber',
-        icon: Syringe,
-        title: v.childName || child?.name || tr('Infant', 'बाळ'),
-        subtitle: [fam ? `${tr('House', 'घर')} ${houseOf(fam)}` : null, `${due} ${tr('Vaccines due', 'लसी देय')}`].filter(Boolean).join(' • '),
-        pill: tr('Vaccine due', 'लस देय'),
-        rank: 30,
-        onPress: () => (child ? onOpenMember(child, houseOf(fam), fam?.headName || '') : fam && onOpenFamily(houseOf(fam), fam.headName)),
-      });
-    }
-
-    // 4. Household visits due (7-day = urgent, 15-day = due)
-    for (const f of families) {
-      if (f.status !== '7days' && f.status !== '15days') continue;
-      const urgent = f.status === '7days';
-      out.push({
-        id: `hv-${f.id}`,
-        patientId: f.id,
-        taskType: 'household_visit',
-        kind: 'visit',
-        tone: urgent ? 'red' : 'amber',
-        icon: Home,
-        title: `${tr('House', 'घर')} ${houseOf(f)} • ${f.headName}`,
-        subtitle: [locationOf(f), urgent ? tr('7-day visit', '7 दिवस भेट') : tr('15-day visit', '15 दिवस भेट')]
-          .filter(Boolean)
-          .join(' • '),
-        pill: urgent ? tr('Visit needed', 'भेट आवश्यक') : tr('Visit due', 'भेट देय'),
-        rank: urgent ? 5 : 35,
-        onPress: () => onOpenFamily(houseOf(f), f.headName),
-      });
-    }
-
-    return deduplicateTasks(out).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
-  }, [families, members, followUps, childVaccinations, familyById, tr, onOpenFamily, onOpenMember, onOpenFollowUps]);
-
-  const redCount = tasks.filter((t) => t.tone === 'red').length;
-  const amberCount = tasks.filter((t) => t.tone === 'amber').length;
-  const doneCount = families.filter((f) => f.status === 'visited').length;
-  const visible = tasks.filter((t) => filter === 'all' || t.tone === filter);
+  const visiblePriorities = useMemo(() => {
+    if (prioFilter === 'all') return priorities;
+    return priorities.filter((p) => p.priorityLevel === prioFilter);
+  }, [priorities, prioFilter]);
 
   const dots: HouseholdDot[] = useMemo(
     () =>
-      families
-        .map((f) => ({ f, house: houseOf(f) }))
-        .filter(({ house }) => house >= 1)
-        .sort((a, b) => a.house - b.house)
-        .map(({ f, house }) => {
-          const fm = members.filter((m) => m.familyUnitId === f.id);
-          return {
-            id: f.sequentialNumber,
-            houseNo: house,
-            familyName: f.headName,
-            totalMembers: fm.length || f.totalMembers,
-            lastVisited: f.lastVisitedAt || '—',
-            nextVisit: f.nextVisitDate,
-            status: f.status,
-            sectionData: { pregnancy: f.hasPregnancy, disease: f.hasDisease, child: f.hasChild },
-            familyUnitId: f.id,
-            primaryPhone: f.primaryPhone || '',
-            villageName: f.villageName || '',
-            buildingName: f.buildingName,
-            wing: f.wing,
-            floor: f.floor,
-            flatUnitNumber: f.flatUnitNumber,
-            toiletType: f.toiletType,
-            waterSource: f.waterSource,
-            bplCard: f.bplCard,
-            rationCardType: f.rationCardType,
-            membersList: fm.map((m) => ({
-              id: m.id,
-              name: m.name,
-              age: m.age,
-              gender: m.gender,
-              isPregnant: m.isPregnant,
-              isChild: Boolean(m.isChild || (m.age != null && m.age <= 5)),
-              hasDisease: m.hasChronicCondition || m.isNcdPatient,
-              condition: m.isPregnant
-                ? tr('Pregnant', 'गरोदर')
-                : m.isChild
-                ? tr('Infant', 'बाळ')
-                : m.chronicConditionType || tr('Normal', 'सामान्य'),
-            })),
-          } as HouseholdDot;
-        }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [families, members, tr]
+      families.map((f, idx) => ({
+        id: idx + 1,
+        houseNo: Number(f.houseNumber) || f.sequentialNumber,
+        familyName: f.headName,
+        totalMembers: f.totalMembers || 0,
+        lastVisited: f.lastVisitedAt || '',
+        nextVisit: f.nextVisitDate || '',
+        buildingName: f.buildingName,
+        wing: f.wing,
+        floor: f.floor,
+        flatUnitNumber: f.flatUnitNumber,
+        villageName: f.areaName || f.villageName,
+        familyUnitId: f.id,
+        status:
+          f.status === 'visited'
+            ? 'visited'
+            : f.status === '7days'
+            ? '7days'
+            : f.status === '15days'
+            ? '15days'
+            : f.status === '30days'
+            ? '30days'
+            : 'noData',
+      })),
+    [families]
   );
 
+  const buildingsList = useMemo(
+    () => buildAllottedBuildings(families, members, visitLogs, broadcasts),
+    [families, members, visitLogs, broadcasts]
+  );
+
+  const openPriorityTarget = (item: PriorityWorkItem) => {
+    const fam = families.find((f) => f.id === item.familyUnitId);
+    const houseNo = fam ? Number(fam.houseNumber) || fam.sequentialNumber : Number(item.houseNumber) || 1;
+    const famName = fam?.headName || item.familyHeadName;
+
+    if (item.openTarget === 'followup') {
+      onOpenFollowUps();
+      return;
+    }
+    if (item.memberId && (item.openTarget === 'childVax' || item.openTarget === 'pregnancy')) {
+      const m = members.find((x) => x.id === item.memberId);
+      if (m) {
+        onOpenMember(m, houseNo, famName);
+        return;
+      }
+    }
+    onOpenFamily(houseNo, famName);
+  };
+
+  const priorityMeta = (level: HealthcarePriorityLevel): { tone: Tone; icon: any; label: string } => {
+    if (level === 'Urgent') return { tone: 'red', icon: AlertTriangle, label: tr('Urgent', 'तातडीचे') };
+    if (level === 'Due') return { tone: 'amber', icon: CalendarClock, label: tr('Due', 'देय') };
+    return { tone: 'neutral', icon: Clock, label: tr('Routine', 'नियमित') };
+  };
+
+  const programmeLabel = (prog: PriorityProgramme) => {
+    switch (prog) {
+      case 'Pregnancy Care':
+        return { icon: Baby, label: tr('Pregnancy', 'गरोदर') };
+      case 'Postnatal Care':
+        return { icon: Baby, label: tr('Postnatal', 'प्रसूतीपश्चात') };
+      case 'Child Immunisation':
+        return { icon: Syringe, label: tr('Vaccine', 'लसीकरण') };
+      case 'Referral Follow-up':
+        return { icon: Route, label: tr('Referral', 'संदर्भ') };
+      case 'Chronic / NCD':
+        return { icon: HeartPulse, label: tr('NCD', 'दीर्घकालीन') };
+      default:
+        return { icon: Building2, label: tr('Visit', 'भेट') };
+    }
+  };
+
+  const assignmentLabel = (st: PriorityWorkItem['assignmentStatus']) => {
+    switch (st) {
+      case 'Completed':
+        return tr('Done', 'पूर्ण');
+      case 'Approved by CHO':
+        return tr('Verified', 'प्रमाणित');
+      case 'Referral Open':
+        return tr('Open', 'खुला');
+      default:
+        return tr('Pending', 'बाकी');
+    }
+  };
+
   return (
-    <Screen>
-      {/* NHM / CHO initiatives & work messages (refreshed after every sync) */}
-      <BroadcastInbox refreshKey={lastSyncResult} onLoaded={setInboxRows} />
-
-      {/* Summary: three numbers, colour = meaning */}
-      <Card>
-        <View style={styles.statsRow}>
-          <Stat value={redCount} label={tr('High risk', 'उच्च जोखीम')} tone="red" onPress={() => { setMode('list'); setFilter('red'); }} />
-          <View style={styles.vr} />
-          <Stat value={amberCount} label={tr('Tasks due', 'देय कामे')} tone="amber" onPress={() => { setMode('list'); setFilter('amber'); }} />
-          <View style={styles.vr} />
-          <Stat value={doneCount} label={tr('Visit done', 'भेट पूर्ण')} tone="green" />
-        </View>
-      </Card>
-
-      <Segmented
-        value={mode}
-        onChange={setMode}
-        options={[
-          { key: 'list', label: tr('Tasks', 'कामे'), icon: List },
-          { key: 'grid', label: tr('Houses', 'घरे'), icon: LayoutGrid },
-        ]}
-      />
-
-      {mode === 'grid' ? (
-        families.length === 0 && isLoading ? (
-          <SkeletonRows count={3} />
-        ) : (
-          <DotGrid
-            dots={dots}
-            selectedDotId={selectedDot}
-            onDotPress={(d) => setSelectedDot(d.id)}
-            onViewFamilyDetail={(d) => onOpenFamily(d.houseNo, d.familyName)}
-            onMarkVisited={(familyUnitId) => {
-              const fam = familyById.get(familyUnitId);
-              if (!fam) return;
-              setVisitTarget({
-                familyUnitId: fam.id,
-                title: fam.headName,
-                subtitle: `${tr('House', 'घर')} ${houseOf(fam)}${fam.villageName ? ` • ${fam.villageName}` : ''}`,
-                buildingName: fam.buildingName,
-                wing: fam.wing,
-                floor: fam.floor,
-                flatUnitNumber: fam.flatUnitNumber,
-              });
-            }}
+    <View style={styles.container}>
+      <Screen>
+        <View style={styles.topHeader}>
+          <Text style={styles.pageTitle}>{tr('My Priorities', 'माझी प्राधान्ये')}</Text>
+          <SpeakButton
+            id="my-priorities-summary"
+            text={
+              language === 'mr'
+                ? `प्राधान्ये. तातडीचे ${counts.urgent}, देय ${counts.due}, नियमित ${counts.routine}.`
+                : `Priorities. ${counts.urgent} urgent, ${counts.due} due, ${counts.routine} routine.`
+            }
           />
-        )
-      ) : (
-        <>
-          {allottedBuildings.length > 0 ? (
-            <>
-              <SectionTitle
-                label={tr("Today's allotted buildings", 'आजच्या वाटप केलेल्या इमारती')}
-                count={allottedBuildings.length}
+        </View>
+
+        {/* Visual KPI Strip (clickable filter toggles) + Ratio Bar */}
+        <MetricStrip
+          items={[
+            {
+              key: 'all',
+              value: priorities.length,
+              label: tr('Total', 'एकूण'),
+              icon: List,
+              tone: 'accent',
+              active: prioFilter === 'all',
+              onPress: () => setPrioFilter('all'),
+            },
+            {
+              key: 'Urgent',
+              value: counts.urgent,
+              label: tr('Urgent', 'तातडीचे'),
+              icon: AlertTriangle,
+              tone: 'red',
+              active: prioFilter === 'Urgent',
+              onPress: () => setPrioFilter(prioFilter === 'Urgent' ? 'all' : 'Urgent'),
+            },
+            {
+              key: 'Due',
+              value: counts.due,
+              label: tr('Due', 'देय'),
+              icon: CalendarClock,
+              tone: 'amber',
+              active: prioFilter === 'Due',
+              onPress: () => setPrioFilter(prioFilter === 'Due' ? 'all' : 'Due'),
+            },
+            {
+              key: 'Routine',
+              value: counts.routine,
+              label: tr('Routine', 'नियमित'),
+              icon: Clock,
+              tone: 'neutral',
+              active: prioFilter === 'Routine',
+              onPress: () => setPrioFilter(prioFilter === 'Routine' ? 'all' : 'Routine'),
+            },
+          ]}
+        />
+
+        <StackedBarChart
+          title={tr('Workload Mix', 'कामाचे विभाजन')}
+          totalLabel={`${priorities.length}`}
+          segments={[
+            { key: 'u', label: tr('Urgent', 'तातडीचे'), value: counts.urgent, tone: 'red', onPress: () => setPrioFilter('Urgent') },
+            { key: 'd', label: tr('Due', 'देय'), value: counts.due, tone: 'amber', onPress: () => setPrioFilter('Due') },
+            { key: 'r', label: tr('Routine', 'नियमित'), value: counts.routine, tone: 'neutral', onPress: () => setPrioFilter('Routine') },
+          ]}
+        />
+
+        <Segmented
+          value={view}
+          onChange={setView}
+          options={[
+            { key: 'priorities', label: `${tr('List', 'यादी')} (${visiblePriorities.length})`, icon: List },
+            { key: 'grid', label: `${tr('Grid', 'ग्रिड')} (${families.length})`, icon: LayoutGrid },
+          ]}
+        />
+
+        <BroadcastInbox onLoaded={setBroadcasts} />
+
+        {view === 'priorities' ? (
+          <>
+            {isLoading && families.length === 0 ? (
+              <SkeletonRows count={4} />
+            ) : visiblePriorities.length === 0 ? (
+              <EmptyState
+                icon={CheckCircle2}
+                tone="green"
+                title={tr('All clear', 'सर्व पूर्ण')}
               />
+            ) : (
+              visiblePriorities.map((item) => {
+                const pm = priorityMeta(item.priorityLevel);
+                const prog = programmeLabel(item.programme);
+                const PrioIcon = pm.icon;
+                const ProgIcon = prog.icon;
+                const dueChip =
+                  item.daysDelta > 0
+                    ? `+${item.daysDelta}d`
+                    : item.daysDelta === 0 && item.dueDateIso
+                    ? tr('Today', 'आज')
+                    : item.dueDateIso || '';
+
+                const spokenText =
+                  language === 'mr'
+                    ? `${pm.label}. ${item.beneficiaryName}. ${prog.label}. ${item.reasonMr}. ${item.requiredActionMr}`
+                    : `${pm.label}. ${item.beneficiaryName}. ${prog.label}. ${item.reasonEn}. ${item.requiredActionEn}`;
+
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => openPriorityTarget(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${pm.label}: ${item.beneficiaryName}`}
+                    style={({ pressed }) => [styles.prioCard, pressed && styles.pressed]}
+                  >
+                    <View style={styles.cardTopRow}>
+                      <StatusPill tone={pm.tone} icon={PrioIcon} label={pm.label} />
+                      <StatusPill tone="accent" label={assignmentLabel(item.assignmentStatus)} />
+                      {dueChip ? (
+                        <Text
+                          style={[
+                            styles.dueNum,
+                            tabularNum,
+                            item.daysDelta > 0 && { color: color.redText },
+                          ]}
+                        >
+                          {dueChip}
+                        </Text>
+                      ) : null}
+                      <SpeakButton id={`prio-${item.id}`} text={spokenText} />
+                    </View>
+
+                    <View style={styles.midRow}>
+                      <View style={styles.flex}>
+                        <Text style={styles.beneficiary} numberOfLines={1}>
+                          {item.beneficiaryName}
+                        </Text>
+                        <View style={styles.progRow}>
+                          <ProgIcon size={14} color={color.accent} />
+                          <Text style={styles.progText}>{prog.label}</Text>
+                          <Text style={styles.locText} numberOfLines={1}>
+                            · {item.buildingLabel !== '—' ? item.buildingLabel : `#${item.houseNumber}`} · {item.areaLabel}
+                          </Text>
+                        </View>
+                      </View>
+                      <ChevronRight size={18} color={color.faint} />
+                    </View>
+
+                    <Text style={styles.reasonText} numberOfLines={2}>
+                      {tr(item.reasonEn, item.reasonMr)}
+                    </Text>
+                  </Pressable>
+                );
+              })
+            )}
+          </>
+        ) : (
+          <View style={styles.gridWrap}>
+            {buildingsList.length > 0 ? (
               <BuildingDrillDown
-                buildings={allottedBuildings}
-                onOpenFamily={(house, headName) => onOpenFamily(Number(house) || 1, headName)}
+                buildings={buildingsList}
+                onOpenFamily={(houseNo, headName) =>
+                  onOpenFamily(Number(houseNo) || 1, headName)
+                }
                 onLogFlatVisit={(flat, broadcastId) =>
                   setVisitTarget({
                     familyUnitId: flat.family.id,
                     broadcastId,
                     title: flat.family.headName,
                     buildingName: flat.family.buildingName,
-                    wing: flat.wingLabel,
-                    floor: flat.floorLabel,
-                    flatUnitNumber: flat.flatLabel,
+                    wing: flat.family.wing,
+                    floor: flat.family.floor,
+                    flatUnitNumber: flat.family.flatUnitNumber,
                   })
                 }
               />
-            </>
-          ) : null}
+            ) : null}
 
-          <Chips
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { key: 'all', label: tr('All', 'सर्व'), count: tasks.length, tone: 'accent' },
-              { key: 'red', label: tr('High risk', 'उच्च जोखीम'), count: redCount, tone: 'red' },
-              { key: 'amber', label: tr('Due', 'देय'), count: amberCount, tone: 'amber' },
-            ]}
-          />
+            <DotGrid
+              dots={dots}
+              onDotPress={(d) => onOpenFamily(d.houseNo, d.familyName)}
+            />
+          </View>
+        )}
+      </Screen>
 
-          <SectionTitle label={tr('Tasks', 'आजची कामे')} count={visible.length} />
-
-          {isLoading && tasks.length === 0 ? (
-            <SkeletonRows count={4} />
-          ) : visible.length === 0 ? (
-            <EmptyState icon={CircleCheck} title={tr('All tasks done', 'सर्व कामे पूर्ण')} />
-          ) : (
-            <View style={styles.list}>
-              {visible.map((t) => (
-                <ListRow
-                  key={t.id}
-                  icon={t.icon}
-                  tone={t.tone}
-                  title={t.title}
-                  subtitle={t.subtitle || undefined}
-                  onPress={t.onPress}
-                  right={<StatusPill tone={t.tone} label={t.pill} />}
-                />
-              ))}
-            </View>
-          )}
-          {tasks.some((t) => t.kind === 'pregnancy') || tasks.some((t) => t.kind === 'vaccine') ? (
-            <Text style={styles.legend}>
-              <Baby size={13} color={color.faint} /> {tr('Tap name → start check', 'नाव दाबा → तपासणी सुरू')}
-            </Text>
-          ) : null}
-        </>
-      )}
       <VisitLogSheet target={visitTarget} onClose={() => setVisitTarget(null)} />
-    </Screen>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  statsRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  vr: { width: 1, alignSelf: 'stretch', backgroundColor: color.line },
-  list: { gap: space.sm },
-  legend: { ...text.caption, textAlign: 'center' },
+  container: { flex: 1, backgroundColor: color.canvas },
+  flex: { flex: 1 },
+  topHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  pageTitle: { fontSize: 22, fontWeight: '800', color: color.ink },
+  prioCard: {
+    backgroundColor: color.surface,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: color.line,
+    padding: space.md,
+    gap: 6,
+  },
+  pressed: { opacity: 0.8 },
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 },
+  dueNum: { fontSize: 12, fontWeight: '800', color: color.muted },
+  midRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  beneficiary: { fontSize: 17, fontWeight: '800', color: color.ink },
+  progRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  progText: { fontSize: 12, fontWeight: '700', color: color.accent },
+  locText: { fontSize: 12, color: color.muted, fontWeight: '600', flex: 1 },
+  reasonText: { fontSize: 13, color: color.ink, lineHeight: 18 },
+  gridWrap: { gap: space.md },
 });

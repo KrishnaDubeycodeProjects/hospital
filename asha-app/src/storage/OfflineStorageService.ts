@@ -1,10 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  BuildingRecord,
+  ClusterType,
+  DeliveryOutcome,
   FamilyUnit,
   FamilyMember,
+  GeoPointRecord,
+  LocationEvidence,
   SurveyResponse,
   FollowUpTask,
   ChildVaccinationRecord,
+  ChildVaccineDoseRecord,
   AshaMeetingRecord,
   AnmSessionFolder,
   VisitLog,
@@ -13,6 +19,7 @@ import {
   OutboxItem,
   OutboxAction,
 } from '../types/storage';
+import { isDuplicateHouseInScope } from '../services/locationHeatmap';
 import { generateUUID } from './uuid';
 import { calculateEdd, formatClinicalDate, parseAffirmative, parseClinicalDate, toIsoDate } from '../services/maternalMath';
 import {
@@ -61,6 +68,7 @@ function withOutboxLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 const STORAGE_KEYS = {
+  get BUILDINGS() { return `@asha_${currentWorkerPhone}_buildings_v6`; },
   get FAMILIES() { return `@asha_${currentWorkerPhone}_families_v6`; },
   get MEMBERS() { return `@asha_${currentWorkerPhone}_members_v6`; },
   get SURVEYS() { return `@asha_${currentWorkerPhone}_surveys_v6`; },
@@ -110,6 +118,7 @@ class OfflineStorageServiceImpl {
       this.isInitialized = true;
       if (!initialized) {
         await Promise.all([
+          AsyncStorage.setItem(STORAGE_KEYS.BUILDINGS, JSON.stringify([])),
           AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify([])),
           AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify([])),
           AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify([])),
@@ -124,6 +133,70 @@ class OfflineStorageServiceImpl {
     } catch (error) {
       console.error('Failed to initialize local offline storage:', error);
     }
+  }
+
+  // ----------------------------------------------------
+  // BUILDINGS / CLUSTERS CRUD
+  // ----------------------------------------------------
+
+  async getBuildings(): Promise<BuildingRecord[]> {
+    await this.initialize();
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.BUILDINGS);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      console.error('Error reading buildings from storage:', e);
+      return [];
+    }
+  }
+
+  async saveBuilding(
+    building: Omit<BuildingRecord, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+  ): Promise<BuildingRecord> {
+    await this.initialize();
+    const areaName = String(building.areaName || '').trim();
+    const buildingName = String(building.buildingName || building.clusterName || '').trim();
+    if (!areaName) {
+      throw new Error(storageMsg('Please select or enter an area name', 'कृपया परिसर/क्षेत्राचे नाव निवडा किंवा लिहा'));
+    }
+    if (!buildingName) {
+      throw new Error(storageMsg('Please enter a building or house name/number', 'कृपया इमारतीचे किंवा घराचे नाव/क्रमांक लिहा'));
+    }
+    if (
+      !building.location ||
+      !Number.isFinite(building.location.latitude) ||
+      !Number.isFinite(building.location.longitude)
+    ) {
+      throw new Error(
+        storageMsg(
+          'GPS location is required when creating a building',
+          'नवीन इमारत नोंदवताना GPS ठिकाण घेणे आवश्यक आहे'
+        )
+      );
+    }
+
+    const buildings = await this.getBuildings();
+    const nowIso = new Date().toISOString();
+    const id = building.id || generateUUID();
+    const idx = buildings.findIndex((b) => b.id === id);
+    const saved: BuildingRecord = {
+      ...building,
+      id,
+      areaName,
+      clusterType: building.clusterType || 'BUILDING',
+      clusterName: String(building.clusterName || buildingName).trim(),
+      buildingName,
+      wing: building.wing?.trim() || undefined,
+      ashaWorkerPhone: building.ashaWorkerPhone || currentWorkerPhone,
+      createdAt: idx >= 0 ? buildings[idx].createdAt : nowIso,
+      updatedAt: nowIso,
+    };
+    if (idx >= 0) buildings[idx] = saved;
+    else buildings.unshift(saved);
+
+    await AsyncStorage.setItem(STORAGE_KEYS.BUILDINGS, JSON.stringify(buildings));
+    await this.addToOutbox('CREATE_BUILDING', saved);
+    return saved;
   }
 
   // ----------------------------------------------------
@@ -186,7 +259,8 @@ class OfflineStorageServiceImpl {
   }
 
   async saveFamily(
-    family: Omit<FamilyUnit, 'id' | 'updatedAt'> & { id?: string }
+    family: Omit<FamilyUnit, 'id' | 'updatedAt'> & { id?: string },
+    locationEvidence?: LocationEvidence
   ): Promise<FamilyUnit> {
     await this.initialize();
     const err = validateFamilyInput(family);
@@ -200,10 +274,22 @@ class OfflineStorageServiceImpl {
       updatedAt: new Date().toISOString(),
     };
 
+    if (isDuplicateHouseInScope(families, newFamily)) {
+      throw new Error(
+        storageMsg(
+          'This house/flat number already exists in the selected area/building',
+          'निवडलेल्या परिसर किंवा इमारतीत हा घर/फ्लॅट क्रमांक आधीच नोंदवलेला आहे'
+        )
+      );
+    }
+
     const index = families.findIndex((f) => f.id === id);
     if (index >= 0) {
       families[index] = newFamily;
-      await this.addToOutbox('UPDATE_FAMILY', newFamily);
+      await this.addToOutbox(
+        'UPDATE_FAMILY',
+        locationEvidence ? { ...newFamily, locationEvidence } : newFamily
+      );
     } else {
       families.push(newFamily);
       await this.addToOutbox('CREATE_FAMILY', newFamily);
@@ -343,7 +429,8 @@ class OfflineStorageServiceImpl {
   }
 
   async saveMember(
-    member: Omit<FamilyMember, 'id' | 'updatedAt'> & { id?: string }
+    member: Omit<FamilyMember, 'id' | 'updatedAt'> & { id?: string },
+    locationEvidence?: LocationEvidence
   ): Promise<FamilyMember> {
     await this.initialize();
     const [members, families] = await Promise.all([this.getMembers(), this.getFamilies()]);
@@ -377,11 +464,15 @@ class OfflineStorageServiceImpl {
       families[famIndex].totalMembers = famMembers.length;
       if (newMember.isPregnant) families[famIndex].hasPregnancy = true;
       if (newMember.hasChronicCondition) families[famIndex].hasDisease = true;
+      families[famIndex].hasChild = famMembers.some((m) => m.isChild || (m.age != null && m.age <= 5));
       await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
     }
 
     await this.ensureFamilyAndMemberQueued(member.familyUnitId);
-    await this.addToOutbox('ADD_MEMBER', newMember);
+    await this.addToOutbox(
+      'ADD_MEMBER',
+      locationEvidence ? { ...newMember, locationEvidence } : newMember
+    );
     return newMember;
   }
 
@@ -433,11 +524,17 @@ class OfflineStorageServiceImpl {
   async updatePregnancyCare(
     memberId: string,
     patch: {
+      isPregnant?: boolean;
+      pregnancyRegistrationDate?: string;
       lmpDate?: string;
       expectedDeliveryDate?: string;
       isHrp?: boolean;
+      hrpRecordedBy?: string;
+      deliveryDate?: string;
+      deliveryOutcome?: DeliveryOutcome;
       pregnancyCare?: PregnancyCareRecord;
-    }
+    },
+    locationEvidence?: LocationEvidence
   ): Promise<FamilyMember | null> {
     await this.initialize();
     const members = await this.getMembers();
@@ -446,9 +543,16 @@ class OfflineStorageServiceImpl {
     const nowIso = new Date().toISOString();
     const updated: FamilyMember = {
       ...members[idx],
+      ...(patch.isPregnant !== undefined ? { isPregnant: patch.isPregnant } : {}),
+      ...(patch.pregnancyRegistrationDate !== undefined
+        ? { pregnancyRegistrationDate: patch.pregnancyRegistrationDate }
+        : {}),
       ...(patch.lmpDate !== undefined ? { lmpDate: patch.lmpDate } : {}),
       ...(patch.expectedDeliveryDate !== undefined ? { expectedDeliveryDate: patch.expectedDeliveryDate } : {}),
       ...(patch.isHrp !== undefined ? { isHrp: patch.isHrp } : {}),
+      ...(patch.hrpRecordedBy !== undefined ? { hrpRecordedBy: patch.hrpRecordedBy } : {}),
+      ...(patch.deliveryDate !== undefined ? { deliveryDate: patch.deliveryDate } : {}),
+      ...(patch.deliveryOutcome !== undefined ? { deliveryOutcome: patch.deliveryOutcome } : {}),
       ...(patch.pregnancyCare !== undefined
         ? { pregnancyCare: { ...patch.pregnancyCare, updatedAt: nowIso } }
         : {}),
@@ -459,7 +563,10 @@ class OfflineStorageServiceImpl {
     if (updated.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(updated.familyUnitId);
     }
-    await this.addToOutbox('ADD_MEMBER', updated);
+    await this.addToOutbox(
+      'ADD_MEMBER',
+      locationEvidence ? { ...updated, locationEvidence } : updated
+    );
     return updated;
   }
 
@@ -481,7 +588,8 @@ class OfflineStorageServiceImpl {
   async saveSurveyResponse(
     survey: Omit<SurveyResponse, 'id' | 'createdAt' | 'syncedToAnm'> & {
       id?: string;
-    }
+    },
+    locationEvidence?: LocationEvidence
   ): Promise<SurveyResponse> {
     await this.initialize();
     const err = validateSurveyInput(survey);
@@ -532,7 +640,10 @@ class OfflineStorageServiceImpl {
 
     // Ensure parent family & member are queued before the survey
     await this.ensureFamilyAndMemberQueued(survey.familyUnitId, survey.familyMemberId);
-    await this.addToOutbox('SUBMIT_SURVEY', newSurvey);
+    await this.addToOutbox(
+      'SUBMIT_SURVEY',
+      locationEvidence ? { ...newSurvey, locationEvidence } : newSurvey
+    );
     return newSurvey;
   }
 
@@ -1076,6 +1187,8 @@ class OfflineStorageServiceImpl {
       dob?: string;
       ageMonths?: number;
       phone?: string;
+      doseRecord?: ChildVaccineDoseRecord;
+      locationEvidence?: LocationEvidence;
     }
   ): Promise<ChildVaccinationRecord | null> {
     await this.initialize();
@@ -1083,13 +1196,20 @@ class OfflineStorageServiceImpl {
     if (err) throw new Error(err);
 
     const [list, members] = await Promise.all([this.getChildVaccinations(), this.getMembers()]);
-    const childMember = members.find((m) => m.id === childMemberId);
+    const childIdx = members.findIndex((m) => m.id === childMemberId);
+    const childMember = childIdx >= 0 ? members[childIdx] : undefined;
     const idx = list.findIndex((c) => c.childMemberId === childMemberId);
     const now = new Date().toISOString();
 
     let targetRecord: ChildVaccinationRecord;
     if (idx >= 0) {
       list[idx].vaccines[vaccineName] = status;
+      if (childContext?.doseRecord) {
+        list[idx].doseRecords = {
+          ...(list[idx].doseRecords || {}),
+          [vaccineName]: childContext.doseRecord,
+        };
+      }
       list[idx].updatedAt = now;
       targetRecord = list[idx];
     } else {
@@ -1113,14 +1233,34 @@ class OfflineStorageServiceImpl {
         ageMonths: childContext?.ageMonths ?? (childMember.age != null ? childMember.age * 12 : 0),
         phone: childContext?.phone || childMember.phone,
         vaccines: { [vaccineName]: status },
+        doseRecords: childContext?.doseRecord ? { [vaccineName]: childContext.doseRecord } : undefined,
         updatedAt: now,
       };
       list.push(targetRecord);
     }
 
     await AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(list));
+    if (childIdx >= 0 && childContext?.doseRecord) {
+      members[childIdx] = {
+        ...members[childIdx],
+        childVaccinations: {
+          ...(members[childIdx].childVaccinations || {}),
+          [vaccineName]: childContext.doseRecord,
+        },
+        updatedAt: now,
+      };
+      await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
+    }
     if (targetRecord.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(targetRecord.familyUnitId, childMemberId);
+    }
+    if (childIdx >= 0 && childContext?.doseRecord) {
+      await this.addToOutbox(
+        'ADD_MEMBER',
+        childContext.locationEvidence
+          ? { ...members[childIdx], locationEvidence: childContext.locationEvidence }
+          : members[childIdx]
+      );
     }
     await this.addToOutbox('UPDATE_CHILD_VACCINE', {
       childMemberId,
@@ -1128,6 +1268,8 @@ class OfflineStorageServiceImpl {
       childName: targetRecord.childName,
       vaccineName,
       status,
+      ...(childContext?.doseRecord ? { doseRecord: childContext.doseRecord } : {}),
+      ...(childContext?.locationEvidence ? { locationEvidence: childContext.locationEvidence } : {}),
     });
     return targetRecord;
   }
@@ -1198,6 +1340,12 @@ class OfflineStorageServiceImpl {
     outcome?: string;
     notes?: string;
     followUpId?: string;
+    latitude?: number;
+    longitude?: number;
+    locationAccuracy?: number;
+    distanceMeters?: number;
+    locationMocked?: boolean;
+    locationEvidence?: LocationEvidence;
   }): Promise<VisitLog> {
     await this.initialize();
     const err = validateVisitLogInput(input);
@@ -1230,6 +1378,11 @@ class OfflineStorageServiceImpl {
       outcome: input.outcome,
       notes: input.notes?.trim() || undefined,
       visitDate,
+      latitude: input.latitude ?? input.locationEvidence?.latitude,
+      longitude: input.longitude ?? input.locationEvidence?.longitude,
+      locationAccuracy: input.locationAccuracy ?? input.locationEvidence?.accuracy,
+      distanceMeters: input.distanceMeters ?? input.locationEvidence?.distanceMeters,
+      locationMocked: input.locationMocked ?? input.locationEvidence?.mocked,
       createdAt: nowIso,
     };
 
@@ -1239,7 +1392,10 @@ class OfflineStorageServiceImpl {
     if (input.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(input.familyUnitId, input.familyMemberId);
     }
-    await this.addToOutbox('LOG_VISIT', entry);
+    await this.addToOutbox(
+      'LOG_VISIT',
+      input.locationEvidence ? { ...entry, locationEvidence: input.locationEvidence } : entry
+    );
 
     // Only 'Completed' updates household completion timestamps/status cleanly.
     if (input.visitStatus === 'Completed' && input.familyUnitId) {
@@ -1294,6 +1450,7 @@ class OfflineStorageServiceImpl {
 
   async clearAllData(): Promise<void> {
     await Promise.all([
+      AsyncStorage.removeItem(STORAGE_KEYS.BUILDINGS),
       AsyncStorage.removeItem(STORAGE_KEYS.FAMILIES),
       AsyncStorage.removeItem(STORAGE_KEYS.MEMBERS),
       AsyncStorage.removeItem(STORAGE_KEYS.SURVEYS),
@@ -1455,9 +1612,65 @@ class OfflineStorageServiceImpl {
     remoteMembers: any[] = [],
     deletedFamilyIds: (number | string)[] = [],
     deletedMemberIds: (number | string)[] = [],
-    remoteVisitLogs: any[] = []
+    remoteVisitLogs: any[] = [],
+    remoteBuildings: any[] = []
   ): Promise<{ mergedFamilies: number; mergedMembers: number }> {
     await this.initialize();
+
+    const toGeoPoint = (
+      lat: any,
+      lon: any,
+      acc?: any,
+      cap?: any,
+      prov?: any,
+      mocked?: any
+    ): GeoPointRecord | undefined => {
+      const la = Number(lat);
+      const lo = Number(lon);
+      if (!Number.isFinite(la) || !Number.isFinite(lo)) return undefined;
+      return {
+        latitude: la,
+        longitude: lo,
+        accuracy: acc != null && Number.isFinite(Number(acc)) ? Number(acc) : undefined,
+        capturedAt: cap ? String(cap) : new Date().toISOString(),
+        provider: prov ? String(prov) : undefined,
+        mocked: mocked != null ? Boolean(mocked) : undefined,
+      };
+    };
+
+    // 0. Merge Buildings
+    if (Array.isArray(remoteBuildings) && remoteBuildings.length > 0) {
+      const localBuildings = await this.getBuildings();
+      const bByUuid = new Map<string, BuildingRecord>(localBuildings.map((b) => [b.id, b]));
+      for (const rb of remoteBuildings) {
+        const bid = rb.clientUuid ? String(rb.clientUuid) : rb.id != null ? `srv-bldg-${rb.id}` : null;
+        if (!bid) continue;
+        const loc = toGeoPoint(
+          rb.latitude,
+          rb.longitude,
+          rb.locationAccuracy,
+          rb.locationCapturedAt,
+          rb.locationProvider,
+          rb.locationMocked
+        );
+        if (!loc) continue;
+        const existingB = bByUuid.get(bid);
+        bByUuid.set(bid, {
+          id: bid,
+          serverId: rb.id != null ? Number(rb.id) : existingB?.serverId,
+          areaName: rb.areaName || existingB?.areaName || '',
+          clusterType: (rb.clusterType || existingB?.clusterType || 'BUILDING') as ClusterType,
+          clusterName: rb.clusterName || rb.buildingName || existingB?.clusterName || '',
+          buildingName: rb.buildingName || rb.clusterName || existingB?.buildingName || '',
+          wing: rb.wing || existingB?.wing || undefined,
+          location: loc,
+          ashaWorkerPhone: currentWorkerPhone,
+          createdAt: existingB?.createdAt || rb.locationCapturedAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      await AsyncStorage.setItem(STORAGE_KEYS.BUILDINGS, JSON.stringify(Array.from(bByUuid.values())));
+    }
 
     // 1. Merge Families
     const [localFamilies, outbox, localTombstones] = await Promise.all([
@@ -1567,6 +1780,25 @@ class OfflineStorageServiceImpl {
         wing: remFam.wing ? String(remFam.wing) : undefined,
         floor: remFam.floor ? String(remFam.floor) : undefined,
         flatUnitNumber: remFam.flatUnitNumber ? String(remFam.flatUnitNumber) : undefined,
+        areaName: remFam.areaName ? String(remFam.areaName) : remFam.villageName ? String(remFam.villageName) : undefined,
+        clusterType: remFam.clusterType ? (String(remFam.clusterType) as ClusterType) : undefined,
+        clusterName: remFam.clusterName ? String(remFam.clusterName) : undefined,
+        buildingId: remFam.buildingId ? String(remFam.buildingId) : undefined,
+        location: toGeoPoint(
+          remFam.latitude,
+          remFam.longitude,
+          remFam.locationAccuracy,
+          remFam.locationCapturedAt,
+          remFam.locationProvider,
+          remFam.locationMocked
+        ),
+        buildingLocation: toGeoPoint(
+          remFam.buildingLatitude,
+          remFam.buildingLongitude,
+          remFam.buildingLocationAccuracy,
+          remFam.buildingLocationCapturedAt,
+          remFam.buildingLocationProvider
+        ),
         toiletType: remFam.toiletType || undefined,
         waterSource: remFam.waterSource || undefined,
         bplCard: remFam.bplCard != null ? Boolean(remFam.bplCard) : undefined,
@@ -1635,6 +1867,12 @@ class OfflineStorageServiceImpl {
             bplCard: remFam.bplCard != null ? Boolean(remFam.bplCard) : local.bplCard,
             rationCardType: remFam.rationCardType ?? local.rationCardType,
             rationCardNumber: remFam.rationCardNumber ?? local.rationCardNumber,
+            areaName: remFam.areaName ?? local.areaName,
+            clusterType: remFam.clusterType ?? local.clusterType,
+            clusterName: remFam.clusterName ?? local.clusterName,
+            buildingId: remFam.buildingId ?? local.buildingId,
+            location: local.location ?? mappedFamily.location,
+            buildingLocation: local.buildingLocation ?? mappedFamily.buildingLocation,
           };
         }
       } else {
@@ -1684,10 +1922,18 @@ class OfflineStorageServiceImpl {
         abhaNumber: remMem.abhaNumber || '',
         isAbhaLinked: Boolean(remMem.isAbhaLinked),
         isPregnant: Boolean(remMem.isPregnant),
+        pregnancyRegistrationDate: remMem.pregnancyRegistrationDate ? String(remMem.pregnancyRegistrationDate) : undefined,
         expectedDeliveryDate: remMem.expectedDeliveryDate ? String(remMem.expectedDeliveryDate) : undefined,
         lmpDate: remMem.lmpDate ? String(remMem.lmpDate) : undefined,
         isHrp: Boolean(remMem.isHrp),
+        hrpRecordedBy: remMem.hrpRecordedBy ? String(remMem.hrpRecordedBy) : undefined,
+        deliveryDate: remMem.deliveryDate ? String(remMem.deliveryDate) : undefined,
+        deliveryOutcome: remMem.deliveryOutcome ? (String(remMem.deliveryOutcome) as DeliveryOutcome) : undefined,
         pregnancyCare: remMem.pregnancyCare && typeof remMem.pregnancyCare === 'object' ? remMem.pregnancyCare : undefined,
+        childVaccinations:
+          remMem.childVaccinations && typeof remMem.childVaccinations === 'object'
+            ? remMem.childVaccinations
+            : undefined,
         hasChronicCondition: Boolean(remMem.hasChronicCondition),
         chronicConditionType: remMem.chronicConditionType || '',
         isChild: Boolean((remMem.age != null && remMem.age <= 5)),
@@ -1723,10 +1969,16 @@ class OfflineStorageServiceImpl {
             abhaNumber: mappedMember.abhaNumber || local.abhaNumber,
             isAbhaLinked: remMem.isAbhaLinked != null ? Boolean(remMem.isAbhaLinked) : local.isAbhaLinked,
             isPregnant: remMem.isPregnant != null ? Boolean(remMem.isPregnant) : local.isPregnant,
+            pregnancyRegistrationDate:
+              mappedMember.pregnancyRegistrationDate ?? local.pregnancyRegistrationDate,
             expectedDeliveryDate: mappedMember.expectedDeliveryDate ?? local.expectedDeliveryDate,
             lmpDate: mappedMember.lmpDate ?? local.lmpDate,
             isHrp: remMem.isHrp != null ? Boolean(remMem.isHrp) : local.isHrp,
+            hrpRecordedBy: mappedMember.hrpRecordedBy ?? local.hrpRecordedBy,
+            deliveryDate: mappedMember.deliveryDate ?? local.deliveryDate,
+            deliveryOutcome: mappedMember.deliveryOutcome ?? local.deliveryOutcome,
             pregnancyCare: mappedMember.pregnancyCare ?? local.pregnancyCare,
+            childVaccinations: mappedMember.childVaccinations ?? local.childVaccinations,
             hasChronicCondition: remMem.hasChronicCondition != null ? Boolean(remMem.hasChronicCondition) : local.hasChronicCondition,
             chronicConditionType: mappedMember.chronicConditionType || local.chronicConditionType,
             followUpReason: mappedMember.followUpReason || local.followUpReason,

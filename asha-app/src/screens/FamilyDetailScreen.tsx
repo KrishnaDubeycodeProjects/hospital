@@ -45,9 +45,12 @@ import { StatusBadge } from '../components/StatusBadge';
 import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
 import { PregnancyCareModal } from '../components/PregnancyCareModal';
 import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
+import { LocationGateBanner } from '../components/LocationGateBanner';
+import { SpeakButton } from '../components/SpeakButton';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { calculatePregnancyMetrics } from '../services/maternalMath';
-import { formatTileLabel } from '../services/locationHeatmap';
+import { formatBuildingLabel, formatTileLabel } from '../services/locationHeatmap';
+import { FamilyProximityResult, validateProximityToFamily } from '../services/locationService';
 import { ChildVaccinationRecord, FamilyMember, FamilyUnit, VisitStatus } from '../types/storage';
 import {
   AppBar,
@@ -179,6 +182,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
   // Immunisation & Pregnancy Care cards (live-derived from offline store so 1-tap updates immediately)
   const [vaxChildId, setVaxChildId] = useState<string | null>(null);
   const [pregCareMemberId, setPregCareMemberId] = useState<string | null>(null);
+  const [proximity, setProximity] = useState<FamilyProximityResult | null>(null);
 
   const activeVaxRecord = useMemo<ChildVaccinationRecord | null>(() => {
     if (!vaxChildId) return null;
@@ -366,23 +370,34 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     }
     setSavingMember(true);
     try {
-      await addMember({
-        familyUnitId: currentFamily.id,
-        name: cleanName,
-        initials: initialsOf(cleanName) || 'FM',
-        dob: dob.trim() || undefined,
-        phone: normalizePhone(phone) || undefined,
-        fatherOrHusbandName: fatherOrHusband.trim() || undefined,
-        age: parsedAge,
-        gender,
-        relationship: cleanRel,
-        isAbhaLinked: false,
-        isPregnant: pregnant,
-        isHrp: pregnant && isHrp,
-        isChild: isChild || (parsedAge != null && parsedAge <= 5),
-        hasChronicCondition: hasChronic,
-        chronicConditionType: hasChronic ? 'Chronic General' : undefined,
-      });
+      const locCheck = proximity?.valid
+        ? proximity
+        : await validateProximityToFamily(currentFamily.location);
+      setProximity(locCheck);
+      if (!locCheck.valid) {
+        setFormError(locCheck.message);
+        return;
+      }
+      await addMember(
+        {
+          familyUnitId: currentFamily.id,
+          name: cleanName,
+          initials: initialsOf(cleanName) || 'FM',
+          dob: dob.trim() || undefined,
+          phone: normalizePhone(phone) || undefined,
+          fatherOrHusbandName: fatherOrHusband.trim() || undefined,
+          age: parsedAge,
+          gender,
+          relationship: cleanRel,
+          isAbhaLinked: false,
+          isPregnant: pregnant,
+          isHrp: pregnant && isHrp,
+          isChild: isChild || (parsedAge != null && parsedAge <= 5),
+          hasChronicCondition: hasChronic,
+          chronicConditionType: hasChronic ? 'Chronic General' : undefined,
+        },
+        locCheck.evidence
+      );
       resetForm();
       setShowAdd(false);
       flash(tr('Member added', 'सदस्य जोडला'));
@@ -444,22 +459,33 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     }
     setSavingFamily(true);
     try {
-      await updateFamily({
-        ...currentFamily,
-        headName: head,
-        primaryPhone: phoneDigits,
-        buildingName: editBuildingName.trim().replace(/\s+/g, ' ') || undefined,
-        wing: editWing.trim().replace(/\s+/g, ' ') || undefined,
-        floor: editFloor.trim().replace(/\s+/g, ' ') || undefined,
-        flatUnitNumber: editFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
-        toiletType: editToiletType,
-        waterSource: editWaterSource,
-        rationCardType: editRationCardType,
-        rationCardNumber: editRationCardNumber.trim() || undefined,
-        bplCard: editRationCardType
-          ? editRationCardType === 'BPL' || editRationCardType === 'AAY'
-          : currentFamily.bplCard,
-      });
+      const locCheck = proximity?.valid
+        ? proximity
+        : await validateProximityToFamily(currentFamily.location);
+      setProximity(locCheck);
+      if (!locCheck.valid) {
+        setEditError(locCheck.message);
+        return;
+      }
+      await updateFamily(
+        {
+          ...currentFamily,
+          headName: head,
+          primaryPhone: phoneDigits,
+          buildingName: editBuildingName.trim().replace(/\s+/g, ' ') || undefined,
+          wing: editWing.trim().replace(/\s+/g, ' ') || undefined,
+          floor: editFloor.trim().replace(/\s+/g, ' ') || undefined,
+          flatUnitNumber: editFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
+          toiletType: editToiletType,
+          waterSource: editWaterSource,
+          rationCardType: editRationCardType,
+          rationCardNumber: editRationCardNumber.trim() || undefined,
+          bplCard: editRationCardType
+            ? editRationCardType === 'BPL' || editRationCardType === 'AAY'
+            : currentFamily.bplCard,
+        },
+        locCheck.evidence
+      );
       setShowEditFamily(false);
       flash(tr('Family details updated', 'कुटुंबाचा तपशील अपडेट झाला'));
     } catch (e: any) {
@@ -621,7 +647,13 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                 {currentFamily?.headName || familyName}
               </Text>
               <Text style={[text.caption, tabularNum]} numberOfLines={1}>
-                {[currentFamily?.villageName, `${familyMembers.length} ${tr('Members', 'सदस्य')}`].filter(Boolean).join(' • ')}
+                {[
+                  currentFamily ? formatBuildingLabel(currentFamily) : null,
+                  currentFamily?.areaName || currentFamily?.villageName,
+                  `${familyMembers.length} ${tr('Members', 'सदस्य')}`,
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
               </Text>
               {status || latestVisitLog ? (
                 <View style={styles.pillRow}>
@@ -917,6 +949,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         closeLabel={tr('Close', 'बंद करा')}
       >
         <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+          <LocationGateBanner family={currentFamily} onStatusChange={setProximity} />
           <Field
             label={tr('Head of family name', 'कुटुंबप्रमुखाचे नाव')}
             voice="name"
@@ -1042,6 +1075,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
         closeLabel={tr('Close', 'बंद करा')}
       >
         <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+          <LocationGateBanner family={currentFamily} onStatusChange={setProximity} />
           <Field label={tr('Full name', 'पूर्ण नाव')} voice="name" value={name} onChangeText={(v) => { setName(v); setFormError(null); }} autoFocus />
           <Field label={tr('Father / husband name', 'वडील / पतीचे नाव')} voice="name" value={fatherOrHusband} onChangeText={setFatherOrHusband} />
           <View style={styles.twoCol}>

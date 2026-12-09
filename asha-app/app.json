@@ -27,7 +27,11 @@
       "permissions": [
         "RECORD_AUDIO",
         "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION"
       ],
       "allowBackup": false
     },
@@ -43,7 +47,14 @@
           "microphonePermission": "Allow $(PRODUCT_NAME) to record audio instructions."
         }
       ],
-      "./plugins/withAndroidSecurity"
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow $(PRODUCT_NAME) to record building and family locations and verify 50-metre field visits."
+        }
+      ],
+      "./plugins/withAndroidSecurity",
+      "expo-secure-store"
     ],
     "owner": "krishnadubeycomps-team",
     "extra": {

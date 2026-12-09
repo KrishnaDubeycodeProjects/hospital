@@ -1,16 +1,6 @@
-/**
- * Interactive DB-Backed Pregnancy Care & High-Risk Card (mirrors ChildVaccinationModal UX).
- *
- * - Dynamic Month, Trimester, EDD & Delivery Near calculation via calculatePregnancyMetrics()
- * - Dynamic High-Risk (HRP) detection from recorded Hb, BP, Age, or manual HRP mark
- * - Instant 1-tap ANC & Medicine tags ('Not Given' -> 'Given' -> 'Due' -> 'Not Given')
- *   with optimistic UI state and debounced background SyncService sync.
- * - Strictly English + Marathi (EN + MR).
- */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,21 +8,33 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Baby, Check, Clock, AlertCircle, ShieldAlert, X, Calendar, HeartPulse } from 'lucide-react-native';
-import { CareTagStatus, FamilyMember } from '../types/storage';
+import {
+  AlertTriangle,
+  Baby,
+  Check,
+  Clock,
+  HeartPulse,
+  ShieldAlert,
+  X,
+} from 'lucide-react-native';
+import {
+  CareTagStatus,
+  DeliveryOutcome,
+  FamilyMember,
+  PregnancyCareRecord,
+} from '../types/storage';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import {
-  calculateEdd,
-  calculatePregnancyMetrics,
-  formatClinicalDate,
-  parseClinicalDate,
-  PregnancyRiskCode,
-  toIsoDate,
-} from '../services/maternalMath';
-import { sanitizeDecimal } from '../services/formValidation';
-import { Colors } from '../theme/colors';
-import { useTr } from '../ui/useTr';
+  FamilyProximityResult,
+  validateProximityToFamily,
+} from '../services/locationService';
+import { generatePregnancyTimeline } from '../services/clinicalPriority';
+import { calculateEdd, formatClinicalDate, parseClinicalDate } from '../services/maternalMath';
+import { color, useTr } from '../ui';
+import { LocationGateBanner } from './LocationGateBanner';
+import { SpeakButton } from './SpeakButton';
+import { MetricStrip, StepProgressTrack } from './VisualCharts';
 
 interface PregnancyCareModalProps {
   visible: boolean;
@@ -40,42 +42,21 @@ interface PregnancyCareModalProps {
   onClose: () => void;
 }
 
-interface CareTagItem {
-  code: string;
-  nameEn: string;
-  nameMr: string;
-}
+const DELIVERY_OUTCOMES: { key: DeliveryOutcome; labelEn: string; labelMr: string }[] = [
+  { key: 'live_birth', labelEn: 'Live Birth', labelMr: 'जीवंत जन्म (Live Birth)' },
+  { key: 'stillbirth', labelEn: 'Stillbirth', labelMr: 'मृत जन्म (Stillbirth)' },
+  { key: 'miscarriage', labelEn: 'Miscarriage', labelMr: 'गर्भपात (Miscarriage)' },
+  { key: 'abortion', labelEn: 'MTP', labelMr: 'वैद्यकीय गर्भपात (MTP)' },
+];
 
-interface CareSection {
-  titleEn: string;
-  titleMr: string;
-  items: CareTagItem[];
-}
-
-const CARE_SECTIONS: CareSection[] = [
-  {
-    titleEn: 'ANC Check-ups & TT / Td',
-    titleMr: 'ANC तपासणी व टीटी / टीडी लस',
-    items: [
-      { code: 'ANC-1', nameEn: 'ANC Check-up 1 (1st Trimester)', nameMr: 'ANC तपासणी १ (पहिली तिमाही)' },
-      { code: 'ANC-2', nameEn: 'ANC Check-up 2 (14–26 wks)', nameMr: 'ANC तपासणी २ (१४–२६ आठवडे)' },
-      { code: 'ANC-3', nameEn: 'ANC Check-up 3 (28–34 wks)', nameMr: 'ANC तपासणी ३ (२८–३४ आठवडे)' },
-      { code: 'ANC-4', nameEn: 'ANC Check-up 4 (36+ wks)', nameMr: 'ANC तपासणी ४ (३६+ आठवडे)' },
-      { code: 'Td-1', nameEn: 'Td / TT Dose 1', nameMr: 'टीडी / टीटी पहिला डोस (Td-1)' },
-      { code: 'Td-2', nameEn: 'Td / TT Dose 2 / Booster', nameMr: 'टीडी / टीटी दुसरा डोस (Td-2)' },
-    ],
-  },
-  {
-    titleEn: 'Medicines & Lab Tests',
-    titleMr: 'औषधे व प्रयोगशाळा तपासणी',
-    items: [
-      { code: 'IFA', nameEn: 'IFA (Iron-Folic Acid Tablets)', nameMr: 'आयएफए गोळ्या (लोह-फॉलिक अ‍ॅसिड)' },
-      { code: 'Calcium', nameEn: 'Calcium + Vit D3 Tablets', nameMr: 'कॅल्शियम गोळ्या' },
-      { code: 'Urine Test', nameEn: 'Urine Albumin / Sugar Test', nameMr: 'लघवी तपासणी (अल्ब्युमिन/साखर)' },
-      { code: 'USG', nameEn: 'Ultrasound (Sonography)', nameMr: 'सोनोग्राफी (USG)' },
-      { code: 'Blood Sugar', nameEn: 'GDM / Blood Sugar Test', nameMr: 'रक्तातील साखर तपासणी' },
-    ],
-  },
+const QUICK_CARE_ITEMS: { code: string; nameEn: string; nameMr: string }[] = [
+  { code: 'Td-1', nameEn: 'Td Dose 1', nameMr: 'टीडी डोस १' },
+  { code: 'Td-2', nameEn: 'Td Dose 2', nameMr: 'टीडी डोस २' },
+  { code: 'IFA', nameEn: 'IFA Tablets', nameMr: 'आयएफए गोळ्या' },
+  { code: 'Calcium', nameEn: 'Calcium Tablets', nameMr: 'कॅल्शियम गोळ्या' },
+  { code: 'USG', nameEn: 'Ultrasound (USG)', nameMr: 'सोनोग्राफी (USG)' },
+  { code: 'Urine Test', nameEn: 'Urine Test', nameMr: 'लघवी तपासणी' },
+  { code: 'Blood Sugar', nameEn: 'GDM Blood Sugar', nameMr: 'रक्तातील साखर' },
 ];
 
 export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
@@ -85,344 +66,489 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
 }) => {
   const tr = useTr();
   const { language } = useLanguage();
-  const { updatePregnancyCare } = useOfflineData();
-  const isMr = language === 'mr';
+  const { members, families, updatePregnancyCare } = useOfflineData();
 
-  const [localTags, setLocalTags] = useState<Record<string, CareTagStatus>>({});
+  const liveMember = useMemo(() => {
+    if (!member) return null;
+    return members.find((m) => m.id === member.id) || member;
+  }, [member, members]);
+
+  const family = useMemo(() => {
+    if (!liveMember) return null;
+    return families.find((f) => f.id === liveMember.familyUnitId) || null;
+  }, [families, liveMember]);
+
+  const timeline = useMemo(() => {
+    if (!liveMember) return null;
+    return generatePregnancyTimeline(liveMember, new Date());
+  }, [liveMember]);
+
+  const [proximity, setProximity] = useState<FamilyProximityResult | null>(null);
+  const [regDate, setRegDate] = useState('');
   const [lmpInput, setLmpInput] = useState('');
   const [eddInput, setEddInput] = useState('');
-  const [hbInput, setHbInput] = useState('');
-  const [bpInput, setBpInput] = useState('');
-  const [hrpFlag, setHrpFlag] = useState(false);
-  const [vitalsSaved, setVitalsSaved] = useState(false);
+  const [formalHrp, setFormalHrp] = useState(false);
+  const [hrpRecordedBy, setHrpRecordedBy] = useState('');
+  const [ancDates, setAncDates] = useState<Record<number, string>>({});
+  const [ancHb, setAncHb] = useState('');
+  const [ancBp, setAncBp] = useState('');
+  const [referralNote, setReferralNote] = useState('');
+  const [deliveryDate, setDeliveryDate] = useState('');
+  const [deliveryOutcome, setDeliveryOutcome] = useState<DeliveryOutcome | undefined>(undefined);
+  const [pncDays, setPncDays] = useState<number[]>([]);
+  const [careTags, setCareTags] = useState<Record<string, CareTagStatus>>({});
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!visible || !member) return;
-    setLocalTags({ ...(member.pregnancyCare?.tags || {}) });
-    const parsedLmp = parseClinicalDate(member.lmpDate);
-    const parsedEdd = parseClinicalDate(member.expectedDeliveryDate);
-    setLmpInput(parsedLmp ? formatClinicalDate(parsedLmp) : member.lmpDate || '');
-    setEddInput(parsedEdd ? formatClinicalDate(parsedEdd) : member.expectedDeliveryDate || '');
-    setHbInput(member.pregnancyCare?.hb != null ? String(member.pregnancyCare.hb) : '');
-    setBpInput(member.pregnancyCare?.bp || '');
-    setHrpFlag(Boolean(member.isHrp));
-    setVitalsSaved(false);
-  }, [visible, member?.id]);
-
-  const metrics = useMemo(
-    () =>
-      calculatePregnancyMetrics({
-        lmpDate: lmpInput,
-        expectedDeliveryDate: eddInput,
-        isHrp: hrpFlag,
-        hb: hbInput,
-        bp: bpInput,
-        age: member?.age,
-      }),
-    [lmpInput, eddInput, hrpFlag, hbInput, bpInput, member?.age]
-  );
-
-  if (!member) return null;
-
-  const riskLabel = (code: PregnancyRiskCode): string => {
-    switch (code) {
-      case 'hrp_flag':
-        return tr('HRP Marked', 'उच्च जोखीम नोंद');
-      case 'severe_anemia':
-        return tr('Severe Anemia (Hb < 7)', 'तीव्र रक्तक्षय (Hb < ७)');
-      case 'anemia':
-        return tr('Low Hb (< 11 g/dL)', 'कमी हिमोग्लोबिन (< ११)');
-      case 'hypertension':
-        return tr('High BP (≥ 140/90)', 'उच्च रक्तदाब (≥ १४०/९०)');
-      case 'teen_pregnancy':
-        return tr('Age < 18 yrs', 'वय १८ पेक्षा कमी');
-      case 'advanced_maternal_age':
-        return tr('Age > 35 yrs', 'वय ३५ पेक्षा जास्त');
+    if (!liveMember) return;
+    setError('');
+    setRegDate(liveMember.pregnancyRegistrationDate || '');
+    setLmpInput(liveMember.lmpDate || '');
+    setEddInput(liveMember.expectedDeliveryDate || '');
+    setFormalHrp(Boolean(liveMember.isHrp));
+    setHrpRecordedBy(liveMember.hrpRecordedBy || '');
+    const map: Record<number, string> = {};
+    for (const v of liveMember.pregnancyCare?.ancVisits || []) {
+      map[v.visitNumber] = v.date;
     }
-  };
+    setAncDates(map);
+    setDeliveryDate(liveMember.deliveryDate || '');
+    setDeliveryOutcome(liveMember.deliveryOutcome);
+    setPncDays(liveMember.pregnancyCare?.pncDays || []);
+    setCareTags(liveMember.pregnancyCare?.careTags || {});
+  }, [liveMember?.id, visible]);
 
-  const handleToggleTag = (code: string) => {
-    const current = localTags[code] || 'Not Given';
-    const next: CareTagStatus = current === 'Given' ? 'Due' : current === 'Due' ? 'Not Given' : 'Given';
-    const nextTags = { ...localTags, [code]: next };
-    setLocalTags(nextTags);
-
-    const parsedHb = hbInput.trim() ? Number(hbInput) : undefined;
-    updatePregnancyCare(member.id, {
-      lmpDate: toIsoDate(lmpInput) || undefined,
-      expectedDeliveryDate: toIsoDate(eddInput) || (metrics.edd ? toIsoDate(formatClinicalDate(metrics.edd)) || undefined : undefined),
-      isHrp: hrpFlag,
-      pregnancyCare: {
-        ...(member.pregnancyCare || {}),
-        tags: nextTags,
-        ...(parsedHb != null && Number.isFinite(parsedHb) ? { hb: parsedHb } : {}),
-        ...(bpInput.trim() ? { bp: bpInput.trim() } : {}),
-        highRiskFactors: metrics.riskReasons,
-      },
-    }).catch(() => {});
-  };
+  if (!liveMember || !timeline) return null;
 
   const handleLmpChange = (val: string) => {
-    const cleaned = val.replace(/[^0-9/\-]/g, '');
-    setLmpInput(cleaned);
-    setVitalsSaved(false);
-    const parsed = parseClinicalDate(cleaned);
+    setLmpInput(val);
+    const parsed = parseClinicalDate(val);
     if (parsed) {
       setEddInput(formatClinicalDate(calculateEdd(parsed)));
     }
   };
 
-  const handleToggleHrp = () => {
-    const nextHrp = !hrpFlag;
-    setHrpFlag(nextHrp);
-    const parsedHb = hbInput.trim() ? Number(hbInput) : undefined;
-    updatePregnancyCare(member.id, {
-      isHrp: nextHrp,
-      pregnancyCare: {
-        ...(member.pregnancyCare || {}),
-        tags: localTags,
-        ...(parsedHb != null && Number.isFinite(parsedHb) ? { hb: parsedHb } : {}),
-        ...(bpInput.trim() ? { bp: bpInput.trim() } : {}),
-        highRiskFactors: metrics.riskReasons,
-      },
-    }).catch(() => {});
+  const toggleAncDone = (num: 1 | 2 | 3 | 4) => {
+    setAncDates((prev) => {
+      const next = { ...prev };
+      if (next[num]) delete next[num];
+      else next[num] = formatClinicalDate(new Date());
+      return next;
+    });
   };
 
-  const handleSaveDetails = async () => {
-    const parsedHb = hbInput.trim() ? Number(hbInput) : undefined;
-    await updatePregnancyCare(member.id, {
-      lmpDate: toIsoDate(lmpInput) || undefined,
-      expectedDeliveryDate:
-        toIsoDate(eddInput) ||
-        (metrics.edd ? toIsoDate(formatClinicalDate(metrics.edd)) || undefined : undefined),
-      isHrp: hrpFlag,
-      pregnancyCare: {
-        ...(member.pregnancyCare || {}),
-        tags: localTags,
-        hb: parsedHb != null && Number.isFinite(parsedHb) ? parsedHb : undefined,
-        bp: bpInput.trim() || undefined,
-        highRiskFactors: metrics.riskReasons,
-      },
-    });
-    setVitalsSaved(true);
+  const togglePncDay = (day: number) => {
+    setPncDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]));
   };
+
+  const cycleCareTag = (code: string) => {
+    setCareTags((prev) => {
+      const cur = prev[code] || 'Not Given';
+      const next: CareTagStatus =
+        cur === 'Not Given' ? 'Given' : cur === 'Given' ? 'Due' : 'Not Given';
+      return { ...prev, [code]: next };
+    });
+  };
+
+  const handleSave = async () => {
+    setError('');
+    if (formalHrp && !hrpRecordedBy.trim()) {
+      setError(
+        tr(
+          'High-risk pregnancy status can only be saved with the authorising clinician / ANM / CHO name.',
+          'उच्च-जोखीम गर्भधारणा स्थिती नोंदवण्यासाठी प्रमाणित करणाऱ्या ANM / वैद्यकीय अधिकाऱ्याचे नाव आवश्यक आहे.'
+        )
+      );
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const locCheck = proximity?.valid
+        ? proximity
+        : await validateProximityToFamily(family?.location);
+      setProximity(locCheck);
+      if (!locCheck.valid) {
+        // Draft stays untouched!
+        setError(locCheck.message);
+        return;
+      }
+
+      const existingVisits = [...(liveMember.pregnancyCare?.ancVisits || [])];
+      const byNum = new Map(existingVisits.map((v) => [v.visitNumber, v]));
+      ([1, 2, 3, 4] as const).forEach((num) => {
+        if (ancDates[num]) {
+          const prev = byNum.get(num);
+          byNum.set(num, {
+            ...(prev || {}),
+            visitNumber: num,
+            date: ancDates[num],
+            ...(num === 1 || !prev
+              ? {
+                  ...(ancHb.trim() ? { hb: Number(ancHb) } : {}),
+                  ...(ancBp.includes('/')
+                    ? {
+                        bpSys: Number(ancBp.split('/')[0]),
+                        bpDia: Number(ancBp.split('/')[1]),
+                      }
+                    : {}),
+                }
+              : {}),
+            ...(referralNote.trim() ? { notes: referralNote.trim() } : {}),
+          });
+        } else {
+          byNum.delete(num);
+        }
+      });
+
+      const hasDelivered = Boolean(deliveryOutcome || deliveryDate.trim());
+      const nextCare: PregnancyCareRecord = {
+        ...(liveMember.pregnancyCare || {}),
+        careTags,
+        ancVisits: Array.from(byNum.values()),
+        pncDays,
+        outcome:
+          deliveryOutcome === 'live_birth' || deliveryOutcome === 'stillbirth'
+            ? 'Delivered'
+            : deliveryOutcome === 'miscarriage' || deliveryOutcome === 'abortion'
+            ? 'Abortion'
+            : 'Ongoing',
+        outcomeDate: deliveryDate.trim() || undefined,
+        updatedAt: new Date().toISOString(),
+      };
+
+      await updatePregnancyCare(
+        liveMember.id,
+        {
+          isPregnant: hasDelivered ? false : true,
+          pregnancyRegistrationDate: regDate.trim() || undefined,
+          lmpDate: lmpInput.trim() || undefined,
+          expectedDeliveryDate: eddInput.trim() || undefined,
+          isHrp: formalHrp,
+          hrpRecordedBy: formalHrp ? hrpRecordedBy.trim() : undefined,
+          deliveryDate: deliveryDate.trim() || undefined,
+          deliveryOutcome,
+          pregnancyCare: nextCare,
+        },
+        locCheck.evidence
+      );
+
+      onClose();
+    } catch (e: any) {
+      setError(e?.message || tr('Could not save pregnancy care record.', 'मातृत्व काळजी नोंद जतन करता आली नाही.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const progressSpeech =
+    language === 'mr'
+      ? `${liveMember.name} मातृत्व काळजी प्रगती. आवश्यक टप्पे ${timeline.requiredMilestonesCount}, पूर्ण टप्पे ${timeline.completedMilestonesCount}, बाकी टप्पे ${timeline.pendingMilestonesCount}. ${
+          timeline.nextActionMilestone ? `पुढील आवश्यक तपासणी: ${timeline.nextActionMilestone.titleMr}.` : ''
+        }`
+      : `${liveMember.name} pregnancy care progress. Required milestones: ${timeline.requiredMilestonesCount}, completed: ${timeline.completedMilestonesCount}, pending: ${timeline.pendingMilestonesCount}. ${
+          timeline.nextActionMilestone ? `Next action: ${timeline.nextActionMilestone.titleEn}.` : ''
+        }`;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
-          <View style={styles.modalHeader}>
+      <View style={styles.overlay}>
+        <View style={styles.sheet}>
+          <View style={styles.header}>
             <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Baby size={20} color={Colors.primary} />
-                <Text style={styles.modalTitle}>{member.name}</Text>
-              </View>
-              <Text style={styles.modalSub}>
-                {tr('Pregnancy care & ANC card', 'गर्भधारणा सेवा व ANC कार्ड')}
-                {member.age != null ? ` • ${member.age} ${tr('yrs', 'वर्षे')}` : ''}
+              <Text style={styles.title}>{liveMember.name}</Text>
+              <Text style={styles.subtitle}>
+                {timeline.phase === 'POSTNATAL'
+                  ? tr('Postnatal Care (HBNC) Timeline', 'प्रसूतीपश्चात काळजी (HBNC) वेळापत्रक')
+                  : tr('Pregnancy Care & ANC Timeline', 'गर्भवती काळजी व प्रसूतीपूर्व वेळापत्रक')}
+                {timeline.gestationalWeeks != null ? ` • ${timeline.gestationalWeeks} ${tr('wks', 'आठवडे')}` : ''}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-              <X size={22} color={Colors.textSecondary} />
+            <SpeakButton id={`preg-summary-${liveMember.id}`} text={progressSpeech} />
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+              <X size={20} color={color.ink} />
             </TouchableOpacity>
           </View>
 
-          <ScrollView contentContainerStyle={styles.scrollBody} keyboardShouldPersistTaps="handled">
-            {/* Dynamic status card */}
-            <View style={styles.summaryGrid}>
-              <View style={styles.summaryTile}>
-                <Text style={styles.metaLabel}>{tr('Month', 'महिना')}</Text>
-                <Text style={styles.summaryVal}>
-                  {metrics.pregnancyMonth != null ? `${metrics.pregnancyMonth}/9` : '—'}
-                </Text>
-              </View>
-              <View style={styles.summaryTile}>
-                <Text style={styles.metaLabel}>{tr('Trimester', 'तिमाही')}</Text>
-                <Text style={styles.summaryVal}>
-                  {metrics.trimester != null ? `${metrics.trimester}` : '—'}
-                </Text>
-              </View>
-              <View style={styles.summaryTile}>
-                <Text style={styles.metaLabel}>EDD</Text>
-                <Text style={styles.summaryVal}>
-                  {metrics.edd ? formatClinicalDate(metrics.edd) : '—'}
-                </Text>
-              </View>
-            </View>
+          <ScrollView contentContainerStyle={styles.body}>
+            <LocationGateBanner family={family} onStatusChange={setProximity} />
 
-            {metrics.isDeliveryNear ? (
-              <View style={styles.nearBanner}>
-                <Calendar size={16} color="#B91C1C" />
-                <Text style={styles.nearText}>
-                  {tr('Delivery near', 'प्रसूती जवळ')}
-                  {metrics.daysToEdd != null
-                    ? metrics.daysToEdd >= 0
-                      ? ` • ${metrics.daysToEdd} ${tr('days left', 'दिवस बाकी')}`
-                      : ` • ${tr('EDD passed', 'तारीख उलटली')}`
-                    : ''}
-                </Text>
-              </View>
-            ) : null}
+            {/* Visual Progress & Milestone Track */}
+            <MetricStrip
+              items={[
+                {
+                  key: 'wks',
+                  value: timeline.gestationalWeeks != null ? `${timeline.gestationalWeeks}w` : timeline.phase === 'POSTNATAL' ? 'PNC' : '—',
+                  label: timeline.phase === 'POSTNATAL' ? tr('Phase', 'टप्पा') : tr('Weeks', 'आठवडे'),
+                  icon: Baby,
+                  tone: 'accent',
+                },
+                {
+                  key: 'done',
+                  value: timeline.completedMilestonesCount,
+                  label: tr('Done', 'पूर्ण'),
+                  icon: Check,
+                  tone: 'green',
+                },
+                {
+                  key: 'pend',
+                  value: timeline.pendingMilestonesCount,
+                  label: tr('Pending', 'बाकी'),
+                  icon: Clock,
+                  tone: timeline.pendingMilestonesCount > 0 ? 'amber' : 'neutral',
+                },
+                {
+                  key: 'edd',
+                  value: timeline.eddIso ? timeline.eddIso.slice(5) : timeline.deliveryDateIso ? timeline.deliveryDateIso.slice(5) : '—',
+                  label: timeline.phase === 'POSTNATAL' ? tr('Delivered', 'प्रसूती') : 'EDD',
+                  icon: HeartPulse,
+                  tone: timeline.formallyHighRisk ? 'red' : 'neutral',
+                },
+              ]}
+            />
 
-            {/* High Risk banner + toggle */}
-            <View style={[styles.hrpCard, metrics.isHighRisk && styles.hrpCardActive]}>
-              <View style={styles.hrpHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                  <ShieldAlert size={18} color={metrics.isHighRisk ? '#DC2626' : Colors.textSecondary} />
-                  <Text style={[styles.hrpTitle, metrics.isHighRisk && { color: '#991B1B' }]}>
-                    {metrics.isHighRisk
-                      ? tr('High Risk (HRP)', 'उच्च जोखीम (HRP)')
-                      : tr('Normal risk', 'सामान्य स्थिती')}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={[styles.hrpToggleBtn, hrpFlag && styles.hrpToggleActive]}
-                  onPress={handleToggleHrp}
-                  activeOpacity={0.75}
-                >
-                  <Text style={[styles.hrpToggleText, hrpFlag && { color: '#FFFFFF' }]}>
-                    {hrpFlag ? tr('HRP: ON', 'HRP: होय') : tr('Mark HRP', 'HRP नोंदवा')}
-                  </Text>
-                </TouchableOpacity>
+            <View style={styles.progressCard}>
+              <View style={styles.progressTop}>
+                <Text style={styles.sectionTitle}>
+                  {timeline.phase === 'POSTNATAL' ? tr('HBNC Stepper', 'प्रसूतीपश्चात टप्पे') : tr('ANC Stepper', 'ANC तपासणी टप्पे')}
+                </Text>
+                <SpeakButton id={`preg-progress-${liveMember.id}`} text={progressSpeech} />
               </View>
-              {metrics.riskReasons.length > 0 ? (
-                <View style={styles.riskChipWrap}>
-                  {metrics.riskReasons.map((code) => (
-                    <View key={code} style={styles.riskChip}>
-                      <HeartPulse size={12} color="#B91C1C" />
-                      <Text style={styles.riskChipText}>{riskLabel(code)}</Text>
-                    </View>
-                  ))}
-                </View>
+              <StepProgressTrack
+                steps={timeline.milestones.slice(0, 6).map((m, idx) => ({
+                  key: m.id,
+                  label: timeline.phase === 'POSTNATAL' ? m.id.replace('PNC-', '') : `ANC ${idx + 1}`,
+                  status:
+                    m.status === 'Completed'
+                      ? 'done'
+                      : m.status === 'Overdue'
+                      ? 'overdue'
+                      : m.status === 'Due'
+                      ? 'active'
+                      : 'pending',
+                }))}
+              />
+              {timeline.nextActionMilestone ? (
+                <Text style={styles.nextActionText}>
+                  {tr('Next:', 'पुढील:')} {tr(timeline.nextActionMilestone.titleEn, timeline.nextActionMilestone.titleMr)}
+                  {timeline.nextActionMilestone.dueDateIso ? ` (${timeline.nextActionMilestone.dueDateIso})` : ''}
+                </Text>
               ) : null}
             </View>
 
-            {/* Dates & Vitals */}
-            <View style={styles.vitalsCard}>
-              <View style={styles.twoCol}>
-                <View style={styles.inputCol}>
-                  <Text style={styles.inputLabel}>{tr('LMP (DD/MM/YYYY)', 'LMP तारीख')}</Text>
-                  <TextInput
-                    style={styles.smallInput}
-                    value={lmpInput}
-                    onChangeText={handleLmpChange}
-                    placeholder="DD/MM/YYYY"
-                    maxLength={10}
-                    keyboardType="numbers-and-punctuation"
-                  />
-                </View>
-                <View style={styles.inputCol}>
-                  <Text style={styles.inputLabel}>{tr('EDD (DD/MM/YYYY)', 'EDD तारीख')}</Text>
-                  <TextInput
-                    style={styles.smallInput}
-                    value={eddInput}
-                    onChangeText={(v) => { setEddInput(v.replace(/[^0-9/\-]/g, '')); setVitalsSaved(false); }}
-                    placeholder="DD/MM/YYYY"
-                    maxLength={10}
-                    keyboardType="numbers-and-punctuation"
-                  />
-                </View>
+            {/* Screening Alerts (Distinct from formal HRP diagnosis) */}
+            {timeline.screeningAlerts.map((alert, i) => (
+              <View key={i} style={styles.alertBox}>
+                <AlertTriangle size={16} color="#B45309" />
+                <Text style={styles.alertText}>{tr(alert.en, alert.mr)}</Text>
               </View>
-              <View style={[styles.twoCol, { marginTop: 8 }]}>
-                <View style={styles.inputCol}>
-                  <Text style={styles.inputLabel}>{tr('Hb (g/dL)', 'हिमोग्लोबिन (Hb)')}</Text>
-                  <TextInput
-                    style={styles.smallInput}
-                    value={hbInput}
-                    onChangeText={(v) => { setHbInput(sanitizeDecimal(v)); setVitalsSaved(false); }}
-                    placeholder="11.5"
-                    keyboardType="decimal-pad"
-                    maxLength={5}
-                  />
-                </View>
-                <View style={styles.inputCol}>
-                  <Text style={styles.inputLabel}>{tr('BP (mmHg)', 'रक्तदाब (BP)')}</Text>
-                  <TextInput
-                    style={styles.smallInput}
-                    value={bpInput}
-                    onChangeText={(v) => { setBpInput(v.replace(/[^0-9/]/g, '')); setVitalsSaved(false); }}
-                    placeholder="120/80"
-                    maxLength={7}
-                  />
-                </View>
+            ))}
+
+            {/* Dates & Registration */}
+            <Text style={styles.sectionTitle}>{tr('Registration & Gestation Dates', 'नोंदणी व तारखा')}</Text>
+            <View style={styles.row2}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.lbl}>{tr('Registration Date', 'नोंदणी तारीख')}</Text>
+                <TextInput
+                  value={regDate}
+                  onChangeText={setRegDate}
+                  placeholder="YYYY-MM-DD"
+                  style={styles.input}
+                />
               </View>
-              <TouchableOpacity style={styles.saveVitalsBtn} onPress={handleSaveDetails} activeOpacity={0.8}>
-                <Text style={styles.saveVitalsText}>
-                  {vitalsSaved
-                    ? tr('Details saved ✓', 'तपशील जतन झाले ✓')
-                    : tr('Save dates & vitals', 'तारीख व तपासणी जतन करा')}
-                </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.lbl}>{tr('LMP Date', 'शेवटची मासिक पाळी')}</Text>
+                <TextInput
+                  value={lmpInput}
+                  onChangeText={handleLmpChange}
+                  placeholder="YYYY-MM-DD"
+                  style={styles.input}
+                />
+              </View>
+            </View>
+            <View>
+              <Text style={styles.lbl}>{tr('Expected Delivery Date (EDD)', 'संभाव्य प्रसूती तारीख (EDD)')}</Text>
+              <TextInput
+                value={eddInput}
+                onChangeText={setEddInput}
+                placeholder="YYYY-MM-DD"
+                style={styles.input}
+              />
+            </View>
+
+            {/* Formally Recorded HRP */}
+            <View style={styles.cardBox}>
+              <TouchableOpacity onPress={() => setFormalHrp(!formalHrp)} style={styles.checkRow}>
+                <View style={[styles.checkbox, formalHrp && styles.checkboxDanger]}>
+                  {formalHrp ? <Check size={14} color="#FFF" /> : null}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.checkTitle}>
+                    {tr('Formally Recorded High-Risk Pregnancy (HRP)', 'अधिकृत नोंदवलेली उच्च-जोखीम गर्भधारणा (HRP)')}
+                  </Text>
+                  <Text style={styles.checkSub}>
+                    {tr(
+                      'Select only if diagnosed & documented by an ANM / Medical Officer.',
+                      'केवळ ANM किंवा वैद्यकीय अधिकाऱ्यांनी प्रमाणित केल्यास निवडा.'
+                    )}
+                  </Text>
+                </View>
               </TouchableOpacity>
+              {formalHrp ? (
+                <TextInput
+                  value={hrpRecordedBy}
+                  onChangeText={setHrpRecordedBy}
+                  placeholder={tr('Recorded by (Doctor / CHO / ANM name)', 'प्रमाणित करणाऱ्या डॉक्टर / ANM चे नाव')}
+                  style={styles.input}
+                />
+              ) : null}
             </View>
 
-            {/* Instant 1-tap instruction banner */}
-            <View style={styles.instructionBanner}>
-              <Text style={styles.instructionText}>
-                {tr(
-                  'Tap any item once to cycle: Given → Due → Not given',
-                  'स्थिती बदलण्यासाठी टॅप करा: दिली → देय → दिली नाही'
-                )}
-              </Text>
-            </View>
+            {/* Milestones Checklist */}
+            <Text style={styles.sectionTitle}>
+              {timeline.phase === 'POSTNATAL'
+                ? tr('Postnatal Care (HBNC) Visits', 'प्रसूतीपश्चात गृहभेट टप्पे')
+                : tr('ANC Care Milestones', 'प्रसूतीपूर्व तपासणी टप्पे (ANC)')}
+            </Text>
 
-            {/* Instant-tap ANC & Medicine Tags */}
-            {CARE_SECTIONS.map((sec) => (
-              <View key={sec.titleEn} style={styles.stageBlock}>
-                <View style={styles.stageHeader}>
-                  <Text style={styles.stageTitle}>{isMr ? sec.titleMr : sec.titleEn}</Text>
-                </View>
-                {sec.items.map((item) => {
-                  const status: CareTagStatus = localTags[item.code] || 'Not Given';
-                  const isGiven = status === 'Given';
-                  const isDue = status === 'Due';
+            {timeline.phase !== 'POSTNATAL' ? (
+              <View style={{ gap: 8 }}>
+                {timeline.milestones.map((ms, idx) => {
+                  const num = (idx + 1) as 1 | 2 | 3 | 4;
+                  const doneDate = ancDates[num];
                   return (
-                    <Pressable
-                      key={item.code}
-                      onPress={() => handleToggleTag(item.code)}
-                      style={({ pressed }) => [
-                        styles.tagRow,
-                        isGiven && styles.tagRowGiven,
-                        isDue && styles.tagRowDue,
-                        pressed && { opacity: 0.78 },
-                      ]}
+                    <TouchableOpacity
+                      key={ms.id}
+                      onPress={() => toggleAncDone(num)}
+                      style={[styles.msCard, doneDate && styles.msCardDone]}
                     >
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.tagName}>{isMr ? item.nameMr : item.nameEn}</Text>
-                        <Text style={styles.tagCode}>{item.code}</Text>
+                        <Text style={styles.msTitle}>{tr(ms.titleEn, ms.titleMr)}</Text>
+                        <Text style={styles.msSub}>
+                          {doneDate
+                            ? `${tr('Completed:', 'पूर्ण:')} ${doneDate}`
+                            : `${tr(ms.windowLabelEn, ms.windowLabelMr)}${
+                                ms.dueDateIso ? ` • ${tr('Due', 'देय')}: ${ms.dueDateIso}` : ''
+                              } • ${ms.status}`}
+                        </Text>
                       </View>
-                      <View
-                        style={[
-                          styles.statusPill,
-                          isGiven ? styles.pillGiven : isDue ? styles.pillDue : styles.pillNotGiven,
-                        ]}
-                      >
-                        {isGiven ? (
-                          <>
-                            <Check size={12} color="#15803D" style={{ marginRight: 4 }} />
-                            <Text style={styles.textGiven}>{tr('Given', 'दिली')}</Text>
-                          </>
-                        ) : isDue ? (
-                          <>
-                            <Clock size={12} color="#B45309" style={{ marginRight: 4 }} />
-                            <Text style={styles.textDue}>{tr('Due', 'देय')}</Text>
-                          </>
-                        ) : (
-                          <>
-                            <AlertCircle size={12} color="#B91C1C" style={{ marginRight: 4 }} />
-                            <Text style={styles.textNotGiven}>{tr('Not given', 'दिली नाही')}</Text>
-                          </>
-                        )}
+                      <View style={[styles.checkbox, doneDate && styles.checkboxOk]}>
+                        {doneDate ? <Check size={14} color="#FFF" /> : null}
                       </View>
-                    </Pressable>
+                    </TouchableOpacity>
+                  );
+                })}
+                <View style={styles.row2}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.lbl}>{tr('Latest Hb (g/dL)', 'नवीनतम हिमोग्लोबिन')}</Text>
+                    <TextInput
+                      value={ancHb}
+                      onChangeText={setAncHb}
+                      keyboardType="decimal-pad"
+                      placeholder="11.5"
+                      style={styles.input}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.lbl}>{tr('Latest BP (mmHg)', 'नवीनतम रक्तदाब')}</Text>
+                    <TextInput
+                      value={ancBp}
+                      onChangeText={setAncBp}
+                      placeholder="120/80"
+                      style={styles.input}
+                    />
+                  </View>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.pncWrap}>
+                {([3, 7, 14, 21, 28, 42] as const).map((day) => {
+                  const active = pncDays.includes(day);
+                  return (
+                    <TouchableOpacity
+                      key={day}
+                      onPress={() => togglePncDay(day)}
+                      style={[styles.pncChip, active && styles.pncChipOn]}
+                    >
+                      <Text style={[styles.pncText, active && { color: '#FFF' }]}>
+                        {tr(`Day ${day}`, `दिवस ${day}`)}
+                      </Text>
+                    </TouchableOpacity>
                   );
                 })}
               </View>
-            ))}
-          </ScrollView>
+            )}
 
-          <TouchableOpacity style={styles.doneBtn} onPress={onClose} activeOpacity={0.85}>
-            <Text style={styles.doneBtnText}>{tr('Done (Close)', 'पूर्ण (बंद करा)')}</Text>
-          </TouchableOpacity>
+            {/* Quick Medicines & Labs */}
+            <Text style={styles.sectionTitle}>{tr('Td, Medicines & Tests', 'लस, औषधे व तपासण्या')}</Text>
+            <View style={styles.tagsWrap}>
+              {QUICK_CARE_ITEMS.map((item) => {
+                const st = careTags[item.code] || 'Not Given';
+                return (
+                  <TouchableOpacity
+                    key={item.code}
+                    onPress={() => cycleCareTag(item.code)}
+                    style={[
+                      styles.tagPill,
+                      st === 'Given' && { backgroundColor: color.greenSoft, borderColor: color.green },
+                      st === 'Due' && { backgroundColor: color.amberSoft, borderColor: color.amber },
+                    ]}
+                  >
+                    <Text style={styles.tagText}>
+                      {tr(item.nameEn, item.nameMr)}: {st === 'Given' ? tr('Given', 'दिले') : st === 'Due' ? tr('Due', 'देय') : tr('No', 'नाही')}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Delivery Outcome & PNC Transition */}
+            <Text style={styles.sectionTitle}>{tr('Delivery Outcome & Postnatal Transition', 'प्रसूती परिणाम व प्रसूतीपश्चात नोंद')}</Text>
+            <View style={styles.tagsWrap}>
+              {DELIVERY_OUTCOMES.map((o) => {
+                const selected = deliveryOutcome === o.key;
+                return (
+                  <TouchableOpacity
+                    key={o.key}
+                    onPress={() => setDeliveryOutcome(selected ? undefined : o.key)}
+                    style={[styles.tagPill, selected && { borderColor: color.accent, backgroundColor: color.accentSoft }]}
+                  >
+                    <Text style={[styles.tagText, selected && { color: color.accent, fontWeight: '700' }]}>
+                      {tr(o.labelEn, o.labelMr)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            {deliveryOutcome ? (
+              <TextInput
+                value={deliveryDate}
+                onChangeText={setDeliveryDate}
+                placeholder={tr('Delivery Date (YYYY-MM-DD)', 'प्रसूतीची तारीख (YYYY-MM-DD)')}
+                style={styles.input}
+              />
+            ) : null}
+
+            <TextInput
+              value={referralNote}
+              onChangeText={setReferralNote}
+              placeholder={tr('Referral / Clinical follow-up notes', 'संदर्भ किंवा तपासणी टीप')}
+              style={styles.input}
+            />
+
+            {error ? <Text style={styles.errText}>{error}</Text> : null}
+
+            <TouchableOpacity
+              onPress={handleSave}
+              disabled={saving}
+              style={[styles.saveBtn, saving && { opacity: 0.6 }]}
+            >
+              <Text style={styles.saveBtnText}>
+                {saving ? tr('Saving...', 'जतन होत आहे...') : tr('Save Maternal Care Record', 'मातृत्व काळजी नोंद जतन करा')}
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -430,133 +556,123 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
 };
 
 const styles = StyleSheet.create({
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingTop: 18,
-    paddingHorizontal: 16,
-    paddingBottom: 24,
-    maxHeight: '92%',
+  overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '92%' },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: color.line,
   },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
-  modalTitle: { fontSize: 17, fontWeight: '700', color: Colors.textPrimary },
-  modalSub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
-  closeBtn: { padding: 6 },
-  scrollBody: { paddingBottom: 16, gap: 10 },
-  summaryGrid: { flexDirection: 'row', gap: 8 },
-  summaryTile: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+  title: { fontSize: 18, fontWeight: '800', color: color.ink },
+  subtitle: { fontSize: 12, color: color.muted, marginTop: 2 },
+  closeBtn: { padding: 8, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  body: { padding: 16, paddingBottom: 32, gap: 10 },
+  progressCard: {
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: color.line,
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: color.canvas,
+    gap: 8,
   },
-  metaLabel: { fontSize: 11, color: Colors.textSecondary },
-  summaryVal: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary, marginTop: 2 },
-  nearBanner: {
+  progressTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sectionTitle: { fontSize: 14, fontWeight: '800', color: color.ink, marginTop: 4 },
+  metricsRow: { flexDirection: 'row', gap: 8 },
+  metricBox: { flex: 1, backgroundColor: color.surface, borderRadius: 10, padding: 10, alignItems: 'center', borderWidth: 1, borderColor: color.line },
+  metricNum: { fontSize: 18, fontWeight: '800', color: color.ink },
+  metricLbl: { fontSize: 11, color: color.muted, fontWeight: '600' },
+  nextActionText: { fontSize: 12, color: color.accent, fontWeight: '700' },
+  alertBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FCA5A5',
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  nearText: { fontSize: 12, fontWeight: '700', color: '#991B1B' },
-  hrpCard: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 10,
     padding: 10,
-    gap: 8,
-  },
-  hrpCardActive: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
-  hrpHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  hrpTitle: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
-  hrpToggleBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: '#FFFFFF',
-  },
-  hrpToggleActive: { backgroundColor: '#DC2626', borderColor: '#DC2626' },
-  hrpToggleText: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
-  riskChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  riskChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: '#FEE2E2',
-  },
-  riskChipText: { fontSize: 11, fontWeight: '700', color: '#991B1B' },
-  vitalsCard: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: Colors.border,
     borderRadius: 10,
-    padding: 10,
-  },
-  twoCol: { flexDirection: 'row', gap: 8 },
-  inputCol: { flex: 1 },
-  inputLabel: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary, marginBottom: 4 },
-  smallInput: {
+    backgroundColor: color.amberSoft,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: color.amber,
+  },
+  alertText: { flex: 1, fontSize: 12, color: color.amberText, lineHeight: 17 },
+  row2: { flexDirection: 'row', gap: 10 },
+  lbl: { fontSize: 12, fontWeight: '600', color: color.muted, marginBottom: 4 },
+  input: {
+    borderWidth: 1,
+    borderColor: color.line,
     borderRadius: 8,
-    backgroundColor: '#FFFFFF',
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.textPrimary,
-  },
-  saveVitalsBtn: {
-    marginTop: 10,
-    backgroundColor: Colors.primaryLight,
-    borderRadius: 8,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  saveVitalsText: { fontSize: 12, fontWeight: '700', color: Colors.primary },
-  instructionBanner: { backgroundColor: '#EFF6FF', borderRadius: 8, padding: 8 },
-  instructionText: { fontSize: 11, color: '#1E40AF' },
-  stageBlock: { gap: 6 },
-  stageHeader: { backgroundColor: '#F3F4F6', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6 },
-  stageTitle: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
-  tagRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 12,
     paddingVertical: 9,
+    backgroundColor: color.surface,
+    fontSize: 14,
+    color: color.ink,
   },
-  tagRowGiven: { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' },
-  tagRowDue: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
-  tagName: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
-  tagCode: { fontSize: 10, color: Colors.textMuted, marginTop: 1 },
-  statusPill: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  pillGiven: { backgroundColor: '#DCFCE7' },
-  pillDue: { backgroundColor: '#FEF3C7' },
-  pillNotGiven: { backgroundColor: '#FEE2E2' },
-  textGiven: { fontSize: 11, fontWeight: '700', color: '#15803D' },
-  textDue: { fontSize: 11, fontWeight: '700', color: '#B45309' },
-  textNotGiven: { fontSize: 11, fontWeight: '700', color: '#B91C1C' },
-  doneBtn: { backgroundColor: Colors.primary, paddingVertical: 12, borderRadius: 10, alignItems: 'center', marginTop: 6 },
-  doneBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  cardBox: {
+    borderWidth: 1,
+    borderColor: color.line,
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
+    backgroundColor: color.surface,
+  },
+  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: color.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.surface,
+  },
+  checkboxDanger: { borderColor: color.red, backgroundColor: color.red },
+  checkboxOk: { borderColor: color.green, backgroundColor: color.green },
+  checkTitle: { fontSize: 13, fontWeight: '700', color: color.ink },
+  checkSub: { fontSize: 11, color: color.muted, marginTop: 2 },
+  msCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: color.line,
+    borderRadius: 10,
+    padding: 10,
+    backgroundColor: color.surface,
+  },
+  msCardDone: { borderColor: color.green, backgroundColor: color.greenSoft },
+  msTitle: { fontSize: 13, fontWeight: '700', color: color.ink },
+  msSub: { fontSize: 11, color: color.muted, marginTop: 2 },
+  pncWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  pncChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: color.surface,
+  },
+  pncChipOn: { backgroundColor: color.green, borderColor: color.green },
+  pncText: { fontSize: 12, fontWeight: '700', color: color.ink },
+  tagsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tagPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: color.canvas,
+  },
+  tagText: { fontSize: 12, color: color.ink },
+  errText: { fontSize: 12, color: color.redText, fontWeight: '700' },
+  saveBtn: {
+    backgroundColor: color.accent,
+    borderRadius: 10,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  saveBtnText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
 });

@@ -37,6 +37,32 @@ import DoctorPatients from './pages/doctor/DoctorPatients';
 
 import AshaApp from './pages/asha/AshaApp';
 
+import MbmcLogin from './pages/mbmc/MbmcLogin';
+import MbmcShell from './pages/mbmc/MbmcShell';
+import MbmcOverviewPage from './pages/mbmc/MbmcOverviewPage';
+import { MbmcOrganisationPage, MbmcUsersPage } from './pages/mbmc/MbmcOrgAndUsersPages';
+import {
+  MbmcAshaManagementPage,
+  MbmcHouseholdManagementPage,
+  MbmcBeneficiaryManagementPage,
+} from './pages/mbmc/MbmcAshaAndRegistryPages';
+import { MbmcAssignmentsPage, MbmcVisitsPage } from './pages/mbmc/MbmcOperationsPages';
+import {
+  MbmcMchPage,
+  MbmcImmunisationPage,
+  MbmcNcdPage,
+  MbmcTbPage,
+  MbmcVectorPage,
+  MbmcOutreachPage,
+} from './pages/mbmc/MbmcProgrammesPages';
+import {
+  MbmcIncentivesPage,
+  MbmcInventoryPage,
+  MbmcReportsPage,
+  MbmcAuditPage,
+  MbmcSettingsPage,
+} from './pages/mbmc/MbmcFinanceGovernancePages';
+
 export default function App() {
   return (
     <AuthProvider>
@@ -66,6 +92,30 @@ export default function App() {
               <Route path="/asha-worker" element={<AshaApp />} />
               <Route path="/asha/mobile" element={<AshaApp />} />
               <Route path="/asha-dashboard" element={<AshaAdminDashboard />} />
+
+              {/* MBMC Public Health ASHA Programme Administration Panel */}
+              <Route path="/mbmc/login" element={<MbmcLogin />} />
+              <Route path="/mbmc" element={<MbmcShell />}>
+                <Route index element={<MbmcOverviewPage />} />
+                <Route path="organisation" element={<MbmcOrganisationPage />} />
+                <Route path="users" element={<MbmcUsersPage />} />
+                <Route path="ashas" element={<MbmcAshaManagementPage />} />
+                <Route path="households" element={<MbmcHouseholdManagementPage />} />
+                <Route path="beneficiaries" element={<MbmcBeneficiaryManagementPage />} />
+                <Route path="assignments" element={<MbmcAssignmentsPage />} />
+                <Route path="visits" element={<MbmcVisitsPage />} />
+                <Route path="programmes/mch" element={<MbmcMchPage />} />
+                <Route path="programmes/immunisation" element={<MbmcImmunisationPage />} />
+                <Route path="programmes/ncd" element={<MbmcNcdPage />} />
+                <Route path="programmes/tb" element={<MbmcTbPage />} />
+                <Route path="programmes/vector" element={<MbmcVectorPage />} />
+                <Route path="programmes/outreach" element={<MbmcOutreachPage />} />
+                <Route path="incentives" element={<MbmcIncentivesPage />} />
+                <Route path="inventory" element={<MbmcInventoryPage />} />
+                <Route path="reports" element={<MbmcReportsPage />} />
+                <Route path="audit" element={<MbmcAuditPage />} />
+                <Route path="settings" element={<MbmcSettingsPage />} />
+              </Route>
 
               {/* Hospital Admin & Counter Staff Console */}
               <Route path="/admin" element={<RoleShell role="admin" />}>

@@ -68,6 +68,81 @@ export function formatTileLabel(dot: Pick<HeatmapLocationInput, 'flatUnitNumber'
   return flat || padHouse(dot.houseNo);
 }
 
+/**
+ * Simplified building/cluster identification without address clutter or fabricated wings.
+ * Examples:
+ *  - wing="A", buildingName="161" -> "A Wing 161"
+ *  - wing="", buildingName="Sai Krupa" -> "Sai Krupa"
+ *  - wing="B", buildingName="B Wing 12" -> "B Wing 12" (avoids duplicating wing)
+ */
+export function formatBuildingLabel(input: {
+  buildingName?: string | null;
+  wing?: string | null;
+  clusterName?: string | null;
+  clusterType?: string | null;
+}): string {
+  const bldg = cleanStr(input.buildingName) || cleanStr(input.clusterName);
+  const rawWing = cleanStr(input.wing);
+  const wing = /^main$/i.test(rawWing) ? '' : rawWing;
+  if (!bldg && !wing) return '';
+  if (!wing) return bldg;
+  if (!bldg) return /\bwing\b/i.test(wing) ? wing : `${wing} Wing`;
+  const wingRe = new RegExp(`\\b${wing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*wing\\b|\\bwing\\s*${wing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+  if (wingRe.test(bldg)) return bldg;
+  if (/\bwing\b/i.test(wing)) return `${wing} ${bldg}`;
+  return `${wing} Wing ${bldg}`;
+}
+
+/**
+ * Checks whether a house/flat identifier already exists within the same area/cluster/building/wing/floor.
+ * House numbers are NOT assumed to be globally unique across unrelated areas/clusters.
+ */
+export function isDuplicateHouseInScope(
+  families: {
+    id?: string;
+    areaName?: string;
+    villageName?: string;
+    clusterName?: string;
+    buildingId?: string;
+    buildingName?: string;
+    wing?: string;
+    floor?: string;
+    houseNumber?: number | string;
+    flatUnitNumber?: string;
+  }[],
+  candidate: {
+    id?: string;
+    areaName?: string;
+    villageName?: string;
+    clusterName?: string;
+    buildingId?: string;
+    buildingName?: string;
+    wing?: string;
+    floor?: string;
+    houseNumber?: number | string;
+    flatUnitNumber?: string;
+  }
+): boolean {
+  const normVal = (v?: string | number | null) => String(v ?? '').trim().toLowerCase();
+  const cHouse = normVal(candidate.flatUnitNumber || candidate.houseNumber);
+  if (!cHouse) return false;
+  const cArea = normVal(candidate.areaName || candidate.villageName);
+  const cCluster = normVal(candidate.buildingId || candidate.clusterName || candidate.buildingName);
+  const cWing = normVal(candidate.wing);
+  const cFloor = normVal(candidate.floor);
+
+  return families.some((f) => {
+    if (candidate.id && f.id === candidate.id) return false;
+    const fHouse = normVal(f.flatUnitNumber || f.houseNumber);
+    if (fHouse !== cHouse) return false;
+    const fArea = normVal(f.areaName || f.villageName);
+    const fCluster = normVal(f.buildingId || f.clusterName || f.buildingName);
+    const fWing = normVal(f.wing);
+    const fFloor = normVal(f.floor);
+    return fArea === cArea && fCluster === cCluster && fWing === cWing && fFloor === cFloor;
+  });
+}
+
 /** Concise breadcrumb string: Building • Wing • Floor • Flat/House. */
 export function formatLocationBreadcrumb(
   dot: Pick<HeatmapLocationInput, 'buildingName' | 'wing' | 'floor' | 'flatUnitNumber' | 'houseNo' | 'villageName'>,

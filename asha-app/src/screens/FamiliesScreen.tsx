@@ -1,10 +1,60 @@
 /**
- * परिवार (Families) — searchable household list (big house number · members · R/A/G status).
- * From the ＋ sheet: `autoOpenCreate` opens the new-family form; `intent` shows members inline
- * so one tap reaches the member (to start a survey or a referral).
+ * Families & Hierarchical Geography Screen:
+ *  - Hierarchy drill-down: Area -> Street / Slum Cluster -> Building -> Family -> Members
+ *  - Simplified building labels (`A Wing 161` without fake wings or address repetition)
+ *  - Structured Family Creation Workflow with separate mandatory Building GPS + Family GPS capture
  */
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  normalizePhone,
+  ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import {
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
+  ChevronRight,
+  HousePlus,
+  Layers,
+  List,
+  MapPin,
+  Mic,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldAlert,
+  UserRound,
+  Users,
+  X,
+} from 'lucide-react-native';
+import { StatusBadge } from '../components/StatusBadge';
+import { SpeakButton } from '../components/SpeakButton';
+import { MetricStrip, StepProgressTrack } from '../components/VisualCharts';
+import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { useOfflineData } from '../context/OfflineDataContext';
+import { fuzzySearchFamilies, SearchMatchResult } from '../services/fuzzySearch';
+import {
+  formatBuildingLabel,
+  formatTileLabel,
+} from '../services/locationHeatmap';
+import {
+  acquireCurrentLocation,
+  LocationAcquisitionResult,
+  openDeviceLocationSettings,
+} from '../services/locationService';
+import {
   validateBuildingName,
   validateFlatUnitNumber,
   validateFloor,
@@ -13,19 +63,16 @@ import {
   validatePhone,
   validateWing,
 } from '../services/formValidation';
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
-import { Search, Mic, X, Plus, Users, ClipboardPlus, Route, HousePlus, ChevronRight, UserRound } from 'lucide-react-native';
-import { StatusBadge } from '../components/StatusBadge';
+import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
+import {
+  BuildingRecord,
+  ClusterType,
+  FamilyMember,
+  FamilyUnit,
+  GeoPointRecord,
+} from '../types/storage';
 import { VoiceRecognition } from '../voice/speechEngine';
 import { extractSearchQuery } from '../voice/smartExtract';
-import { useOfflineData } from '../context/OfflineDataContext';
-import { useLanguage } from '../context/LanguageContext';
-import { useAuth } from '../context/AuthContext';
-import { FamilyMember, FamilyUnit } from '../types/storage';
-import { fuzzySearchFamilies, SearchMatchResult } from '../services/fuzzySearch';
-import { formatLocationBreadcrumb, formatTileLabel } from '../services/locationHeatmap';
-import { getStorageWorkerPhone } from '../storage/OfflineStorageService';
 import {
   Button,
   Card,
@@ -36,49 +83,68 @@ import {
   SkeletonRows,
   StatusPill,
   color,
-  monoCode,
   radius,
   space,
   tabularNum,
   text,
   tonePalette,
-  touch,
   useTr,
-  elevation,
 } from '../ui';
 
 interface FamiliesScreenProps {
   onSelectFamily: (houseNo: number, familyName: string) => void;
   onSelectMember?: (member: FamilyMember, houseNo: number, familyName: string) => void;
-  /** From the ＋ sheet: highlight "choose a member" for a survey or a referral. */
   intent?: 'survey' | 'referral' | null;
-  /** From the ＋ sheet: open the "new family" form immediately. */
   autoOpenCreate?: boolean;
 }
 
+type ViewMode = 'hierarchy' | 'flat';
 type Filter = 'all' | 'due' | 'visited' | 'new';
 
 const houseNoOf = (f: FamilyUnit) => Number(f.houseNumber) || f.sequentialNumber;
 
-export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, onSelectMember, intent = null, autoOpenCreate = false }) => {
+export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
+  onSelectFamily,
+  onSelectMember,
+  intent = null,
+  autoOpenCreate = false,
+}) => {
   const tr = useTr();
-  const { families, members, addFamily, isLoading } = useOfflineData();
+  const { buildings, families, members, addBuilding, addFamily, isLoading } = useOfflineData();
   const { language, localeCode } = useLanguage();
   const { user } = useAuth();
+
+  const [viewMode, setViewMode] = useState<ViewMode>(intent ? 'flat' : 'hierarchy');
+  const [selectedArea, setSelectedArea] = useState<string | null>(null);
+  const [selectedCluster, setSelectedCluster] = useState<string | null>(null);
+  const [selectedBuildingKey, setSelectedBuildingKey] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [isListening, setIsListening] = useState(false);
 
-  // New family form
+  // Structured Family Creation Wizard
   const [showAddModal, setShowAddModal] = useState(false);
-  const [newHeadName, setNewHeadName] = useState('');
-  const [newHouseNo, setNewHouseNo] = useState('');
-  const [newPhone, setNewPhone] = useState('');
+  const [wizardStep, setWizardStep] = useState<1 | 2>(1);
+  const [selectedExistingBuildingId, setSelectedExistingBuildingId] = useState<string>('');
+  const [newAreaName, setNewAreaName] = useState('');
+  const [newClusterType, setNewClusterType] = useState<ClusterType>('BUILDING');
+  const [newClusterName, setNewClusterName] = useState('');
   const [newBuildingName, setNewBuildingName] = useState('');
   const [newWing, setNewWing] = useState('');
+  const [buildingGpsState, setBuildingGpsState] = useState<LocationAcquisitionResult | null>(null);
+  const [capturingBuildingGps, setCapturingBuildingGps] = useState(false);
+  const [capturedBuildingGps, setCapturedBuildingGps] = useState<GeoPointRecord | null>(null);
+
+  const [familyGpsState, setFamilyGpsState] = useState<LocationAcquisitionResult | null>(null);
+  const [capturingFamilyGps, setCapturingFamilyGps] = useState(false);
+  const [capturedFamilyGps, setCapturedFamilyGps] = useState<GeoPointRecord | null>(null);
+
+  const [newHeadName, setNewHeadName] = useState('');
+  const [newHouseNo, setNewHouseNo] = useState('');
   const [newFloor, setNewFloor] = useState('');
   const [newFlatUnitNumber, setNewFlatUnitNumber] = useState('');
+  const [newPhone, setNewPhone] = useState('');
   const [newToiletType, setNewToiletType] = useState<FamilyUnit['toiletType'] | undefined>(undefined);
   const [newWaterSource, setNewWaterSource] = useState<FamilyUnit['waterSource'] | undefined>(undefined);
   const [newRationCardType, setNewRationCardType] = useState<FamilyUnit['rationCardType'] | undefined>(undefined);
@@ -87,7 +153,9 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (autoOpenCreate) setShowAddModal(true);
+    if (autoOpenCreate) {
+      setShowAddModal(true);
+    }
   }, [autoOpenCreate]);
 
   const startVoiceSearch = () => {
@@ -99,84 +167,357 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
     setIsListening(true);
     VoiceRecognition.start(
       localeCode,
-      (spoken) => {
-        setSearchQuery(extractSearchQuery(spoken, language));
+      (transcript) => {
+        setSearchQuery(extractSearchQuery(transcript, language));
         setIsListening(false);
       },
       () => setIsListening(false)
     );
   };
 
-  const closeForm = () => {
-    setShowAddModal(false);
+  const resetWizard = () => {
+    setWizardStep(1);
+    setSelectedExistingBuildingId('');
+    setNewAreaName(selectedArea || '');
+    setNewClusterType('BUILDING');
+    setNewClusterName(selectedCluster || '');
+    setNewBuildingName('');
+    setNewWing('');
+    setBuildingGpsState(null);
+    setCapturedBuildingGps(null);
+    setFamilyGpsState(null);
+    setCapturedFamilyGps(null);
+    setNewHeadName('');
+    setNewHouseNo('');
+    setNewFloor('');
+    setNewFlatUnitNumber('');
+    setNewPhone('');
+    setNewToiletType(undefined);
+    setNewWaterSource(undefined);
+    setNewRationCardType(undefined);
+    setNewRationCardNumber('');
     setFormError(null);
   };
 
-  const handleCreateFamily = async () => {
-    const head = newHeadName.trim().replace(/\s+/g, ' ');
-    const house = newHouseNo.trim();
-    const phoneDigits = normalizePhone(newPhone);
-    const error =
-      validateName(head, tr) ||
-      validateHouseNumber(house, tr) ||
-      validatePhone(newPhone, tr) ||
-      validateBuildingName(newBuildingName, tr) ||
-      validateWing(newWing, tr) ||
-      validateFloor(newFloor, tr) ||
-      validateFlatUnitNumber(newFlatUnitNumber, tr);
-    if (error) {
-      setFormError(error);
+  const openWizard = () => {
+    resetWizard();
+    setShowAddModal(true);
+  };
+
+  const captureBuildingLocation = async () => {
+    setFormError(null);
+    setCapturingBuildingGps(true);
+    try {
+      const res = await acquireCurrentLocation({ requireHighAccuracy: true });
+      setBuildingGpsState(res);
+      if (res.ok && res.point) {
+        setCapturedBuildingGps(res.point);
+      } else {
+        setFormError(res.message || tr('Location failed', 'ठिकाण मिळाले नाही'));
+      }
+    } finally {
+      setCapturingBuildingGps(false);
+    }
+  };
+
+  const captureFamilyLocation = async () => {
+    setFormError(null);
+    setCapturingFamilyGps(true);
+    try {
+      const res = await acquireCurrentLocation({ requireHighAccuracy: true });
+      setFamilyGpsState(res);
+      if (res.ok && res.point) {
+        setCapturedFamilyGps(res.point);
+      } else {
+        setFormError(res.message || tr('Location failed', 'ठिकाण मिळाले नाही'));
+      }
+    } finally {
+      setCapturingFamilyGps(false);
+    }
+  };
+
+  const selectedExistingBuilding = useMemo(
+    () => buildings.find((b) => b.id === selectedExistingBuildingId) || null,
+    [buildings, selectedExistingBuildingId]
+  );
+
+  const handleStep1Continue = () => {
+    setFormError(null);
+    if (selectedExistingBuilding) {
+      if (!selectedExistingBuilding.location) {
+        setFormError(
+          tr(
+            'Selected building has no saved GPS coordinates. Capture GPS before continuing.',
+            'निवडलेल्या इमारतीचे GPS ठिकाण नोंदवलेले नाही. पुढे जाण्यापूर्वी GPS घ्या.'
+          )
+        );
+        return;
+      }
+      setWizardStep(2);
       return;
     }
+
+    const area = newAreaName.trim();
+    const bldg = newBuildingName.trim();
+    if (!area) {
+      setFormError(tr('Please enter an Area / Locality name', 'कृपया परिसर / क्षेत्राचे नाव लिहा'));
+      return;
+    }
+    const bErr = validateBuildingName(bldg, tr);
+    if (bErr) {
+      setFormError(bErr);
+      return;
+    }
+    if (!bldg) {
+      setFormError(
+        newClusterType === 'SLUM_CLUSTER'
+          ? tr('Please enter slum cluster / chawl name', 'कृपया वस्ती गट / चाळीचे नाव लिहा')
+          : newClusterType === 'STREET'
+          ? tr('Please enter street / lane name', 'कृपया गल्ली / रस्त्याचे नाव लिहा')
+          : tr('Please enter building / wing identifier', 'कृपया इमारत / घर क्रमांक लिहा')
+      );
+      return;
+    }
+    const wErr = validateWing(newWing, tr);
+    if (wErr) {
+      setFormError(wErr);
+      return;
+    }
+    if (!capturedBuildingGps) {
+      setFormError(
+        tr(
+          'Mandatory: capture GPS location for the building/cluster before adding families.',
+          'अनिवार्य: कुटुंब जोडण्यापूर्वी इमारत किंवा वस्तीचे GPS ठिकाण घेणे आवश्यक आहे.'
+        )
+      );
+      return;
+    }
+    setWizardStep(2);
+  };
+
+  const handleSaveFamilyWizard = async () => {
+    setFormError(null);
+    const head = newHeadName.trim().replace(/\s+/g, ' ');
+    const phoneErr = validatePhone(newPhone, tr, false);
+    const nameErr = validateName(head, tr, true);
+    const houseErr = validateHouseNumber(newHouseNo, tr);
+    const floorErr = validateFloor(newFloor, tr);
+    const flatErr = validateFlatUnitNumber(newFlatUnitNumber, tr);
+    const firstErr = nameErr || houseErr || phoneErr || floorErr || flatErr;
+    if (firstErr) {
+      setFormError(firstErr);
+      return;
+    }
+
+    if (!capturedFamilyGps) {
+      setFormError(
+        tr(
+          'Mandatory: capture separate GPS coordinates for this household before saving.',
+          'अनिवार्य: जतन करण्यापूर्वी या घराचे स्वतंत्र GPS ठिकाण घेणे आवश्यक आहे.'
+        )
+      );
+      return;
+    }
+
     setSaving(true);
     try {
+      let buildingRecord = selectedExistingBuilding;
+      if (!buildingRecord) {
+        if (!capturedBuildingGps) {
+          setFormError(
+            tr(
+              'Building GPS coordinates are required.',
+              'इमारतीचे GPS ठिकाण आवश्यक आहे.'
+            )
+          );
+          return;
+        }
+        buildingRecord = await addBuilding({
+          areaName: newAreaName.trim(),
+          clusterType: newClusterType,
+          clusterName: newClusterName.trim() || newBuildingName.trim(),
+          buildingName: newBuildingName.trim(),
+          wing: newWing.trim() || undefined,
+          location: capturedBuildingGps,
+          ashaWorkerPhone: user?.phone || getStorageWorkerPhone(),
+        });
+      }
+
+      const houseNumberNumericOrRaw = /^\d+$/.test(newHouseNo.trim())
+        ? Number(newHouseNo.trim())
+        : newHouseNo.trim();
+      const maxSeq = families.reduce((mx, f) => Math.max(mx, f.sequentialNumber || 0), 0);
+
       await addFamily({
-        // Next free number (families.length + 1 collided with existing numbers after a delete)
-        sequentialNumber: families.reduce((max, f) => Math.max(max, Number(f.sequentialNumber) || 0), 0) + 1,
-        houseNumber: Number(house) || house,
+        sequentialNumber: maxSeq + 1,
+        houseNumber: houseNumberNumericOrRaw,
         headName: head,
-        primaryPhone: phoneDigits, // optional — members share the head's phone
-        villageName: user?.village || '',
-        buildingName: newBuildingName.trim().replace(/\s+/g, ' ') || undefined,
-        wing: newWing.trim().replace(/\s+/g, ' ') || undefined,
-        floor: newFloor.trim().replace(/\s+/g, ' ') || undefined,
-        flatUnitNumber: newFlatUnitNumber.trim().replace(/\s+/g, ' ') || undefined,
+        primaryPhone: newPhone.trim(),
+        villageName: buildingRecord.areaName,
+        areaName: buildingRecord.areaName,
+        clusterType: buildingRecord.clusterType,
+        clusterName: buildingRecord.clusterName,
+        buildingId: buildingRecord.id,
+        buildingName: buildingRecord.buildingName,
+        wing: buildingRecord.wing,
+        floor: newFloor.trim() || undefined,
+        flatUnitNumber: newFlatUnitNumber.trim() || undefined,
+        location: capturedFamilyGps,
+        buildingLocation: buildingRecord.location,
         toiletType: newToiletType,
         waterSource: newWaterSource,
         rationCardType: newRationCardType,
         rationCardNumber: newRationCardNumber.trim() || undefined,
-        bplCard: newRationCardType ? newRationCardType === 'BPL' || newRationCardType === 'AAY' : undefined,
-        visitIntervalDays: 15,
-        nextVisitDate: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
+        bplCard: newRationCardType === 'BPL' || newRationCardType === 'AAY',
+        visitIntervalDays: null,
+        nextVisitDate: '',
         lastVisitedAt: null,
-        ashaWorkerPhone: getStorageWorkerPhone(),
-        status: '15days',
+        ashaWorkerPhone: user?.phone || getStorageWorkerPhone(),
+        status: 'noData',
         totalMembers: 0,
         hasPregnancy: false,
         hasDisease: false,
         hasChild: false,
-        markedForHomeVisit: true,
       });
-      setNewHeadName('');
-      setNewHouseNo('');
-      setNewPhone('');
-      setNewBuildingName('');
-      setNewWing('');
-      setNewFloor('');
-      setNewFlatUnitNumber('');
-      setNewToiletType(undefined);
-      setNewWaterSource(undefined);
-      setNewRationCardType(undefined);
-      setNewRationCardNumber('');
-      closeForm();
+
+      resetWizard();
+      setShowAddModal(false);
     } catch (e: any) {
-      setFormError(e?.message || tr('Could not save family. Please check entries.', 'कुटुंब जतन करता आले नाही. कृपया माहिती तपासा.'));
+      // Preserve form draft when duplicate or validation error occurs!
+      setFormError(
+        e?.message ||
+          tr(
+            'Could not save family. Please check entries and retry.',
+            'कुटुंब जतन करता आले नाही. कृपया माहिती तपासा आणि पुन्हा प्रयत्न करा.'
+          )
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  const searchResults: SearchMatchResult[] = fuzzySearchFamilies(searchQuery, families, members);
+  // Hierarchy data builders
+  const areasList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const areaMap = new Map<string, { name: string; clusterCount: number; familyCount: number }>();
+    const clustersByArea = new Map<string, Set<string>>();
+
+    const touchArea = (area: string, cluster?: string) => {
+      const a = (area || tr('Unassigned Area', 'इतर परिसर')).trim();
+      if (!areaMap.has(a)) areaMap.set(a, { name: a, clusterCount: 0, familyCount: 0 });
+      if (cluster) {
+        if (!clustersByArea.has(a)) clustersByArea.set(a, new Set());
+        clustersByArea.get(a)!.add(cluster.trim());
+      }
+      return a;
+    };
+
+    for (const b of buildings) {
+      touchArea(b.areaName, b.clusterName || b.buildingName);
+    }
+    for (const f of families) {
+      const a = touchArea(
+        f.areaName || f.villageName || tr('Unassigned Area', 'इतर परिसर'),
+        f.clusterName || f.buildingName || tr('Houses', 'घरे')
+      );
+      areaMap.get(a)!.familyCount += 1;
+    }
+    for (const [a, set] of clustersByArea.entries()) {
+      const entry = areaMap.get(a);
+      if (entry) entry.clusterCount = set.size;
+    }
+
+    return Array.from(areaMap.values())
+      .filter((a) => !q || a.name.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [buildings, families, searchQuery, tr]);
+
+  const clustersInArea = useMemo(() => {
+    if (!selectedArea) return [];
+    const q = searchQuery.trim().toLowerCase();
+    const map = new Map<string, { name: string; clusterType: ClusterType; familyCount: number }>();
+
+    for (const b of buildings) {
+      if ((b.areaName || tr('Unassigned Area', 'इतर परिसर')).trim() !== selectedArea) continue;
+      const cname = (b.clusterName || b.buildingName || tr('Houses', 'घरे')).trim();
+      if (!map.has(cname)) map.set(cname, { name: cname, clusterType: b.clusterType, familyCount: 0 });
+    }
+    for (const f of families) {
+      const a = (f.areaName || f.villageName || tr('Unassigned Area', 'इतर परिसर')).trim();
+      if (a !== selectedArea) continue;
+      const cname = (f.clusterName || f.buildingName || tr('Houses', 'घरे')).trim();
+      if (!map.has(cname)) {
+        map.set(cname, {
+          name: cname,
+          clusterType: f.clusterType || 'BUILDING',
+          familyCount: 0,
+        });
+      }
+      map.get(cname)!.familyCount += 1;
+    }
+    return Array.from(map.values())
+      .filter((c) => !q || c.name.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [selectedArea, buildings, families, searchQuery, tr]);
+
+  const buildingsInCluster = useMemo(() => {
+    if (!selectedArea || !selectedCluster) return [];
+    const q = searchQuery.trim().toLowerCase();
+    const map = new Map<
+      string,
+      { key: string; label: string; familyCount: number; hasGps: boolean }
+    >();
+
+    for (const b of buildings) {
+      if (b.areaName.trim() !== selectedArea) continue;
+      if ((b.clusterName || b.buildingName).trim() !== selectedCluster) continue;
+      const lbl = formatBuildingLabel({ buildingName: b.buildingName, wing: b.wing });
+      const key = `${b.buildingName}::${b.wing || ''}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          label: lbl,
+          familyCount: 0,
+          hasGps: Boolean(b.location),
+        });
+      }
+    }
+
+    for (const f of families) {
+      const a = (f.areaName || f.villageName || tr('Unassigned Area', 'इतर परिसर')).trim();
+      const c = (f.clusterName || f.buildingName || tr('Houses', 'घरे')).trim();
+      if (a !== selectedArea || c !== selectedCluster) continue;
+      const lbl = formatBuildingLabel(f);
+      const key = `${f.buildingName || tr('House', 'घर')}::${f.wing || ''}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          label: lbl || `${tr('House', 'घर')} ${f.houseNumber}`,
+          familyCount: 0,
+          hasGps: Boolean(f.buildingLocation || f.location),
+        });
+      }
+      map.get(key)!.familyCount += 1;
+    }
+
+    return Array.from(map.values())
+      .filter((b) => !q || b.label.toLowerCase().includes(q))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [selectedArea, selectedCluster, buildings, families, searchQuery, tr]);
+
+  const searchResults: SearchMatchResult[] = useMemo(() => {
+    const base = fuzzySearchFamilies(searchQuery, families, members);
+    if (viewMode === 'hierarchy' && selectedArea && selectedCluster && selectedBuildingKey) {
+      return base.filter(({ family }) => {
+        const a = (family.areaName || family.villageName || tr('Unassigned Area', 'इतर परिसर')).trim();
+        const c = (family.clusterName || family.buildingName || tr('Houses', 'घरे')).trim();
+        const k = `${family.buildingName || tr('House', 'घर')}::${family.wing || ''}`;
+        return a === selectedArea && c === selectedCluster && k === selectedBuildingKey;
+      });
+    }
+    return base;
+  }, [searchQuery, families, members, viewMode, selectedArea, selectedCluster, selectedBuildingKey, tr]);
+
   const filtered = searchResults.filter(({ family }) => {
     if (filter === 'due') return family.status === '7days' || family.status === '15days' || family.status === '30days';
     if (filter === 'visited') return family.status === 'visited';
@@ -200,20 +541,24 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
     else onSelectFamily(houseNoOf(f), f.headName);
   };
 
-  const intentTone = intent === 'referral' ? 'red' : 'green';
-  const intentPalette = tonePalette(intentTone);
-
   const renderFamily = ({ item }: { item: SearchMatchResult }) => {
     const { family, matchedMember } = item;
     const house = houseNoOf(family);
     const fm = membersOf(family.id);
-    const statusTone = tonePalette(family.status === '7days' ? 'red' : family.status === '15days' ? 'amber' : family.status === 'visited' ? 'green' : 'neutral');
+    const statusTone = tonePalette(
+      family.status === '7days' ? 'red' : family.status === '15days' ? 'amber' : family.status === 'visited' ? 'green' : 'neutral'
+    );
+    const buildingLabel = formatBuildingLabel(family);
+    const flatLine = family.flatUnitNumber
+      ? `${tr('Flat', 'फ्लॅट')} ${family.flatUnitNumber}`
+      : `${tr('House', 'घर')} ${house}`;
+
     return (
       <View style={styles.cardWrap}>
         <Pressable
           onPress={() => onSelectFamily(house, family.headName)}
           accessibilityRole="button"
-          accessibilityLabel={`${tr('House', 'घर')} ${house}, ${family.headName}`}
+          accessibilityLabel={`${family.headName}, ${buildingLabel || flatLine}`}
           style={({ pressed }) => [styles.familyCard, pressed && styles.pressed]}
         >
           <View style={[styles.houseNo, { backgroundColor: statusTone.bg }]}>
@@ -236,26 +581,9 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             <Text style={text.heading} numberOfLines={1}>
               {family.headName}
             </Text>
-            {family.buildingName || family.flatUnitNumber ? (
-              <Text style={text.caption} numberOfLines={1}>
-                {formatLocationBreadcrumb(
-                  {
-                    buildingName: family.buildingName,
-                    wing: family.wing,
-                    floor: family.floor,
-                    flatUnitNumber: family.flatUnitNumber,
-                    houseNo: house,
-                    villageName: family.villageName,
-                  },
-                  {
-                    wingPrefix: tr('Wing', 'विंग'),
-                    floorPrefix: tr('Floor', 'मजला'),
-                    flatPrefix: tr('Flat', 'फ्लॅट'),
-                    housePrefix: tr('House', 'घर'),
-                  }
-                )}
-              </Text>
-            ) : null}
+            <Text style={text.caption} numberOfLines={1}>
+              {[buildingLabel || null, flatLine].filter(Boolean).join(' · ')}
+            </Text>
             <View style={styles.metaRow}>
               <Users size={14} color={color.muted} strokeWidth={2} />
               <Text style={[text.caption, tabularNum]}>
@@ -264,21 +592,27 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             </View>
             <StatusBadge type={family.status} />
           </View>
+          <SpeakButton
+            id={`fam-card-${family.id}`}
+            size="sm"
+            text={
+              language === 'mr'
+                ? `${family.headName}, ${buildingLabel || flatLine}, सदस्य ${fm.length || family.totalMembers}`
+                : `${family.headName}, ${buildingLabel || flatLine}, ${fm.length || family.totalMembers} members`
+            }
+          />
           <ChevronRight size={20} color={color.faint} strokeWidth={2} />
         </Pressable>
 
-        {/* Intent mode (＋ sheet): members inline, one tap to the member */}
         {intent && fm.length > 0 ? (
           <View style={styles.memberChips}>
             {fm.map((m) => (
               <Pressable
                 key={m.id}
                 onPress={() => pickMember(m, family)}
-                accessibilityRole="button"
-                accessibilityLabel={m.name}
-                style={({ pressed }) => [styles.memberChip, { borderColor: intentPalette.line }, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.memberChip, pressed && styles.pressed]}
               >
-                <UserRound size={16} color={intentPalette.fg} strokeWidth={2} />
+                <UserRound size={16} color={color.accent} strokeWidth={2} />
                 <Text style={styles.memberChipText} numberOfLines={1}>
                   {m.name}
                 </Text>
@@ -290,7 +624,6 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
         {!intent && matchedMember ? (
           <Pressable
             onPress={() => pickMember(matchedMember, family)}
-            accessibilityRole="button"
             style={({ pressed }) => [styles.matchRow, pressed && styles.pressed]}
           >
             <UserRound size={16} color={color.accent} strokeWidth={2} />
@@ -304,18 +637,166 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
     );
   };
 
+  const renderHierarchyContent = () => {
+    if (!selectedArea) {
+      return (
+        <FlatList
+          data={areasList}
+          keyExtractor={(item) => item.name}
+          contentContainerStyle={styles.listPad}
+          ListHeaderComponent={
+            <View style={{ marginBottom: 4 }}>
+              <MetricStrip
+                items={[
+                  { key: 'areas', value: areasList.length, label: tr('Areas', 'परिसर'), icon: MapPin, tone: 'accent' },
+                  { key: 'bldgs', value: buildings.length, label: tr('Buildings', 'इमारती'), icon: Building2, tone: 'neutral' },
+                  { key: 'fams', value: families.length, label: tr('Families', 'कुटुंबे'), icon: Users, tone: 'green' },
+                  { key: 'due', value: counts.due, label: tr('Due', 'देय'), icon: Layers, tone: counts.due > 0 ? 'amber' : 'neutral' },
+                ]}
+              />
+            </View>
+          }
+          renderItem={({ item }) => (
+            <Pressable
+              onPress={() => setSelectedArea(item.name)}
+              style={({ pressed }) => [styles.hierCard, pressed && styles.pressed]}
+            >
+              <MapPin size={20} color={color.accent} />
+              <View style={styles.flex}>
+                <Text style={text.heading}>{item.name}</Text>
+                <Text style={text.caption}>
+                  {item.clusterCount} {tr('Clusters', 'वस्त्या')}
+                </Text>
+              </View>
+              <StatusPill tone="accent" label={`${item.familyCount}`} />
+              <ChevronRight size={20} color={color.faint} />
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            <EmptyState
+              icon={HousePlus}
+              tone="accent"
+              title={tr('No areas or buildings yet', 'अद्याप कोणतेही क्षेत्र नोंदवलेले नाही')}
+              action={
+                <Button label={tr('Create Family & Building', 'नवीन इमारत व कुटुंब जोडा')} icon={Plus} full={false} onPress={openWizard} />
+              }
+            />
+          }
+        />
+      );
+    }
+
+    if (!selectedCluster) {
+      return (
+        <FlatList
+          data={clustersInArea}
+          keyExtractor={(item) => item.name}
+          contentContainerStyle={styles.listPad}
+          renderItem={({ item }) => (
+            <Pressable
+              onPress={() => setSelectedCluster(item.name)}
+              style={({ pressed }) => [styles.hierCard, pressed && styles.pressed]}
+            >
+              <Layers size={20} color={color.accent} />
+              <View style={styles.flex}>
+                <Text style={text.heading}>{item.name}</Text>
+                <Text style={text.caption}>
+                  {item.clusterType === 'SLUM_CLUSTER'
+                    ? tr('Slum Cluster', 'वस्ती गट')
+                    : item.clusterType === 'STREET'
+                    ? tr('Street / Lane', 'रस्ता / गल्ली')
+                    : tr('Building Complex', 'इमारत')}{' '}
+                  · {item.familyCount} {tr('families', 'कुटुंबे')}
+                </Text>
+              </View>
+              <ChevronRight size={20} color={color.faint} />
+            </Pressable>
+          )}
+        />
+      );
+    }
+
+    if (!selectedBuildingKey) {
+      return (
+        <FlatList
+          data={buildingsInCluster}
+          keyExtractor={(item) => item.key}
+          contentContainerStyle={styles.listPad}
+          renderItem={({ item }) => (
+            <Pressable
+              onPress={() => setSelectedBuildingKey(item.key)}
+              style={({ pressed }) => [styles.hierCard, pressed && styles.pressed]}
+            >
+              <Building2 size={20} color={color.accent} />
+              <View style={styles.flex}>
+                <Text style={text.heading}>{item.label}</Text>
+                <Text style={text.caption}>
+                  {item.familyCount} {tr('families', 'कुटुंबे')}
+                  {item.hasGps ? ` · GPS ${tr('saved', 'नोंदवलेले')}` : ''}
+                </Text>
+              </View>
+              <ChevronRight size={20} color={color.faint} />
+            </Pressable>
+          )}
+        />
+      );
+    }
+
+    return (
+      <FlatList
+        data={filtered}
+        keyExtractor={(item) => item.family.id}
+        renderItem={renderFamily}
+        contentContainerStyle={styles.listPad}
+      />
+    );
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.top}>
-        {intent ? (
-          <View style={[styles.intentBanner, { backgroundColor: intentPalette.bg, borderColor: intentPalette.line }]}>
-            {intent === 'referral' ? (
-              <Route size={20} color={intentPalette.fg} strokeWidth={2} />
-            ) : (
-              <ClipboardPlus size={20} color={intentPalette.fg} strokeWidth={2} />
-            )}
-            <Text style={[text.label, { color: intentPalette.text }]}>
-              {intent === 'referral' ? tr('Choose member — referral', 'सदस्य निवडा — संदर्भ') : tr('Choose member — check', 'सदस्य निवडा — तपासणी')}
+        {/* Toggle Hierarchy vs All Families */}
+        <View style={styles.modeRow}>
+          <Pressable
+            onPress={() => setViewMode('hierarchy')}
+            style={[styles.modeBtn, viewMode === 'hierarchy' && styles.modeBtnActive]}
+          >
+            <Layers size={15} color={viewMode === 'hierarchy' ? color.white : color.ink} />
+            <Text style={[styles.modeBtnText, viewMode === 'hierarchy' && { color: color.white }]}>
+              {tr('Areas & Buildings', 'परिसर व इमारती')}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setViewMode('flat')}
+            style={[styles.modeBtn, viewMode === 'flat' && styles.modeBtnActive]}
+          >
+            <List size={15} color={viewMode === 'flat' ? color.white : color.ink} />
+            <Text style={[styles.modeBtnText, viewMode === 'flat' && { color: color.white }]}>
+              {tr('All Families', 'सर्व कुटुंबे')}
+            </Text>
+          </Pressable>
+          <Pressable onPress={openWizard} style={styles.addBtn} accessibilityLabel={tr('New family', 'नवीन कुटुंब')}>
+            <Plus size={22} color={color.white} />
+          </Pressable>
+        </View>
+
+        {viewMode === 'hierarchy' && selectedArea ? (
+          <View style={styles.crumbRow}>
+            <TouchableOpacity
+              onPress={() => {
+                if (selectedBuildingKey) setSelectedBuildingKey(null);
+                else if (selectedCluster) setSelectedCluster(null);
+                else setSelectedArea(null);
+              }}
+              style={styles.crumbBack}
+            >
+              <ArrowLeft size={15} color={color.accent} />
+              <Text style={styles.crumbBackText}>{tr('Up level', 'मागे')}</Text>
+            </TouchableOpacity>
+            <Text style={styles.crumbPath} numberOfLines={1}>
+              {[selectedArea, selectedCluster, selectedBuildingKey ? selectedBuildingKey.replace('::', ' ').trim() : null]
+                .filter(Boolean)
+                .join(' › ')}
             </Text>
           </View>
         ) : null}
@@ -329,43 +810,34 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
             placeholder={
               isListening
                 ? tr('Listening…', 'ऐकत आहे…')
-                : tr('Name, building, flat, or house no.', 'नाव, इमारत, फ्लॅट किंवा घर क्रमांक')
+                : tr('Search area, building, house no. or name', 'परिसर, इमारत, घर क्रमांक किंवा नाव शोधा')
             }
             placeholderTextColor={color.faint}
-            accessibilityLabel={tr('Search', 'शोधा')}
           />
           {searchQuery ? <IconButton icon={X} label={tr('Clear', 'साफ करा')} onPress={() => setSearchQuery('')} /> : null}
           <IconButton icon={Mic} tone="accent" filled={isListening} label={tr('Search by voice', 'बोलून शोधा')} onPress={startVoiceSearch} />
         </View>
 
-        <View style={styles.filterRow}>
-          <View style={styles.flex}>
-            <Chips
-              value={filter}
-              onChange={setFilter}
-              options={[
-                { key: 'all', label: tr('All', 'सर्व'), count: families.length },
-                { key: 'due', label: tr('Due', 'देय'), count: counts.due, tone: 'amber' },
-                { key: 'visited', label: tr('Done', 'पूर्ण'), count: counts.visited, tone: 'green' },
-                { key: 'new', label: tr('New', 'नवीन'), count: counts.fresh, tone: 'neutral' },
-              ]}
-            />
-          </View>
-          <Pressable
-            onPress={() => setShowAddModal(true)}
-            accessibilityRole="button"
-            accessibilityLabel={tr('New family', 'नवीन कुटुंब')}
-            style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
-          >
-            <Plus size={24} color={color.white} strokeWidth={2.4} />
-          </Pressable>
-        </View>
+        {viewMode === 'flat' ? (
+          <Chips
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { key: 'all', label: tr('All', 'सर्व'), count: families.length },
+              { key: 'due', label: tr('Due', 'देय'), count: counts.due, tone: 'amber' },
+              { key: 'visited', label: tr('Done', 'पूर्ण'), count: counts.visited, tone: 'green' },
+              { key: 'new', label: tr('New', 'नवीन'), count: counts.fresh, tone: 'neutral' },
+            ]}
+          />
+        ) : null}
       </View>
 
       {isLoading && families.length === 0 ? (
         <View style={styles.listPad}>
           <SkeletonRows count={5} />
         </View>
+      ) : viewMode === 'hierarchy' ? (
+        renderHierarchyContent()
       ) : (
         <FlatList
           data={filtered}
@@ -373,124 +845,350 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
           renderItem={renderFamily}
           contentContainerStyle={styles.listPad}
           keyboardShouldPersistTaps="handled"
-          ListEmptyComponent={
-            <EmptyState
-              icon={searchQuery ? Search : HousePlus}
-              tone={searchQuery ? 'neutral' : 'accent'}
-              title={searchQuery ? tr('No family found', 'कुटुंब सापडले नाही') : tr('No families yet', 'अद्याप कुटुंब नाही')}
-              action={
-                searchQuery ? undefined : (
-                  <Button label={tr('New family', 'नवीन कुटुंब')} icon={Plus} full={false} onPress={() => setShowAddModal(true)} />
-                )
-              }
-            />
-          }
         />
       )}
 
-      {/* New family form */}
-      <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={closeForm}>
-        <Pressable style={styles.scrim} onPress={closeForm} accessibilityLabel={tr('Close', 'बंद करा')} />
+      {/* Structured Family & Building Creation Modal */}
+      <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={() => setShowAddModal(false)}>
+        <Pressable style={styles.scrim} onPress={() => setShowAddModal(false)} />
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.sheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <Text style={text.title}>{tr('New family', 'नवीन कुटुंब')}</Text>
-              <IconButton icon={X} label={tr('Close', 'बंद करा')} onPress={closeForm} />
+              <Text style={text.title}>
+                {wizardStep === 1
+                  ? tr('Step 1 · Place GPS', 'पायरी १ · ठिकाण GPS')
+                  : tr('Step 2 · Family GPS', 'पायरी २ · कुटुंब GPS')}
+              </Text>
+              <IconButton icon={X} label={tr('Close', 'बंद करा')} onPress={() => setShowAddModal(false)} />
             </View>
+            <View style={{ paddingHorizontal: space.lg, paddingTop: 6 }}>
+              <StepProgressTrack
+                steps={[
+                  {
+                    key: 's1',
+                    label: tr('Place GPS', 'इमारत GPS'),
+                    status: wizardStep === 2 ? 'done' : 'active',
+                    onPress: () => setWizardStep(1),
+                  },
+                  {
+                    key: 's2',
+                    label: tr('Family GPS', 'कुटुंब GPS'),
+                    status: wizardStep === 2 ? 'active' : 'pending',
+                  },
+                ]}
+              />
+            </View>
+
             <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-              <Field label={tr('Head of family name', 'कुटुंबप्रमुखाचे नाव')} voice="name" value={newHeadName} onChangeText={(v) => { setNewHeadName(v); setFormError(null); }} autoFocus />
-              <Field label={tr('House number', 'घर क्रमांक')} voice="house" value={newHouseNo} onChangeText={(v) => { setNewHouseNo(v.replace(/[^0-9A-Za-z/-]/g, '')); setFormError(null); }} keyboardType="number-pad" maxLength={6} />
-              <Field
-                label={tr('Mobile (optional)', 'मोबाईल (ऐच्छिक)')} voice="phone"
-                value={newPhone}
-                onChangeText={(v) => { setNewPhone(v.replace(/[^0-9]/g, '')); setFormError(null); }}
-                keyboardType="phone-pad"
-                maxLength={10}
-                helper={tr('All members will use this number', 'सर्व सदस्य हाच क्रमांक वापरतील')}
-              />
-              <Field
-                label={tr('Building name (optional)', 'इमारतीचे नाव (ऐच्छिक)')}
-                voice="text"
-                value={newBuildingName}
-                onChangeText={(v) => { setNewBuildingName(v); setFormError(null); }}
-                maxLength={100}
-              />
-              <View style={styles.twoCol}>
-                <View style={styles.flex}>
+              {wizardStep === 1 ? (
+                <>
+                  {buildings.length > 0 ? (
+                    <View style={styles.gpsBox}>
+                      <Text style={text.label}>{tr('Select Existing Building (or create new below)', 'नोंदवलेली इमारत निवडा (किंवा नवीन जोडा)')}</Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                        {buildings.map((b) => {
+                          const active = selectedExistingBuildingId === b.id;
+                          return (
+                            <TouchableOpacity
+                              key={b.id}
+                              onPress={() => setSelectedExistingBuildingId(active ? '' : b.id)}
+                              style={[styles.bldgPickChip, active && styles.bldgPickChipOn]}
+                            >
+                              <Text style={[styles.bldgPickText, active && { color: color.white }]}>
+                                {formatBuildingLabel({ buildingName: b.buildingName, wing: b.wing })} ({b.areaName})
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+
+                  {!selectedExistingBuilding ? (
+                    <>
+                      <Field
+                        label={tr('Area / Locality', 'परिसर / भाग')}
+                        voice="text"
+                        value={newAreaName}
+                        onChangeText={(v) => { setNewAreaName(v); setFormError(null); }}
+                        placeholder={tr('e.g. Ward 04 / Sector 2', 'उदा. प्रभाग ०४')}
+                      />
+
+                      <Text style={text.label}>{tr('Location Type', 'ठिकाणाचा प्रकार')}</Text>
+                      <Chips
+                        value={newClusterType}
+                        onChange={(v) => setNewClusterType(v as ClusterType)}
+                        options={[
+                          { key: 'BUILDING', label: tr('Building', 'इमारत') },
+                          { key: 'STREET', label: tr('Street', 'रस्ता / गल्ली') },
+                          { key: 'SLUM_CLUSTER', label: tr('Slum Cluster', 'वस्ती गट') },
+                        ]}
+                      />
+
+                      <Field
+                        label={
+                          newClusterType === 'SLUM_CLUSTER'
+                            ? tr('Slum cluster name / number', 'वस्ती गटाचे नाव / क्रमांक')
+                            : newClusterType === 'STREET'
+                            ? tr('Street / lane name', 'रस्त्याचे / गल्लीचे नाव')
+                            : tr('Complex / colony name (optional)', 'संकुल / कॉलनी नाव (ऐच्छिक)')
+                        }
+                        value={newClusterName}
+                        onChangeText={(v) => { setNewClusterName(v); setFormError(null); }}
+                      />
+
+                      <View style={styles.twoCol}>
+                        <View style={styles.flex}>
+                          <Field
+                            label={tr('Building / House Group', 'इमारत / घर क्रमांक')}
+                            voice="text"
+                            value={newBuildingName}
+                            onChangeText={(v) => { setNewBuildingName(v); setFormError(null); }}
+                            placeholder="161"
+                          />
+                        </View>
+                        <View style={styles.flex}>
+                          <Field
+                            label={tr('Wing (optional)', 'विंग (ऐच्छिक)')}
+                            voice="text"
+                            value={newWing}
+                            onChangeText={(v) => { setNewWing(v); setFormError(null); }}
+                            placeholder="A Wing"
+                          />
+                        </View>
+                      </View>
+
+                      <View style={styles.gpsBox}>
+                        <View style={styles.gpsHeader}>
+                          <MapPin size={18} color={capturedBuildingGps ? '#15803D' : color.accent} />
+                          <Text style={[text.label, styles.flex]}>
+                            {tr('Mandatory Building GPS Location', 'इमारतीचे अनिवार्य GPS ठिकाण')}
+                          </Text>
+                        </View>
+                        <Text style={text.caption}>
+                          {tr(
+                            'Required to anchor this building/cluster for 500m discovery and field accuracy.',
+                            'इमारतीची भौगोलिक नोंद करण्यासाठी GPS ठिकाण घेणे आवश्यक आहे.'
+                          )}
+                        </Text>
+                        {capturedBuildingGps ? (
+                          <View style={styles.gpsCaptured}>
+                            <CheckCircle2 size={16} color="#15803D" />
+                            <Text style={styles.gpsOkText}>
+                              {capturedBuildingGps.latitude.toFixed(5)}, {capturedBuildingGps.longitude.toFixed(5)} (
+                              {Math.round(capturedBuildingGps.accuracy || 0)}m)
+                            </Text>
+                          </View>
+                        ) : null}
+                        {buildingGpsState && !buildingGpsState.ok ? (
+                          <View style={styles.gpsErr}>
+                            <ShieldAlert size={16} color="#B91C1C" />
+                            <Text style={styles.gpsErrText}>
+                              {buildingGpsState.message || tr('Location unavailable', 'ठिकाण उपलब्ध नाही')}
+                            </Text>
+                          </View>
+                        ) : null}
+                        <View style={styles.twoCol}>
+                          <TouchableOpacity
+                            onPress={captureBuildingLocation}
+                            disabled={capturingBuildingGps}
+                            style={styles.gpsBtn}
+                          >
+                            {capturingBuildingGps ? (
+                              <ActivityIndicator size="small" color={color.white} />
+                            ) : (
+                              <RefreshCw size={15} color={color.white} />
+                            )}
+                            <Text style={styles.gpsBtnText}>
+                              {capturedBuildingGps
+                                ? tr('Re-capture Building GPS', 'इमारत GPS पुन्हा घ्या')
+                                : tr('Capture Building GPS', 'इमारत GPS घ्या')}
+                            </Text>
+                          </TouchableOpacity>
+                          {buildingGpsState?.errorCode === 'permission_denied' ||
+                          buildingGpsState?.errorCode === 'permission_blocked' ||
+                          buildingGpsState?.errorCode === 'gps_disabled' ? (
+                            <TouchableOpacity onPress={() => openDeviceLocationSettings()} style={styles.settingsBtn}>
+                              <Settings size={15} color={color.ink} />
+                              <Text style={styles.settingsText}>{tr('Settings', 'सेटिंग्ज')}</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
+                      </View>
+                    </>
+                  ) : (
+                    <Card tone="green">
+                      <Text style={text.label}>
+                        {formatBuildingLabel(selectedExistingBuilding)} · {selectedExistingBuilding.areaName}
+                      </Text>
+                      <Text style={text.caption}>
+                        {tr('Building GPS:', 'इमारत GPS:')} {selectedExistingBuilding.location.latitude.toFixed(5)},{' '}
+                        {selectedExistingBuilding.location.longitude.toFixed(5)}
+                      </Text>
+                    </Card>
+                  )}
+
+                  {formError ? (
+                    <Card tone="red">
+                      <Text style={[text.label, { color: color.redText }]}>{formError}</Text>
+                    </Card>
+                  ) : null}
+
+                  <Button label={tr('Next: Add Family Inside Building', 'पुढे: इमारतीतील कुटुंब जोडा')} onPress={handleStep1Continue} />
+                </>
+              ) : (
+                <>
+                  <TouchableOpacity onPress={() => setWizardStep(1)} style={styles.crumbBack}>
+                    <ArrowLeft size={15} color={color.accent} />
+                    <Text style={styles.crumbBackText}>{tr('Back to Step 1', 'पायरी १ वर जा')}</Text>
+                  </TouchableOpacity>
+
+                  <View style={styles.gpsBox}>
+                    <View style={styles.gpsHeader}>
+                      <MapPin size={18} color={capturedFamilyGps ? '#15803D' : color.accent} />
+                      <Text style={[text.label, styles.flex]}>
+                        {tr('Separate Family GPS Location (Required)', 'कुटुंबाचे स्वतंत्र GPS ठिकाण (अनिवार्य)')}
+                      </Text>
+                    </View>
+                    <Text style={text.caption}>
+                      {tr(
+                        'Captured separately from building GPS. Future family edits require being within 50m of this coordinate.',
+                        'हे ठिकाण इमारतीपेक्षा वेगळे नोंदवले जाईल. भविष्यात या घराच्या ५० मी. आतच बदल करता येतील.'
+                      )}
+                    </Text>
+                    {capturedFamilyGps ? (
+                      <View style={styles.gpsCaptured}>
+                        <CheckCircle2 size={16} color="#15803D" />
+                        <Text style={styles.gpsOkText}>
+                          {capturedFamilyGps.latitude.toFixed(5)}, {capturedFamilyGps.longitude.toFixed(5)} (
+                          {Math.round(capturedFamilyGps.accuracy || 0)}m)
+                        </Text>
+                      </View>
+                    ) : null}
+                    {familyGpsState && !familyGpsState.ok ? (
+                      <View style={styles.gpsErr}>
+                        <ShieldAlert size={16} color="#B91C1C" />
+                        <Text style={styles.gpsErrText}>
+                          {familyGpsState.message || tr('Location unavailable', 'ठिकाण उपलब्ध नाही')}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <TouchableOpacity
+                      onPress={captureFamilyLocation}
+                      disabled={capturingFamilyGps}
+                      style={styles.gpsBtn}
+                    >
+                      {capturingFamilyGps ? (
+                        <ActivityIndicator size="small" color={color.white} />
+                      ) : (
+                        <RefreshCw size={15} color={color.white} />
+                      )}
+                      <Text style={styles.gpsBtnText}>
+                        {capturedFamilyGps
+                          ? tr('Re-capture Family GPS', 'कुटुंब GPS पुन्हा घ्या')
+                          : tr('Capture Family GPS', 'कुटुंब GPS घ्या')}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
                   <Field
-                    label={tr('Wing (optional)', 'विंग (ऐच्छिक)')}
-                    voice="text"
-                    value={newWing}
-                    onChangeText={(v) => { setNewWing(v); setFormError(null); }}
-                    maxLength={20}
+                    label={tr('Head of family name', 'कुटुंबप्रमुखाचे नाव')}
+                    voice="name"
+                    value={newHeadName}
+                    onChangeText={(v) => { setNewHeadName(v); setFormError(null); }}
                   />
-                </View>
-                <View style={styles.flex}>
                   <Field
-                    label={tr('Floor (optional)', 'मजला (ऐच्छिक)')}
-                    voice="text"
-                    value={newFloor}
-                    onChangeText={(v) => { setNewFloor(v); setFormError(null); }}
-                    maxLength={15}
+                    label={tr('House / Serial Number', 'घर क्रमांक')}
+                    voice="house"
+                    value={newHouseNo}
+                    onChangeText={(v) => { setNewHouseNo(v.replace(/[^0-9A-Za-z/-]/g, '')); setFormError(null); }}
+                    maxLength={8}
                   />
-                </View>
-              </View>
-              <Field
-                label={tr('Flat / unit number (optional)', 'फ्लॅट / युनिट क्रमांक (ऐच्छिक)')}
-                voice="text"
-                value={newFlatUnitNumber}
-                onChangeText={(v) => { setNewFlatUnitNumber(v); setFormError(null); }}
-                maxLength={20}
-              />
-              <Text style={text.label}>{tr('Toilet / sanitation', 'शौचालय सुविधा')}</Text>
-              <Chips
-                value={newToiletType || ''}
-                onChange={(v) => setNewToiletType((v === newToiletType ? undefined : v) as FamilyUnit['toiletType'])}
-                options={[
-                  { key: 'Septic Tank', label: tr('Septic Tank', 'सेप्टिक टँक') },
-                  { key: 'Soak Pit', label: tr('Soak Pit', 'शोष खड्डा') },
-                  { key: 'Open Defecation', label: tr('Open', 'उघड्यावर') },
-                  { key: 'Other', label: tr('Other', 'इतर') },
-                ]}
-              />
-              <Text style={text.label}>{tr('Drinking water', 'पिण्याचे पाणी')}</Text>
-              <Chips
-                value={newWaterSource || ''}
-                onChange={(v) => setNewWaterSource((v === newWaterSource ? undefined : v) as FamilyUnit['waterSource'])}
-                options={[
-                  { key: 'Tap Water', label: tr('Tap Water', 'नळ पाणी') },
-                  { key: 'Handpump', label: tr('Handpump', 'हातपंप') },
-                  { key: 'India Mark-II', label: 'India Mark-II' },
-                  { key: 'Well', label: tr('Well', 'विहीर') },
-                  { key: 'Other', label: tr('Other', 'इतर') },
-                ]}
-              />
-              <Text style={text.label}>{tr('Ration card', 'रेशन कार्ड')}</Text>
-              <Chips
-                value={newRationCardType || ''}
-                onChange={(v) => setNewRationCardType((v === newRationCardType ? undefined : v) as FamilyUnit['rationCardType'])}
-                options={[
-                  { key: 'BPL', label: 'BPL' },
-                  { key: 'AAY', label: 'AAY' },
-                  { key: 'APL', label: 'APL' },
-                  { key: 'None', label: tr('None', 'नाही') },
-                ]}
-              />
-              {newRationCardType && newRationCardType !== 'None' ? (
-                <Field
-                  label={tr('Ration card number (optional)', 'रेशन कार्ड क्रमांक (ऐच्छिक)')}
-                  value={newRationCardNumber}
-                  onChangeText={(v) => setNewRationCardNumber(v.replace(/[^0-9A-Za-z/-]/g, ''))}
-                  maxLength={30}
-                />
-              ) : null}
-              {formError ? (
-                <Card tone="red">
-                  <Text style={[text.label, { color: color.redText }]}>{formError}</Text>
-                </Card>
-              ) : null}
-              <Button label={tr('Save', 'जतन करा')} icon={HousePlus} loading={saving} onPress={handleCreateFamily} />
+                  <View style={styles.twoCol}>
+                    <View style={styles.flex}>
+                      <Field
+                        label={tr('Floor (optional)', 'मजला (ऐच्छिक)')}
+                        value={newFloor}
+                        onChangeText={setNewFloor}
+                        maxLength={10}
+                      />
+                    </View>
+                    <View style={styles.flex}>
+                      <Field
+                        label={tr('Flat / Unit (optional)', 'फ्लॅट क्रमांक (ऐच्छिक)')}
+                        value={newFlatUnitNumber}
+                        onChangeText={setNewFlatUnitNumber}
+                        maxLength={20}
+                      />
+                    </View>
+                  </View>
+                  <Field
+                    label={tr('Mobile (optional)', 'मोबाईल (ऐच्छिक)')}
+                    voice="phone"
+                    value={newPhone}
+                    onChangeText={(v) => setNewPhone(v.replace(/[^0-9]/g, ''))}
+                    keyboardType="phone-pad"
+                    maxLength={10}
+                  />
+
+                  <Text style={text.label}>{tr('Toilet / sanitation', 'शौचालय सुविधा')}</Text>
+                  <Chips
+                    value={newToiletType || ''}
+                    onChange={(v) => setNewToiletType((v === newToiletType ? undefined : v) as FamilyUnit['toiletType'])}
+                    options={[
+                      { key: 'Septic Tank', label: tr('Septic Tank', 'सेप्टिक टँक') },
+                      { key: 'Soak Pit', label: tr('Soak Pit', 'शोष खड्डा') },
+                      { key: 'Open Defecation', label: tr('Open', 'उघड्यावर') },
+                      { key: 'Other', label: tr('Other', 'इतर') },
+                    ]}
+                  />
+
+                  <Text style={text.label}>{tr('Drinking water', 'पिण्याचे पाणी')}</Text>
+                  <Chips
+                    value={newWaterSource || ''}
+                    onChange={(v) => setNewWaterSource((v === newWaterSource ? undefined : v) as FamilyUnit['waterSource'])}
+                    options={[
+                      { key: 'Tap Water', label: tr('Tap Water', 'नळ पाणी') },
+                      { key: 'Handpump', label: tr('Handpump', 'हातपंप') },
+                      { key: 'Well', label: tr('Well', 'विहीर') },
+                      { key: 'Other', label: tr('Other', 'इतर') },
+                    ]}
+                  />
+
+                  <Text style={text.label}>{tr('Ration card', 'रेशन कार्ड')}</Text>
+                  <Chips
+                    value={newRationCardType || ''}
+                    onChange={(v) => setNewRationCardType((v === newRationCardType ? undefined : v) as FamilyUnit['rationCardType'])}
+                    options={[
+                      { key: 'BPL', label: 'BPL' },
+                      { key: 'AAY', label: 'AAY' },
+                      { key: 'APL', label: 'APL' },
+                      { key: 'None', label: tr('None', 'नाही') },
+                    ]}
+                  />
+                  {newRationCardType && newRationCardType !== 'None' ? (
+                    <Field
+                      label={tr('Ration card number (optional)', 'रेशन कार्ड क्रमांक (ऐच्छिक)')}
+                      value={newRationCardNumber}
+                      onChangeText={setNewRationCardNumber}
+                      maxLength={30}
+                    />
+                  ) : null}
+
+                  {formError ? (
+                    <Card tone="red">
+                      <Text style={[text.label, { color: color.redText }]}>{formError}</Text>
+                    </Card>
+                  ) : null}
+
+                  <Button
+                    label={tr('Save Family Record', 'कुटुंबाची नोंद जतन करा')}
+                    loading={saving}
+                    onPress={handleSaveFamilyWizard}
+                  />
+                </>
+              )}
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -502,90 +1200,81 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({ onSelectFamily, 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: color.canvas },
   flex: { flex: 1 },
-  top: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.md },
-  intentBanner: {
+  top: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.md, gap: space.sm, backgroundColor: color.surface, borderBottomWidth: 1, borderBottomColor: color.line },
+  modeRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  modeBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm,
-    minHeight: touch,
-    paddingHorizontal: space.lg,
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 40,
     borderRadius: radius.control,
     borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: color.canvas,
+    paddingHorizontal: 10,
   },
+  modeBtnActive: { backgroundColor: color.accent, borderColor: color.accent },
+  modeBtnText: { fontSize: 13, fontWeight: '700', color: color.ink },
+  addBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
+  crumbRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  crumbBack: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 8, backgroundColor: color.accentSoft },
+  crumbBackText: { fontSize: 12, fontWeight: '700', color: color.accent },
+  crumbPath: { flex: 1, fontSize: 12, fontWeight: '600', color: color.muted },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.xs,
-    minHeight: 56,
-    paddingLeft: space.md,
-    borderRadius: radius.control,
+    gap: space.sm,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: color.surface,
-  },
-  searchInput: { flex: 1, fontSize: 17, fontWeight: '600', color: color.ink, paddingVertical: space.sm, marginLeft: space.sm },
-  filterRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  addBtn: {
-    width: touch,
-    height: touch,
+    borderColor: color.line,
     borderRadius: radius.control,
-    backgroundColor: color.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: color.canvas,
+    paddingLeft: space.md,
+    paddingRight: 4,
+    minHeight: 46,
   },
-  listPad: { padding: space.lg, gap: space.md, paddingBottom: space.xxl * 2 },
-  cardWrap: { gap: space.sm },
-  familyCard: {
+  searchInput: { flex: 1, fontSize: 15, color: color.ink },
+  listPad: { padding: space.lg, gap: space.md, paddingBottom: 110 },
+  hierCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.md,
-    padding: space.md,
+    gap: 12,
     backgroundColor: color.surface,
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: color.line,
-    ...elevation.card,
+    padding: space.lg,
   },
-  pressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
-  houseNo: { width: 64, height: 64, paddingHorizontal: 4, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
-  houseNoDisplay: { ...monoCode, fontSize: 24, fontWeight: '800', textAlign: 'center' },
-  houseNoCompact: { ...monoCode, fontSize: 15, fontWeight: '800', textAlign: 'center' },
-  familyText: { flex: 1, gap: 4 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  memberChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingLeft: space.sm },
-  memberChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: touch,
-    maxWidth: '100%',
-    paddingHorizontal: space.lg,
-    borderRadius: radius.pill,
-    borderWidth: 1.5,
-    backgroundColor: color.surface,
-  },
-  memberChipText: { ...text.label },
-  matchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    minHeight: touch,
-    paddingHorizontal: space.lg,
-    marginLeft: space.lg,
-    borderRadius: radius.control,
-    backgroundColor: color.accentSoft,
-  },
-  scrim: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
-  sheet: {
-    backgroundColor: color.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: space.lg,
-    paddingBottom: space.xl,
-    maxHeight: 620,
-  },
-  sheetHandle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: color.line, marginTop: space.sm },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: space.sm },
-  form: { gap: space.lg, paddingBottom: space.lg },
-  twoCol: { flexDirection: 'row', gap: space.md },
+  cardWrap: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: 1, borderColor: color.line, overflow: 'hidden' },
+  familyCard: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md },
+  pressed: { opacity: 0.78 },
+  houseNo: { width: 52, height: 52, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  houseNoDisplay: { fontSize: 19, fontWeight: '800' },
+  houseNoCompact: { fontSize: 13, fontWeight: '800' },
+  familyText: { flex: 1, gap: 3 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  memberChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: space.md, paddingBottom: space.md },
+  memberChip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: color.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  memberChipText: { fontSize: 13, fontWeight: '600', color: color.ink },
+  matchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: space.md, paddingVertical: 10, borderTopWidth: 1, borderTopColor: color.line, backgroundColor: color.canvas },
+  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '90%', marginTop: 'auto' },
+  sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: color.line, alignSelf: 'center', marginTop: 10 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.lg, paddingVertical: space.md, borderBottomWidth: 1, borderBottomColor: color.line },
+  form: { padding: space.lg, gap: space.md, paddingBottom: 36 },
+  twoCol: { flexDirection: 'row', gap: space.sm, alignItems: 'center' },
+  gpsBox: { borderWidth: 1, borderColor: color.line, borderRadius: radius.control, padding: 12, backgroundColor: color.canvas, gap: 8 },
+  gpsHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  gpsCaptured: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#DCFCE7', padding: 8, borderRadius: 8 },
+  gpsOkText: { fontSize: 12, fontWeight: '700', color: '#166534' },
+  gpsErr: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEE2E2', padding: 8, borderRadius: 8 },
+  gpsErrText: { flex: 1, fontSize: 12, color: '#991B1B' },
+  gpsBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: color.accent, borderRadius: 8, paddingVertical: 10, paddingHorizontal: 12, minHeight: 42 },
+  gpsBtnText: { fontSize: 13, fontWeight: '700', color: color.white },
+  settingsBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: color.line, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: color.surface },
+  settingsText: { fontSize: 12, fontWeight: '700', color: color.ink },
+  bldgPickChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface },
+  bldgPickChipOn: { backgroundColor: color.accent, borderColor: color.accent },
+  bldgPickText: { fontSize: 12, fontWeight: '700', color: color.ink },
 });

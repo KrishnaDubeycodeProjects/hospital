@@ -37,6 +37,7 @@ import { SyncApi, ChoSectorWorker, ChoWorkerActivity, ChoDailyVisitsResponse } f
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { downloadChoReport } from '../utils/choReport';
+import { MiniColumnChart, StackedBarChart } from '../components/VisualCharts';
 import {
   Screen,
   Card,
@@ -305,15 +306,28 @@ export const ChoPerformanceScreen: React.FC = () => {
         />
       </View>
 
-      {/* ---- Beneficiaries ---- */}
-      <Card>
-        <Text style={text.label}>{tr('Beneficiaries', 'लाभार्थी')}</Text>
-        <View style={styles.benefRow}>
-          <Benef icon={HeartPulse} tone="red" value={summary.pregnant} label={tr('Pregnant', 'गर्भवती')} />
-          <Benef icon={Activity} tone="amber" value={summary.ncd} label={tr('NCD', 'एनसीडी')} />
-          <Benef icon={Baby} tone="accent" value={summary.children} label={tr('Under 5 years', '5 वर्षांखालील')} />
-        </View>
-      </Card>
+      {/* ---- Visual Beneficiary Column Chart & Worker Health Bar ---- */}
+      <MiniColumnChart
+        title={tr('Sector Beneficiaries', 'लाभार्थी व संदर्भ')}
+        data={[
+          { key: 'preg', label: tr('Pregnant', 'गर्भवती'), value: summary.pregnant, tone: 'red' },
+          { key: 'child', label: tr('Children', 'मुले'), value: summary.children, tone: 'accent' },
+          { key: 'ncd', label: tr('NCD', 'एनसीडी'), value: summary.ncd, tone: 'amber' },
+          { key: 'ref', label: tr('Referrals', 'रेफरल'), value: summary.pendingRef, tone: summary.pendingRef > 0 ? 'red' : 'green' },
+        ]}
+      />
+
+      {ashas.length > 0 ? (
+        <StackedBarChart
+          title={tr('Team Health', 'कार्यकर्ता गट')}
+          totalLabel={`${ashas.length}`}
+          segments={[
+            { key: 'top', label: tr('Top 75+', 'उत्तम'), value: ashas.filter((w) => w.score >= 75).length, tone: 'green', onPress: () => setFilter('top') },
+            { key: 'mid', label: tr('Good', 'चांगले'), value: ashas.filter((w) => w.score >= 50 && w.score < 75).length, tone: 'accent', onPress: () => setFilter('all') },
+            { key: 'att', label: tr('Attention', 'लक्ष द्या'), value: summary.attention, tone: 'red', onPress: () => setFilter('attention') },
+          ]}
+        />
+      ) : null}
 
       {/* ---- Ranked workers ---- */}
       <SectionTitle label={tr('ASHA ranking', 'आशा क्रमवारी')} count={visible.length} />

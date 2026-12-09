@@ -88,6 +88,9 @@ function createMocks(overrides = {}) {
       'expo-speech': speechMock,
       'expo-speech-recognition': expoSpeechRecognitionMock,
       '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async () => {} },
+      '@react-native-community/netinfo': {
+        default: { fetch: async () => ({ isConnected: true, isInternetReachable: true }) },
+      },
       'expo-constants': { default: {} },
     },
   };

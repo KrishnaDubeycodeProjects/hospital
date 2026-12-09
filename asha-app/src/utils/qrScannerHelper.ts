@@ -51,7 +51,7 @@ export function parseQrIdentifier(raw: string): string {
     }
   }
 
-  // 4. If matches ANM session token (e.g. ANM-QR-CHILD-VAX-CHANDPUR, ANM-QR-VAX-1234, ANM-CHANDPUR-01)
+  // 4. If matches ANM session token (e.g. ANM-QR-CHILD-VAX-MBMC, ANM-QR-VAX-1234, ANM-MBMC-01)
   const anmMatch = clean.match(/ANM(?:-QR)?-[A-Za-z0-9_-]+/i);
   if (anmMatch) {
     return anmMatch[0].trim();

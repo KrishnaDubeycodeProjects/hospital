@@ -134,28 +134,28 @@ public class DemoDataSeeder implements ApplicationRunner {
                 // Seed Sunita Devi (ASHA)
                 jdbc.update("""
                         INSERT INTO clinicqueue.asha_workers (phone, name, village_name, block_name, district_name, phc_id, anm_phone, role, preferred_language, is_active, created_at, updated_at)
-                        VALUES ('+919876543210', 'Sunita Devi', 'Rampur', 'Block A', 'Central District', 1, '+919100000001', 'ASHA', 'hi', TRUE, NOW(), NOW())
-                        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, village_name = EXCLUDED.village_name, role = 'ASHA', is_active = TRUE
+                        VALUES ('+919876543210', 'Sunita Devi', 'Mira Road East', 'Mira-Bhayandar Ward A', 'Thane', 1, '+919100000001', 'ASHA', 'mr', TRUE, NOW(), NOW())
+                        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, village_name = EXCLUDED.village_name, block_name = EXCLUDED.block_name, district_name = EXCLUDED.district_name, role = 'ASHA', is_active = TRUE
                         """, Map.of());
 
                 // Seed Anita Kumari (ANM)
                 jdbc.update("""
                         INSERT INTO clinicqueue.asha_workers (phone, name, village_name, block_name, district_name, phc_id, anm_phone, role, preferred_language, is_active, created_at, updated_at)
-                        VALUES ('+919100000001', 'Anita Kumari', 'Rampur Sub-Centre', 'Block A', 'Central District', 1, NULL, 'ANM', 'hi', TRUE, NOW(), NOW())
-                        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, role = 'ANM', is_active = TRUE
+                        VALUES ('+919100000001', 'Anita Kumari', 'Kashimira Sub-Centre', 'Mira-Bhayandar Ward A', 'Thane', 1, NULL, 'ANM', 'mr', TRUE, NOW(), NOW())
+                        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, village_name = EXCLUDED.village_name, block_name = EXCLUDED.block_name, district_name = EXCLUDED.district_name, role = 'ANM', is_active = TRUE
                         """, Map.of());
 
                 // Seed Dr. Amit Verma (CHO) and Dr. Krishna Dubey (CHO)
                 jdbc.update("""
                         INSERT INTO clinicqueue.cho_officers (phone, name, block_name, district_name, is_active, created_at)
-                        VALUES ('+919100000002', 'Dr. Amit Verma', 'Block A', 'Central District', TRUE, NOW())
-                        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, is_active = TRUE
+                        VALUES ('+919100000002', 'Dr. Amit Verma', 'Mira-Bhayandar Ward A', 'Thane', TRUE, NOW())
+                        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, block_name = EXCLUDED.block_name, district_name = EXCLUDED.district_name, is_active = TRUE
                         """, Map.of());
 
                 jdbc.update("""
                         INSERT INTO clinicqueue.cho_officers (phone, name, block_name, district_name, is_active, created_at)
-                        VALUES ('+918850934544', 'Dr. Krishna Dubey', 'Block A', 'Central District', TRUE, NOW())
-                        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, is_active = TRUE
+                        VALUES ('+918850934544', 'Dr. Krishna Dubey', 'Mira-Bhayandar Ward A', 'Thane', TRUE, NOW())
+                        ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, block_name = EXCLUDED.block_name, district_name = EXCLUDED.district_name, is_active = TRUE
                         """, Map.of());
 
                 log.info("✅ Seeded demo workers (Sunita Devi - ASHA, Anita Kumari - ANM, Dr. Amit Verma - CHO)");

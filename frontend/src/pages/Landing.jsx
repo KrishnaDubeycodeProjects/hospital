@@ -133,6 +133,7 @@ export default function Landing() {
   const staffLinks = [
     { id: 'doctor', label: copy.staff.doctor, icon: Stethoscope, color: '#1D4ED8', onClick: () => navigate('/login/doctor') },
     { id: 'admin', label: copy.staff.admin, icon: Building2, color: '#0F766E', onClick: () => navigate('/login/admin') },
+    { id: 'mbmc', label: 'MBMC Health Admin', icon: Building2, color: '#0F4C3A', onClick: () => navigate('/mbmc/login') },
     { id: 'asha', label: copy.staff.asha, icon: Users, color: '#15803D', onClick: () => { window.location.href = '/asha'; } },
   ];
 

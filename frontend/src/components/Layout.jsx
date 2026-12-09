@@ -11,6 +11,7 @@ const NAV = {
     { to: '/admin/missed', label: 'Missed Queue' },
     { to: '/admin/history', label: 'Visit History' },
     { to: '/admin/hospitals', label: 'Hospitals' },
+    { to: '/mbmc', label: 'MBMC ASHA Panel' },
   ],
   patient: [
     { to: '/patient', label: 'My Queue', end: true },

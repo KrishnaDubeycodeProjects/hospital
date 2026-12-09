@@ -13,6 +13,7 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 public class AshaWorkerDto {
     private Integer id;
+    private String workerId;
     private String phone;
     private String name;
     private String villageName;
@@ -35,5 +36,8 @@ public class AshaWorkerDto {
     private Integer householdCount;
     private String preferredLanguage;
     private Boolean isActive;
+    private Boolean mustChangePassword;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String initialPassword;
     private LocalDateTime createdAt;
 }

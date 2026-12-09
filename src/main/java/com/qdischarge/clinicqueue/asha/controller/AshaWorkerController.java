@@ -9,9 +9,10 @@ import com.qdischarge.clinicqueue.security.CurrentUser;
 import com.qdischarge.clinicqueue.security.JwtService;
 import com.qdischarge.clinicqueue.asha.service.AshaWorkerService;
 import com.qdischarge.clinicqueue.asha.service.ChoReferralService;
+import com.qdischarge.clinicqueue.asha.service.WorkerAuthService;
 import com.qdischarge.clinicqueue.util.PhoneNormalizer;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -22,13 +23,32 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/asha")
-@RequiredArgsConstructor
 @Slf4j
 public class AshaWorkerController {
 
     private final AshaWorkerService ashaWorkerService;
     private final ChoReferralService choReferralService;
+    private final WorkerAuthService workerAuthService;
     private final CurrentUser currentUser;
+
+    public AshaWorkerController(
+            AshaWorkerService ashaWorkerService,
+            ChoReferralService choReferralService,
+            CurrentUser currentUser) {
+        this(ashaWorkerService, choReferralService, null, currentUser);
+    }
+
+    @Autowired
+    public AshaWorkerController(
+            AshaWorkerService ashaWorkerService,
+            ChoReferralService choReferralService,
+            WorkerAuthService workerAuthService,
+            CurrentUser currentUser) {
+        this.ashaWorkerService = ashaWorkerService;
+        this.choReferralService = choReferralService;
+        this.workerAuthService = workerAuthService;
+        this.currentUser = currentUser;
+    }
 
     private void requireFamilyAccess(Integer familyId) {
         JwtService.DecodedToken caller = currentUser.get();
@@ -81,9 +101,38 @@ public class AshaWorkerController {
         if (ashaWorkerService.getByPhone(body.getPhone()).isPresent()) {
             return ResponseEntity.status(HttpStatus.CONFLICT).build();
         }
+        if (workerAuthService != null) {
+            workerAuthService.ensureAuthSchema();
+            if (body.getWorkerId() == null || body.getWorkerId().isBlank()) {
+                body.setWorkerId(workerAuthService.generateUniqueWorkerId(body.getRole(), body.getPhone()));
+            } else {
+                body.setWorkerId(WorkerAuthService.normalizeWorkerId(body.getWorkerId()));
+            }
+            if (body.getInitialPassword() == null || body.getInitialPassword().isBlank()) {
+                body.setInitialPassword(workerAuthService.generateTemporaryPassword());
+            }
+        }
+        body.setMustChangePassword(true);
         AshaWorkerDto saved = ashaWorkerService.register(body);
-        log.info("Worker {} registered as {} by {}", PhoneNormalizer.mask(body.getPhone()), body.getRole(), callerRole);
+        log.info("Worker {} ({}) registered as {} by {}", saved.getWorkerId(), PhoneNormalizer.mask(body.getPhone()), body.getRole(), callerRole);
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+    }
+
+    @PostMapping("/workers/{workerId}/reset-password")
+    public ResponseEntity<Map<String, Object>> resetWorkerPassword(
+            @PathVariable String workerId,
+            @RequestBody(required = false) Map<String, String> body) {
+        JwtService.DecodedToken caller = currentUser.get();
+        String callerRole = caller != null ? caller.role() : null;
+        if (!JwtService.CHO_ROLE.equals(callerRole) && !JwtService.ADMIN_ROLE.equals(callerRole)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (workerAuthService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+        String temp = body != null ? body.get("temporaryPassword") : null;
+        String callerPhone = JwtService.CHO_ROLE.equals(callerRole) ? currentUser.getChoPhone() : callerRole;
+        return ResponseEntity.ok(workerAuthService.supervisorResetPassword(workerId, temp, callerRole, callerPhone));
     }
 
     @GetMapping("/me")

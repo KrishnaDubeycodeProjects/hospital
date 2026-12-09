@@ -1,46 +1,52 @@
 /**
- * Slim status strip for the speech-to-text pack of the worker's selected language.
- *   missing / failed → "No voice pack" + Download
- *   downloading      → spinner, stays until the model is confirmed installed
- *   scheduled        → waiting for Wi-Fi
- *   just became ready → green "Voice ready" for a few seconds, then hides
- * Hidden when the pack is ready or the phone has no on-device model API.
+ * Slim status banner for voice packs & live byte-level download progress.
+ * Surfaces real MB / % progress and links directly to VoiceSettingsScreen.
  */
-import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
-import { AlertTriangle, Mic, Download, CircleCheck, Wifi, X } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { AlertTriangle, Download, CircleCheck, X, RotateCcw } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
-import { speechLocale } from '../voice/dictation';
-import { downloadVoicePack, getVoicePackState, refreshVoicePack, subscribeVoicePacks, VoicePackState } from '../voice/languagePack';
-import { voiceLanguageName } from '../voice/voicePackPrompt';
+import {
+  VoiceModelLang,
+  VoiceModelState,
+  downloadVoiceModel,
+  formatBytesCompact,
+  getVoiceModelState,
+  subscribeVoiceModels,
+} from '../voice/voiceModelManager';
 import { clearVoiceNotice, getActiveVoiceNotice, subscribeVoiceNotice, VoiceNotice } from '../voice/voiceFeedback';
 import { color, radius, space, touch, useTr } from '../ui';
 
-const READY_NOTICE_MS = 4000;
-
-export const VoicePackBanner: React.FC = () => {
+export const VoicePackBanner: React.FC<{ onOpenVoiceSettings?: () => void }> = ({ onOpenVoiceSettings }) => {
   const { language } = useLanguage();
   const tr = useTr();
-  const locale = speechLocale(language);
+  const langKey: VoiceModelLang = language === 'mr' ? 'mr' : 'en';
 
-  const [state, setState] = useState<VoicePackState>(() => getVoicePackState(locale));
+  const [model, setModel] = useState<VoiceModelState>(() => getVoiceModelState(langKey));
   const [justReady, setJustReady] = useState(false);
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
   const [voiceNotice, setVoiceNotice] = useState<VoiceNotice | null>(() => getActiveVoiceNotice());
-  const prev = useRef<VoicePackState>(state);
 
   useEffect(() => {
-    const sync = () => setState(getVoicePackState(locale));
+    const sync = () => {
+      const next = { ...getVoiceModelState(langKey) };
+      setModel((prev) => {
+        if (next.status === 'ready' && (prev.status === 'downloading' || prev.status === 'installing')) {
+          setJustReady(true);
+          setTimeout(() => setJustReady(false), 4000);
+        }
+        return next;
+      });
+    };
     sync();
-    refreshVoicePack(locale).catch(() => { });
     clearVoiceNotice();
-    const unsubPacks = subscribeVoicePacks(sync);
+    const unsubModels = subscribeVoiceModels(sync);
     const unsubNotice = subscribeVoiceNotice(setVoiceNotice);
     return () => {
-      unsubPacks();
+      unsubModels();
       unsubNotice();
     };
-  }, [locale]);
+  }, [langKey]);
 
   useEffect(() => {
     if (!voiceNotice) return;
@@ -48,22 +54,15 @@ export const VoicePackBanner: React.FC = () => {
     return () => clearTimeout(t);
   }, [voiceNotice]);
 
-  // Announce completion only when we watched a download finish.
-  useEffect(() => {
-    const was = prev.current;
-    prev.current = state;
-    if (state === 'ready' && (was === 'downloading' || was === 'scheduled')) {
-      setJustReady(true);
-      const t = setTimeout(() => setJustReady(false), READY_NOTICE_MS);
-      return () => clearTimeout(t);
-    }
-  }, [state]);
-
-  const name = voiceLanguageName(locale);
+  const langTitle = langKey === 'mr' ? tr('Marathi Voice', 'मराठी आवाज') : tr('English Voice', 'इंग्रजी आवाज');
 
   if (voiceNotice) {
     return (
-      <View style={[styles.bar, voiceNotice.tone === 'red' ? styles.red : styles.amber]} accessibilityRole="alert" accessibilityLiveRegion="polite">
+      <View
+        style={[styles.bar, voiceNotice.tone === 'red' ? styles.red : styles.amber]}
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+      >
         <AlertTriangle size={18} color={voiceNotice.tone === 'red' ? color.red : color.amber} strokeWidth={2.2} />
         <Text style={[styles.text, { color: voiceNotice.tone === 'red' ? color.redText : color.amberText }]} numberOfLines={3}>
           {voiceNotice.message}
@@ -81,65 +80,57 @@ export const VoicePackBanner: React.FC = () => {
     );
   }
 
-  if (state === 'ready') {
+  if (model.status === 'ready') {
     if (!justReady) return null;
     return (
       <View style={[styles.bar, styles.green]} accessibilityRole="alert" accessibilityLiveRegion="polite">
         <CircleCheck size={18} color={color.green} strokeWidth={2.2} />
         <Text style={[styles.text, { color: color.greenText }]} numberOfLines={2}>
-          {tr(`${name} voice ready — tap the mic`, `${name} आवाज तयार आहे — माइक दाबा`)}
+          {tr(`${langTitle} installed and ready`, `${langTitle} स्थापित आणि तयार आहे`)}
         </Text>
       </View>
     );
   }
 
-  if (state === 'downloading') {
+  if (model.status === 'downloading' || model.status === 'pending' || model.status === 'installing') {
+    const dl = formatBytesCompact(model.bytesDownloaded);
+    const tot = formatBytesCompact(model.totalBytes);
+    const pct = `${Math.round(model.percent * 10) / 10}%`;
     return (
-      <View style={[styles.bar, styles.accent]} accessibilityRole="progressbar" accessibilityLiveRegion="polite">
-        <ActivityIndicator size="small" color={color.accent} />
-        <Text style={[styles.text, { color: color.accentPressed }]} numberOfLines={2}>
-          {tr(`Downloading ${name} voice…`, `${name} आवाज डाउनलोड होत आहे…`)}
-        </Text>
-      </View>
+      <Pressable onPress={onOpenVoiceSettings} style={[styles.bar, styles.accent]} accessibilityRole="progressbar">
+        <View style={styles.progressCol}>
+          <Text style={[styles.text, { color: color.accentPressed }]} numberOfLines={1}>
+            {model.status === 'installing'
+              ? tr(`Installing ${langTitle}…`, `${langTitle} स्थापित होत आहे…`)
+              : `${langTitle} — ${dl} / ${tot} (${pct})`}
+          </Text>
+          <View style={styles.miniTrack}>
+            <View style={[styles.miniFill, { width: `${Math.min(100, Math.max(0, model.percent))}%` }]} />
+          </View>
+        </View>
+      </Pressable>
     );
   }
 
-  if (dismissed[locale]) return null;
+  if (dismissed[langKey]) return null;
 
-  if (state === 'scheduled') {
+  if (model.status === 'failed') {
     return (
-      <View style={[styles.bar, styles.amber]}>
-        <Wifi size={18} color={color.amber} strokeWidth={2.2} />
-        <Text style={[styles.text, { color: color.amberText }]} numberOfLines={2}>
-          {tr('Will download on Wi-Fi', 'Wi-Fi मिळाल्यावर डाउनलोड होईल')}
-        </Text>
-        <Pressable onPress={() => void downloadVoicePack(locale)} accessibilityRole="button" style={styles.action}>
-          <Text style={styles.actionText}>{tr('Try again', 'पुन्हा प्रयत्न करा')}</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  if (state === 'missing' || state === 'failed') {
-    return (
-      <View style={[styles.bar, styles.amber]}>
-        <Mic size={18} color={color.amber} strokeWidth={2.2} />
-        <Text style={[styles.text, { color: color.amberText }]} numberOfLines={2}>
-          {state === 'failed'
-          ? tr('Download did not finish', 'डाउनलोड पूर्ण झाले नाही')
-          : tr(`No ${name} voice pack`, `${name} आवाज पॅक नाही`)}
+      <View style={[styles.bar, styles.red]}>
+        <AlertTriangle size={18} color={color.red} strokeWidth={2.2} />
+        <Text style={[styles.text, { color: color.redText }]} numberOfLines={2}>
+          {model.errorMessage || tr(`${langTitle} download failed`, `${langTitle} डाउनलोड अयशस्वी झाले`)}
         </Text>
         <Pressable
-          onPress={() => void downloadVoicePack(locale)}
+          onPress={() => downloadVoiceModel(langKey, langKey)}
           accessibilityRole="button"
-          accessibilityLabel={tr('Download', 'डाउनलोड करा')}
           style={styles.action}
         >
-          <Download size={16} color={color.white} strokeWidth={2.4} />
-          <Text style={styles.actionText}>{tr('Download', 'डाउनलोड करा')}</Text>
+          <RotateCcw size={14} color={color.white} strokeWidth={2.4} />
+          <Text style={styles.actionText}>{tr('Retry', 'पुन्हा प्रयत्न करा')}</Text>
         </Pressable>
         <Pressable
-          onPress={() => setDismissed((d) => ({ ...d, [locale]: true }))}
+          onPress={() => setDismissed((d) => ({ ...d, [langKey]: true }))}
           accessibilityRole="button"
           accessibilityLabel={tr('Close', 'बंद करा')}
           hitSlop={8}
@@ -151,7 +142,37 @@ export const VoicePackBanner: React.FC = () => {
     );
   }
 
-  return null; // checking / unsupported
+  if (model.status === 'not_downloaded' || model.status === 'paused') {
+    return (
+      <View style={[styles.bar, styles.amber]}>
+        <Download size={18} color={color.amber} strokeWidth={2.2} />
+        <Text style={[styles.text, { color: color.amberText }]} numberOfLines={2}>
+          {model.status === 'paused'
+            ? tr(`${langTitle} paused (${Math.round(model.percent)}%)`, `${langTitle} थांबवले (${Math.round(model.percent)}%)`)
+            : tr(`Download ${langTitle} (${formatBytesCompact(model.totalBytes)})`, `${langTitle} डाउनलोड करा (${formatBytesCompact(model.totalBytes)})`)}
+        </Text>
+        <Pressable
+          onPress={() => downloadVoiceModel(langKey, langKey)}
+          accessibilityRole="button"
+          style={styles.action}
+        >
+          <Download size={15} color={color.white} strokeWidth={2.4} />
+          <Text style={styles.actionText}>{model.status === 'paused' ? tr('Resume', 'पुढे सुरू करा') : tr('Download', 'डाउनलोड करा')}</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setDismissed((d) => ({ ...d, [langKey]: true }))}
+          accessibilityRole="button"
+          accessibilityLabel={tr('Close', 'बंद करा')}
+          hitSlop={8}
+          style={styles.close}
+        >
+          <X size={18} color={color.muted} strokeWidth={2.2} />
+        </Pressable>
+      </View>
+    );
+  }
+
+  return null;
 };
 
 const styles = StyleSheet.create({
@@ -167,17 +188,20 @@ const styles = StyleSheet.create({
   accent: { backgroundColor: color.accentSoft, borderBottomColor: color.accentLine },
   green: { backgroundColor: color.greenSoft, borderBottomColor: color.greenLine },
   amber: { backgroundColor: color.amberSoft, borderBottomColor: color.amberLine },
-  red: { backgroundColor: color.redSoft, borderBottomColor: color.red },
-  text: { flex: 1, fontSize: 14, fontWeight: '700', lineHeight: 19 },
+  red: { backgroundColor: color.redSoft, borderBottomColor: color.redLine },
+  text: { flex: 1, fontSize: 13, fontWeight: '700', lineHeight: 18 },
+  progressCol: { flex: 1, gap: 4 },
+  miniTrack: { height: 6, borderRadius: 3, backgroundColor: color.line, overflow: 'hidden' },
+  miniFill: { height: '100%', backgroundColor: color.accent, borderRadius: 3 },
   action: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 40,
-    paddingHorizontal: 12,
+    minHeight: 38,
+    paddingHorizontal: 10,
     borderRadius: radius.control,
     backgroundColor: color.accent,
   },
-  actionText: { color: color.white, fontSize: 13, fontWeight: '800', lineHeight: 18 },
+  actionText: { color: color.white, fontSize: 12, fontWeight: '800', lineHeight: 16 },
   close: { width: touch - 8, height: touch - 8, alignItems: 'center', justifyContent: 'center' },
 });

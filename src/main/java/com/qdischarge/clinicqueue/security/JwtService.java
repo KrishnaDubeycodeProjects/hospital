@@ -43,6 +43,12 @@ public class JwtService {
     public static final String ASHA_ROLE = "ASHA";
     public static final String ANM_ROLE = "ANM";
     public static final String CHO_ROLE = "CHO";
+    public static final String MBMC_STAFF_ROLE = "MBMC_STAFF";
+
+    private static final String MBMC_ROLE_CLAIM = "mbmcRole";
+    private static final String STAFF_ID_CLAIM = "staffId";
+    private static final String FACILITY_ID_CLAIM = "facilityId";
+    private static final String ORG_UNIT_ID_CLAIM = "orgUnitId";
 
     /** True for the three NHM field-worker cadres. */
     public static boolean isWorkerRole(String role) {
@@ -82,6 +88,17 @@ public class JwtService {
 
     public String generateAdminToken(String username) {
         return generateToken(username, ADMIN_ROLE, Map.of());
+    }
+
+    /** Issued for MBMC Public Health Admin Panel staff accounts with role + facility/org scope claims. */
+    public String generateMbmcStaffToken(String username, String mbmcRole, Integer staffId,
+                                         Integer facilityId, Integer orgUnitId) {
+        Map<String, Object> claims = new java.util.LinkedHashMap<>();
+        if (mbmcRole != null) claims.put(MBMC_ROLE_CLAIM, mbmcRole);
+        if (staffId != null) claims.put(STAFF_ID_CLAIM, staffId);
+        if (facilityId != null) claims.put(FACILITY_ID_CLAIM, facilityId);
+        if (orgUnitId != null) claims.put(ORG_UNIT_ID_CLAIM, orgUnitId);
+        return generateToken(username, MBMC_STAFF_ROLE, claims);
     }
 
     /** Issued the moment a phone number's OTP is verified (see OtpController#verify). */
@@ -125,8 +142,19 @@ public class JwtService {
         return builder.signWith(signingKey).compact();
     }
 
-    /** Decoded token identity: subject (username for admin, phone for patient/doctor), role, and doctorId (doctor tokens only). */
-    public record DecodedToken(String subject, String role, Integer doctorId) {
+    /** Decoded token identity: subject (username for admin/mbmc, phone for patient/doctor/worker), role, doctorId, and optional MBMC scope. */
+    public record DecodedToken(
+            String subject,
+            String role,
+            Integer doctorId,
+            String mbmcRole,
+            Integer staffId,
+            Integer facilityId,
+            Integer orgUnitId
+    ) {
+        public DecodedToken(String subject, String role, Integer doctorId) {
+            this(subject, role, doctorId, null, null, null, null);
+        }
     }
 
     /** Null if the token is missing, malformed, expired, or has an unrecognized role. */
@@ -138,11 +166,16 @@ public class JwtService {
                     .parseSignedClaims(token)
                     .getPayload();
             String role = String.valueOf(claims.get(ROLE_CLAIM));
-            if (!ADMIN_ROLE.equals(role) && !PATIENT_ROLE.equals(role) && !DOCTOR_ROLE.equals(role) && !isWorkerRole(role)) {
+            if (!ADMIN_ROLE.equals(role) && !PATIENT_ROLE.equals(role) && !DOCTOR_ROLE.equals(role)
+                    && !MBMC_STAFF_ROLE.equals(role) && !isWorkerRole(role)) {
                 return null;
             }
             Integer doctorId = claims.get(DOCTOR_ID_CLAIM, Integer.class);
-            return new DecodedToken(claims.getSubject(), role, doctorId);
+            String mbmcRole = claims.get(MBMC_ROLE_CLAIM, String.class);
+            Integer staffId = claims.get(STAFF_ID_CLAIM, Integer.class);
+            Integer facilityId = claims.get(FACILITY_ID_CLAIM, Integer.class);
+            Integer orgUnitId = claims.get(ORG_UNIT_ID_CLAIM, Integer.class);
+            return new DecodedToken(claims.getSubject(), role, doctorId, mbmcRole, staffId, facilityId, orgUnitId);
         } catch (JwtException | IllegalArgumentException e) {
             return null;
         }

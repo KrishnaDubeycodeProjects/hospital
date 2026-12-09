@@ -17,6 +17,9 @@ import java.util.Map;
 @AllArgsConstructor
 public class SyncUploadRequest {
 
+    /** Buildings / streets / slum clusters with captured GPS coordinates */
+    private List<Map<String, Object>> buildings;
+
     /** New/updated family units */
     private List<Map<String, Object>> families;
 

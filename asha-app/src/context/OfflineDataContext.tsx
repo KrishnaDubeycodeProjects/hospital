@@ -4,8 +4,12 @@ import NetInfo from '@react-native-community/netinfo';
 import { useAuth } from './AuthContext';
 import { useLanguage } from './LanguageContext';
 import {
+  BuildingRecord,
+  ChildVaccineDoseRecord,
+  DeliveryOutcome,
   FamilyUnit,
   FamilyMember,
+  LocationEvidence,
   SurveyResponse,
   FollowUpTask,
   ChildVaccinationRecord,
@@ -20,6 +24,7 @@ import { OfflineStorageService, setStorageWorkerPhone } from '../storage/Offline
 import { SyncApi, SyncResult } from '../api/syncApi';
 
 interface OfflineDataContextType {
+  buildings: BuildingRecord[];
   families: FamilyUnit[];
   members: FamilyMember[];
   followUps: FollowUpTask[];
@@ -30,6 +35,7 @@ interface OfflineDataContextType {
   anmSessions: AnmSessionFolder[];
   outbox: OutboxItem[];
   pendingSyncCount: number;
+  lastSyncedAt: string | null;
   /** Outbox records the server rejected (kept locally, never deleted). */
   failedSyncCount: number;
   /** Re-queue every failed record and sync immediately. */
@@ -39,22 +45,33 @@ interface OfflineDataContextType {
   isOnline: boolean;
   lastSyncResult: SyncResult | null;
   refreshData: () => Promise<void>;
+  addBuilding: (building: Omit<BuildingRecord, 'id' | 'createdAt' | 'updatedAt'>) => Promise<BuildingRecord>;
   addFamily: (family: Omit<FamilyUnit, 'id' | 'updatedAt'>) => Promise<FamilyUnit>;
-  updateFamily: (family: FamilyUnit) => Promise<FamilyUnit>;
+  updateFamily: (family: FamilyUnit, locationEvidence?: LocationEvidence) => Promise<FamilyUnit>;
   deleteFamily: (id: string) => Promise<void>;
-  addMember: (member: Omit<FamilyMember, 'id' | 'updatedAt'>) => Promise<FamilyMember>;
+  addMember: (
+    member: Omit<FamilyMember, 'id' | 'updatedAt'>,
+    locationEvidence?: LocationEvidence
+  ) => Promise<FamilyMember>;
   updatePregnancyCare: (
     memberId: string,
     patch: {
+      isPregnant?: boolean;
+      pregnancyRegistrationDate?: string;
       lmpDate?: string;
       expectedDeliveryDate?: string;
       isHrp?: boolean;
+      hrpRecordedBy?: string;
+      deliveryDate?: string;
+      deliveryOutcome?: DeliveryOutcome;
       pregnancyCare?: PregnancyCareRecord;
-    }
+    },
+    locationEvidence?: LocationEvidence
   ) => Promise<void>;
   deleteMember: (memberId: string) => Promise<void>;
   submitSurvey: (
-    survey: Omit<SurveyResponse, 'id' | 'createdAt' | 'syncedToAnm'>
+    survey: Omit<SurveyResponse, 'id' | 'createdAt' | 'syncedToAnm'>,
+    locationEvidence?: LocationEvidence
   ) => Promise<SurveyResponse>;
   updateChildVaccine: (
     childMemberId: string,
@@ -68,6 +85,8 @@ interface OfflineDataContextType {
       dob?: string;
       ageMonths?: number;
       phone?: string;
+      doseRecord?: ChildVaccineDoseRecord;
+      locationEvidence?: LocationEvidence;
     }
   ) => Promise<void>;
   saveMeeting: (
@@ -108,6 +127,12 @@ interface OfflineDataContextType {
     outcome?: string;
     notes?: string;
     followUpId?: string;
+    latitude?: number;
+    longitude?: number;
+    locationAccuracy?: number;
+    distanceMeters?: number;
+    locationMocked?: boolean;
+    locationEvidence?: LocationEvidence;
   }) => Promise<VisitLog>;
   sendToAnm: (sectionFilter: string, anmCode: string) => Promise<SyncResult>;
   createReferralToCho: (params: {
@@ -134,6 +159,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const { user, token } = useAuth();
+  const [buildings, setBuildings] = useState<BuildingRecord[]>([]);
   const [families, setFamilies] = useState<FamilyUnit[]>([]);
   const [members, setMembers] = useState<FamilyMember[]>([]);
   const [followUps, setFollowUps] = useState<FollowUpTask[]>([]);
@@ -143,6 +169,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const [visitLogs, setVisitLogs] = useState<VisitLog[]>([]);
   const [anmSessions, setAnmSessions] = useState<AnmSessionFolder[]>([]);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isOnline, setIsOnline] = useState(false);
@@ -172,7 +199,8 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         setStorageWorkerPhone(user.phone);
       }
       await OfflineStorageService.initialize();
-      const [fams, mems, flws, srvs, vaxs, mtgs, vLogs, anmSess, obox] = await Promise.all([
+      const [bldgs, fams, mems, flws, srvs, vaxs, mtgs, vLogs, anmSess, obox, lastSync] = await Promise.all([
+        OfflineStorageService.getBuildings(),
         OfflineStorageService.getFamilies(),
         OfflineStorageService.getMembers(),
         OfflineStorageService.getFollowUps(),
@@ -182,7 +210,9 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         OfflineStorageService.getVisitLogs(),
         OfflineStorageService.getAnmSessions(),
         OfflineStorageService.getOutbox(),
+        OfflineStorageService.getLastSyncTimestamp(),
       ]);
+      setBuildings(bldgs);
       setFamilies(fams);
       setMembers(mems);
       setFollowUps(flws);
@@ -192,6 +222,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       setVisitLogs(vLogs);
       setAnmSessions(anmSess);
       setOutbox(obox);
+      setLastSyncedAt(lastSync);
     } catch (e) {
       console.error('Error refreshing offline data:', e);
     } finally {
@@ -384,6 +415,15 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [refreshData, autoSync]);
 
+  const addBuilding = async (
+    building: Omit<BuildingRecord, 'id' | 'createdAt' | 'updatedAt'>
+  ): Promise<BuildingRecord> => {
+    const created = await OfflineStorageService.saveBuilding(building);
+    await refreshData();
+    syncIfOnline().catch(() => {});
+    return created;
+  };
+
   const addFamily = async (
     family: Omit<FamilyUnit, 'id' | 'updatedAt'>
   ): Promise<FamilyUnit> => {
@@ -393,8 +433,11 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     return created;
   };
 
-  const updateFamily = async (family: FamilyUnit): Promise<FamilyUnit> => {
-    const updated = await OfflineStorageService.saveFamily(family);
+  const updateFamily = async (
+    family: FamilyUnit,
+    locationEvidence?: LocationEvidence
+  ): Promise<FamilyUnit> => {
+    const updated = await OfflineStorageService.saveFamily(family, locationEvidence);
     await refreshData();
     syncIfOnline().catch(() => {});
     return updated;
@@ -407,9 +450,10 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const addMember = async (
-    member: Omit<FamilyMember, 'id' | 'updatedAt'>
+    member: Omit<FamilyMember, 'id' | 'updatedAt'>,
+    locationEvidence?: LocationEvidence
   ): Promise<FamilyMember> => {
-    const created = await OfflineStorageService.saveMember(member);
+    const created = await OfflineStorageService.saveMember(member, locationEvidence);
     await refreshData();
     syncIfOnline().catch(() => {});
     return created;
@@ -422,9 +466,10 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const submitSurvey = async (
-    survey: Omit<SurveyResponse, 'id' | 'createdAt' | 'syncedToAnm'>
+    survey: Omit<SurveyResponse, 'id' | 'createdAt' | 'syncedToAnm'>,
+    locationEvidence?: LocationEvidence
   ): Promise<SurveyResponse> => {
-    const created = await OfflineStorageService.saveSurveyResponse(survey);
+    const created = await OfflineStorageService.saveSurveyResponse(survey, locationEvidence);
     await refreshData();
     syncIfOnline().catch(() => {});
     return created;
@@ -469,6 +514,8 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       dob?: string;
       ageMonths?: number;
       phone?: string;
+      doseRecord?: ChildVaccineDoseRecord;
+      locationEvidence?: LocationEvidence;
     }
   ) => {
     const nowIso = new Date().toISOString();
@@ -479,6 +526,9 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         next[idx] = {
           ...next[idx],
           vaccines: { ...(next[idx].vaccines || {}), [vaccineName]: status },
+          ...(childContext?.doseRecord
+            ? { doseRecords: { ...(next[idx].doseRecords || {}), [vaccineName]: childContext.doseRecord } }
+            : {}),
           updatedAt: nowIso,
         };
         return next;
@@ -499,10 +549,24 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
           ageMonths: childContext?.ageMonths ?? (childMember.age != null ? childMember.age * 12 : 0),
           phone: childContext?.phone || childMember.phone,
           vaccines: { [vaccineName]: status },
+          doseRecords: childContext?.doseRecord ? { [vaccineName]: childContext.doseRecord } : undefined,
           updatedAt: nowIso,
         },
       ];
     });
+    if (childContext?.doseRecord) {
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.id === childMemberId
+            ? {
+                ...m,
+                childVaccinations: { ...(m.childVaccinations || {}), [vaccineName]: childContext.doseRecord! },
+                updatedAt: nowIso,
+              }
+            : m
+        )
+      );
+    }
     await OfflineStorageService.updateVaccineStatus(childMemberId, vaccineName, status, childContext);
     scheduleSyncIfOnline();
   };
@@ -510,11 +574,17 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const updatePregnancyCare = async (
     memberId: string,
     patch: {
+      isPregnant?: boolean;
+      pregnancyRegistrationDate?: string;
       lmpDate?: string;
       expectedDeliveryDate?: string;
       isHrp?: boolean;
+      hrpRecordedBy?: string;
+      deliveryDate?: string;
+      deliveryOutcome?: DeliveryOutcome;
       pregnancyCare?: PregnancyCareRecord;
-    }
+    },
+    locationEvidence?: LocationEvidence
   ) => {
     const nowIso = new Date().toISOString();
     setMembers((prev) =>
@@ -522,9 +592,16 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         m.id === memberId
           ? {
               ...m,
+              ...(patch.isPregnant !== undefined ? { isPregnant: patch.isPregnant } : {}),
+              ...(patch.pregnancyRegistrationDate !== undefined
+                ? { pregnancyRegistrationDate: patch.pregnancyRegistrationDate }
+                : {}),
               ...(patch.lmpDate !== undefined ? { lmpDate: patch.lmpDate } : {}),
               ...(patch.expectedDeliveryDate !== undefined ? { expectedDeliveryDate: patch.expectedDeliveryDate } : {}),
               ...(patch.isHrp !== undefined ? { isHrp: patch.isHrp } : {}),
+              ...(patch.hrpRecordedBy !== undefined ? { hrpRecordedBy: patch.hrpRecordedBy } : {}),
+              ...(patch.deliveryDate !== undefined ? { deliveryDate: patch.deliveryDate } : {}),
+              ...(patch.deliveryOutcome !== undefined ? { deliveryOutcome: patch.deliveryOutcome } : {}),
               ...(patch.pregnancyCare !== undefined
                 ? { pregnancyCare: { ...patch.pregnancyCare, updatedAt: nowIso } }
                 : {}),
@@ -533,7 +610,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
           : m
       )
     );
-    await OfflineStorageService.updatePregnancyCare(memberId, patch);
+    await OfflineStorageService.updatePregnancyCare(memberId, patch, locationEvidence);
     scheduleSyncIfOnline();
   };
 
@@ -600,6 +677,12 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     outcome?: string;
     notes?: string;
     followUpId?: string;
+    latitude?: number;
+    longitude?: number;
+    locationAccuracy?: number;
+    distanceMeters?: number;
+    locationMocked?: boolean;
+    locationEvidence?: LocationEvidence;
   }): Promise<VisitLog> => {
     const saved = await OfflineStorageService.saveVisitLog(input);
     await refreshData();
@@ -697,6 +780,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   return (
     <OfflineDataContext.Provider
       value={{
+        buildings,
         families,
         members,
         followUps,
@@ -707,6 +791,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         anmSessions,
         outbox,
         pendingSyncCount,
+        lastSyncedAt,
         failedSyncCount,
         retryFailedRecords,
         isLoading,
@@ -714,6 +799,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         isOnline,
         lastSyncResult,
         refreshData,
+        addBuilding,
         addFamily,
         updateFamily,
         deleteFamily,

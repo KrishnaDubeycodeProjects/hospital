@@ -14,6 +14,11 @@ import { Building2, Clock, CheckCircle2, Home } from 'lucide-react-native';
 import { VisitStatus } from '../types/storage';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { validateVisitLogInput } from '../services/syncValidation';
+import {
+  FamilyProximityResult,
+  validateProximityToFamily,
+} from '../services/locationService';
+import { LocationGateBanner } from './LocationGateBanner';
 import { Button, Card, Chips, Field, Sheet, StatusPill, color, space, text, useTr } from '../ui';
 
 export interface VisitLogTarget {
@@ -42,7 +47,12 @@ export const VisitLogSheet: React.FC<{
   onLogged?: (visitStatus: VisitStatus) => void;
 }> = ({ target, onClose, onLogged }) => {
   const tr = useTr();
-  const { logVisit } = useOfflineData();
+  const { families, logVisit } = useOfflineData();
+  const targetFamily = React.useMemo(
+    () => (target?.familyUnitId ? families.find((f) => f.id === target.familyUnitId) || null : null),
+    [families, target?.familyUnitId]
+  );
+  const [proximity, setProximity] = useState<FamilyProximityResult | null>(null);
   const [visitStatus, setVisitStatus] = useState<VisitStatus>('Completed');
   const [outcome, setOutcome] = useState<string>('Routine Visit');
   const [notes, setNotes] = useState('');
@@ -81,6 +91,17 @@ export const VisitLogSheet: React.FC<{
     }
     setSaving(true);
     try {
+      const locCheck =
+        targetFamily != null
+          ? proximity?.valid
+            ? proximity
+            : await validateProximityToFamily(targetFamily.location)
+          : null;
+      if (locCheck) setProximity(locCheck);
+      if (locCheck && !locCheck.valid) {
+        setError(locCheck.message);
+        return;
+      }
       const endIso = new Date().toISOString();
       const startMs = Date.parse(startIsoRef.current) || Date.now();
       const durationMins = Math.max(1, Math.round((Date.now() - startMs) / 60000));
@@ -99,6 +120,12 @@ export const VisitLogSheet: React.FC<{
         visitStatus,
         outcome: visitStatus === 'Completed' ? outcome : undefined,
         notes: notes.trim() || undefined,
+        latitude: locCheck?.evidence?.latitude,
+        longitude: locCheck?.evidence?.longitude,
+        locationAccuracy: locCheck?.evidence?.accuracy,
+        distanceMeters: locCheck?.evidence?.distanceMeters,
+        locationMocked: locCheck?.evidence?.mocked,
+        locationEvidence: locCheck?.evidence,
       });
       onLogged?.(visitStatus);
       onClose();
@@ -163,6 +190,10 @@ export const VisitLogSheet: React.FC<{
               />
             </View>
           </Card>
+        ) : null}
+
+        {targetFamily ? (
+          <LocationGateBanner family={targetFamily} onStatusChange={setProximity} />
         ) : null}
 
         <Text style={text.label}>{tr('Visit status', 'भेटीची स्थिती')}</Text>

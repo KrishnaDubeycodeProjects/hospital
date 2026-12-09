@@ -3,6 +3,7 @@ import * as Speech from 'expo-speech';
 import { Dictation } from './dictation';
 import { ensureTtsVoice, prefetchLanguagePacks, refreshVoiceCache } from './languagePack';
 import { clearVoiceNotice, emitVoiceNotice, getTtsUnavailableMessage } from './voiceFeedback';
+import { getSpeechRate, getVoiceModelState, initializeVoiceModels } from './voiceModelManager';
 
 const normLocale = (l: string) => (l || '').replace('_', '-').toLowerCase();
 
@@ -47,7 +48,7 @@ async function getWebVoicesAsync(timeoutMs = 800): Promise<SpeechSynthesisVoice[
       clearTimeout(timer);
       try {
         synth.removeEventListener?.('voiceschanged', onVoicesChanged);
-      } catch { }
+      } catch {}
       resolve(synth.getVoices() || []);
     };
     const onVoicesChanged = () => {
@@ -70,31 +71,64 @@ async function getWebVoicesAsync(timeoutMs = 800): Promise<SpeechSynthesisVoice[
   });
 }
 
-// Zero-cost, 100% offline speech synthesis using Expo Speech (Native OS TTS) & Web Speech API
+function expandClinicalTerms(input: string, langKey: 'en' | 'mr'): string {
+  const model = getVoiceModelState(langKey);
+  if (!model.lexicon) return input;
+  let out = input;
+  for (const [abbr, spoken] of Object.entries(model.lexicon)) {
+    const re = new RegExp(`\\b${abbr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
+    out = out.replace(re, spoken);
+  }
+  return out;
+}
+
 export class SpeechEngine {
   private static isSpeakingNow = false;
+  private static activeUtteranceId: string | null = null;
   private static currentUtterance: any = null;
   private static speakSeq = 0;
+  private static listeners = new Set<(activeId: string | null) => void>();
 
-  /**
-   * Silently probe offline speech packs (English, Marathi) on startup.
-   * Designed specifically for rural field workers so they never have to manually configure settings.
-   */
+  private static notifyActive() {
+    const id = this.isSpeakingNow ? this.activeUtteranceId : null;
+    this.listeners.forEach((fn) => {
+      try {
+        fn(id);
+      } catch {}
+    });
+  }
+
+  static subscribe(fn: (activeId: string | null) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  static currentSpeakingId(): string | null {
+    return this.isSpeakingNow ? this.activeUtteranceId : null;
+  }
+
   static async initializeOfflineSpeech(): Promise<void> {
-    // Downloads only models that are actually missing (no repeated system dialogs).
-    await prefetchLanguagePacks().catch(() => { });
+    await initializeVoiceModels().catch(() => {});
+    await prefetchLanguagePacks().catch(() => {});
   }
 
   static async speak(
     text: string,
     lang = 'en-IN',
-    rate = 0.9,
+    rate?: number,
     onStart?: () => void,
-    onEnd?: () => void
+    onEnd?: () => void,
+    utteranceId?: string
   ): Promise<void> {
     if (!text || text.trim().length === 0) return;
     const seq = ++this.speakSeq;
-    const targetLang = normLocale(lang).startsWith('mr') ? 'mr-IN' : 'en-IN';
+    const langKey: 'en' | 'mr' = normLocale(lang).startsWith('mr') ? 'mr' : 'en';
+    const targetLang = langKey === 'mr' ? 'mr-IN' : 'en-IN';
+    const effectiveRate = rate ?? getSpeechRate();
+    const spokenText = expandClinicalTerms(text, langKey);
+    const id = utteranceId || `utt-${seq}`;
     clearVoiceNotice();
 
     if (Platform.OS === 'web') {
@@ -110,35 +144,47 @@ export class SpeechEngine {
           return;
         }
 
-        const matchingVoice = selectWebVoice(voices, targetLang);
+        const preferredId = getVoiceModelState(langKey).selectedVoiceId;
+        const preferredWebVoice = preferredId
+          ? voices.find((v) => v.name === preferredId && v.lang && normLocale(v.lang).startsWith(langKey))
+          : null;
+        const matchingVoice = preferredWebVoice || selectWebVoice(voices, targetLang);
         if (!matchingVoice) {
           const reason = voices.length === 0 ? 'unknown' : 'missing';
           const notice = getTtsUnavailableMessage(targetLang, reason);
           emitVoiceNotice(notice.title, notice.message, 'amber', false);
           this.isSpeakingNow = false;
+          this.activeUtteranceId = null;
           this.currentUtterance = null;
+          this.notifyActive();
           onEnd?.();
           return;
         }
 
-        const utterance = new SpeechSynthesisUtterance(text);
+        const utterance = new SpeechSynthesisUtterance(spokenText);
         utterance.lang = matchingVoice.lang || targetLang;
         utterance.voice = matchingVoice;
-        utterance.rate = rate;
+        utterance.rate = effectiveRate;
         this.currentUtterance = utterance;
+        this.activeUtteranceId = id;
         this.isSpeakingNow = true;
+        this.notifyActive();
         onStart?.();
 
         utterance.onstart = () => {
           if (seq !== this.speakSeq) return;
           this.isSpeakingNow = true;
+          this.activeUtteranceId = id;
+          this.notifyActive();
           onStart?.();
         };
 
         utterance.onend = () => {
           if (seq === this.speakSeq) {
             this.isSpeakingNow = false;
+            this.activeUtteranceId = null;
             this.currentUtterance = null;
+            this.notifyActive();
           }
           onEnd?.();
         };
@@ -146,7 +192,9 @@ export class SpeechEngine {
         utterance.onerror = () => {
           if (seq === this.speakSeq) {
             this.isSpeakingNow = false;
+            this.activeUtteranceId = null;
             this.currentUtterance = null;
+            this.notifyActive();
           }
           onEnd?.();
         };
@@ -158,11 +206,13 @@ export class SpeechEngine {
       const notice = getTtsUnavailableMessage(targetLang, 'missing');
       emitVoiceNotice(notice.title, notice.message, 'amber', false);
       this.isSpeakingNow = false;
+      this.activeUtteranceId = null;
+      this.notifyActive();
       onEnd?.();
       return;
     }
 
-    // Native Android & iOS via expo-speech. Do not silently play an unrelated or unverified voice.
+    // Native Android & iOS via expo-speech
     try {
       const pack = await ensureTtsVoice(targetLang);
       if (seq !== this.speakSeq) {
@@ -175,36 +225,62 @@ export class SpeechEngine {
         emitVoiceNotice(notice.title, notice.message, 'amber', true);
         refreshVoiceCache();
         this.isSpeakingNow = false;
+        this.activeUtteranceId = null;
+        this.notifyActive();
         onEnd?.();
         return;
       }
+
+      const preferredNativeVoice = getVoiceModelState(langKey).selectedVoiceId;
+      const usableList = getVoiceModelState(langKey).osTtsVoices;
+      const chosenVoice =
+        preferredNativeVoice && usableList.some((v) => v.identifier === preferredNativeVoice)
+          ? preferredNativeVoice
+          : pack.voice;
+
       await Speech.stop();
       if (seq !== this.speakSeq) {
         onEnd?.();
         return;
       }
       this.isSpeakingNow = true;
+      this.activeUtteranceId = id;
+      this.notifyActive();
       onStart?.();
-      Speech.speak(text, {
+      Speech.speak(spokenText, {
         language: targetLang,
-        ...(pack.voice ? { voice: pack.voice } : {}),
+        ...(chosenVoice ? { voice: chosenVoice } : {}),
         pitch: 1.0,
-        rate: rate,
+        rate: effectiveRate,
         onStart: () => {
           if (seq !== this.speakSeq) return;
           this.isSpeakingNow = true;
+          this.activeUtteranceId = id;
+          this.notifyActive();
           onStart?.();
         },
         onDone: () => {
-          if (seq === this.speakSeq) this.isSpeakingNow = false;
+          if (seq === this.speakSeq) {
+            this.isSpeakingNow = false;
+            this.activeUtteranceId = null;
+            this.notifyActive();
+          }
           onEnd?.();
         },
         onStopped: () => {
-          if (seq === this.speakSeq) this.isSpeakingNow = false;
+          if (seq === this.speakSeq) {
+            this.isSpeakingNow = false;
+            this.activeUtteranceId = null;
+            this.notifyActive();
+          }
           onEnd?.();
         },
         onError: () => {
-          if (seq === this.speakSeq) this.isSpeakingNow = false;
+          if (seq === this.speakSeq) {
+            this.isSpeakingNow = false;
+            this.activeUtteranceId = null;
+            this.notifyActive();
+          }
           onEnd?.();
         },
       });
@@ -214,6 +290,8 @@ export class SpeechEngine {
       const notice = getTtsUnavailableMessage(targetLang, 'unknown');
       emitVoiceNotice(notice.title, notice.message, 'amber', true);
       this.isSpeakingNow = false;
+      this.activeUtteranceId = null;
+      this.notifyActive();
       onEnd?.();
     }
   }
@@ -221,7 +299,9 @@ export class SpeechEngine {
   static stop(): void {
     this.speakSeq++;
     this.isSpeakingNow = false;
+    this.activeUtteranceId = null;
     this.currentUtterance = null;
+    this.notifyActive();
 
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -230,7 +310,7 @@ export class SpeechEngine {
     } else {
       try {
         Speech.stop();
-      } catch (e) { }
+      } catch {}
     }
   }
 
@@ -239,10 +319,6 @@ export class SpeechEngine {
   }
 }
 
-/**
- * Speech-to-text for older call sites: starts listening immediately (no popup / phrase list).
- * Exactly one of onResult / onError is called per start. New fields should use <Field voice=…/>.
- */
 export class VoiceRecognition {
   static start(lang = 'en-IN', onResult: (text: string) => void, onError: (err: string) => void): void {
     let settled = false;

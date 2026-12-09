@@ -96,8 +96,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/queue/*/no-show").hasAnyRole("ADMIN", "DOCTOR")
                         // Webhook callback endpoints
                         .requestMatchers("/webhook", "/webhook/**").permitAll()
-                        // Public auth endpoints: OTP and ABHA address login flows
+                        // Public auth endpoints: OTP (patient), Worker ID+Password login/refresh/forgot, and ABHA flows
                         .requestMatchers("/api/auth/otp/**", "/api/auth/abha/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/worker/login", "/api/auth/worker/refresh", "/api/auth/worker/forgot-password").permitAll()
+                        .requestMatchers("/api/auth/worker/**").hasAnyRole("ASHA", "ANM", "CHO", "ADMIN")
+                        .requestMatchers("/api/asha/voice-models/**").permitAll()
                         // Staff admin login
                         .requestMatchers(HttpMethod.POST, "/api/queue/login").permitAll()
                         // Public queue display & booking queries
@@ -135,8 +138,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/referrals/**").hasRole("DOCTOR")
                         .requestMatchers(HttpMethod.GET, "/api/referrals/**").hasAnyRole("DOCTOR", "PATIENT", "ADMIN")
                         // ASHA worker & community workflows
-                        // Worker onboarding is CHO-managed (no mobile self-registration)
+                        // Worker onboarding & password resets are CHO/ADMIN-managed (no mobile self-registration)
                         .requestMatchers(HttpMethod.POST, "/api/asha/register", "/api/anm/register").hasAnyRole("CHO", "ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/asha/workers/*/reset-password").hasAnyRole("CHO", "ADMIN")
                         // CHO sector referral validation: verified CHO token (or ADMIN) only
                         .requestMatchers("/api/asha/cho/**").hasAnyRole("CHO", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/asha/referrals/*/approve").hasAnyRole("CHO", "ADMIN")
@@ -146,6 +150,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/asha/**", "/api/surveys/**", "/api/followups/**").hasAnyRole("ASHA", "ANM", "CHO", "ADMIN", "DOCTOR")
                         // Cross-sector oversight (read-only): system administrators only
                         .requestMatchers("/api/cho/**").hasRole("ADMIN")
+                        // MBMC Public Health Administrative Web Panel
+                        .requestMatchers(HttpMethod.POST, "/api/mbmc/auth/login").permitAll()
+                        .requestMatchers("/api/mbmc/**").hasAnyRole("ADMIN", "CHO", "ANM", "MBMC_STAFF")
                         // Test seeding endpoints accessible to ADMIN and DOCTOR
                         // Gated by app.demo-mode + demo phone list inside TestEnvironmentController.
                         .requestMatchers("/api/test/queue/inject").hasAnyRole("DOCTOR", "ADMIN")

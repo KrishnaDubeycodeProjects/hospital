@@ -838,3 +838,442 @@ CREATE INDEX IF NOT EXISTS idx_blood_contact_requester
 CREATE UNIQUE INDEX IF NOT EXISTS idx_blood_contact_pending_unique
   ON blood_donor_contact_requests (donor_id, requester_phone)
   WHERE status = 'PENDING';
+
+-- ----------------------------------------------------------------------------
+-- MBMC Public Health ASHA Programme Administration Panel
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS mbmc_org_units (
+  id              SERIAL PRIMARY KEY,
+  unit_type       VARCHAR(30) NOT NULL,
+  name            VARCHAR(160) NOT NULL,
+  official_code   VARCHAR(60),
+  parent_id       INT REFERENCES mbmc_org_units(id),
+  is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+  effective_from  DATE NOT NULL DEFAULT CURRENT_DATE,
+  effective_to    DATE,
+  notes           TEXT,
+  created_by      VARCHAR(80),
+  updated_by      VARCHAR(80),
+  created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_mbmc_org_parent ON mbmc_org_units (parent_id);
+
+CREATE TABLE IF NOT EXISTS mbmc_facilities (
+  id                SERIAL PRIMARY KEY,
+  facility_type     VARCHAR(30) NOT NULL,
+  name              VARCHAR(200) NOT NULL,
+  code              VARCHAR(60) UNIQUE,
+  org_unit_id       INT REFERENCES mbmc_org_units(id),
+  address           TEXT,
+  contact_phone     VARCHAR(40),
+  officer_in_charge VARCHAR(120),
+  latitude          DOUBLE PRECISION,
+  longitude         DOUBLE PRECISION,
+  status            VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  aliases_json      JSONB DEFAULT '[]'::jsonb,
+  source_note       TEXT,
+  effective_from    DATE NOT NULL DEFAULT CURRENT_DATE,
+  effective_to      DATE,
+  created_by        VARCHAR(80),
+  updated_by        VARCHAR(80),
+  created_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_mbmc_fac_org ON mbmc_facilities (org_unit_id);
+
+CREATE TABLE IF NOT EXISTS mbmc_service_areas (
+  id                  SERIAL PRIMARY KEY,
+  facility_id         INT REFERENCES mbmc_facilities(id),
+  org_unit_id         INT REFERENCES mbmc_org_units(id),
+  area_type           VARCHAR(30) NOT NULL DEFAULT 'LOCALITY',
+  name                VARCHAR(180) NOT NULL,
+  parent_area_id      INT REFERENCES mbmc_service_areas(id),
+  assigned_asha_phone VARCHAR(50),
+  status              VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_buildings (
+  id              SERIAL PRIMARY KEY,
+  service_area_id INT REFERENCES mbmc_service_areas(id),
+  facility_id     INT REFERENCES mbmc_facilities(id),
+  building_name   VARCHAR(160) NOT NULL,
+  wing            VARCHAR(50),
+  floor_count     INT,
+  address         TEXT,
+  latitude        DOUBLE PRECISION,
+  longitude       DOUBLE PRECISION,
+  gps_status      VARCHAR(30) NOT NULL DEFAULT 'UNAVAILABLE',
+  status          VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_staff_users (
+  id                SERIAL PRIMARY KEY,
+  username          VARCHAR(80) NOT NULL UNIQUE,
+  full_name         VARCHAR(150) NOT NULL,
+  employee_code     VARCHAR(60) UNIQUE,
+  phone             VARCHAR(40),
+  email             VARCHAR(150),
+  password_hash     VARCHAR(200) NOT NULL,
+  role              VARCHAR(40) NOT NULL,
+  facility_id       INT REFERENCES mbmc_facilities(id),
+  org_unit_id       INT REFERENCES mbmc_org_units(id),
+  supervisor_phone  VARCHAR(40),
+  is_active         BOOLEAN NOT NULL DEFAULT TRUE,
+  mfa_enabled       BOOLEAN NOT NULL DEFAULT FALSE,
+  last_login_at     TIMESTAMP,
+  created_by        VARCHAR(80),
+  created_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS employee_code VARCHAR(60);
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS facility_id INT;
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS supervisor_phone VARCHAR(50);
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS availability_status VARCHAR(30) DEFAULT 'ACTIVE';
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS joining_date DATE;
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS training_json JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS coverage_area TEXT;
+
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS facility_id INT;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS service_area_id INT;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS verification_status VARCHAR(30) DEFAULT 'UNVERIFIED';
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMP;
+
+CREATE TABLE IF NOT EXISTS mbmc_assignments (
+  id                        SERIAL PRIMARY KEY,
+  assignment_code           VARCHAR(40) NOT NULL UNIQUE,
+  title                     VARCHAR(200) NOT NULL,
+  task_type                 VARCHAR(50) NOT NULL,
+  priority                  VARCHAR(20) NOT NULL DEFAULT 'ROUTINE',
+  status                    VARCHAR(30) NOT NULL DEFAULT 'DRAFT',
+  facility_id               INT REFERENCES mbmc_facilities(id),
+  building_name             VARCHAR(160),
+  wing                      VARCHAR(50),
+  floor                     VARCHAR(20),
+  flat_unit_number          VARCHAR(50),
+  family_unit_id            INT,
+  family_member_id          INT,
+  assigned_to_phone         VARCHAR(50) NOT NULL,
+  assigned_by_user          VARCHAR(80) NOT NULL,
+  start_date                DATE NOT NULL DEFAULT CURRENT_DATE,
+  due_at                    DATE NOT NULL,
+  instructions              TEXT,
+  checklist_json            JSONB DEFAULT '[]'::jsonb,
+  linked_follow_up_task_id  INT,
+  cancel_reason             TEXT,
+  override_reason           TEXT,
+  created_at                TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at                TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_mbmc_assign_worker ON mbmc_assignments (assigned_to_phone, status);
+CREATE INDEX IF NOT EXISTS idx_mbmc_assign_fac ON mbmc_assignments (facility_id, due_at);
+
+CREATE TABLE IF NOT EXISTS mbmc_assignment_history (
+  id            SERIAL PRIMARY KEY,
+  assignment_id INT NOT NULL REFERENCES mbmc_assignments(id) ON DELETE CASCADE,
+  from_status   VARCHAR(30),
+  to_status     VARCHAR(30) NOT NULL,
+  actor         VARCHAR(80) NOT NULL,
+  reason        TEXT,
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_review_events (
+  id                  SERIAL PRIMARY KEY,
+  entity_type         VARCHAR(40) NOT NULL,
+  entity_id           INT NOT NULL,
+  client_event_id     VARCHAR(80),
+  asha_worker_phone   VARCHAR(50),
+  local_event_time    TIMESTAMP,
+  server_received_time TIMESTAMP,
+  review_status       VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION',
+  reviewer_id         VARCHAR(80),
+  reviewer_role       VARCHAR(40),
+  decision_reason     TEXT,
+  reviewed_at         TIMESTAMP,
+  created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mbmc_rev_entity ON mbmc_review_events (entity_type, entity_id);
+
+CREATE TABLE IF NOT EXISTS mbmc_programme_enrolments (
+  id                       SERIAL PRIMARY KEY,
+  family_member_id         INT,
+  family_unit_id           INT,
+  facility_id              INT REFERENCES mbmc_facilities(id),
+  programme                VARCHAR(40) NOT NULL,
+  risk_level               VARCHAR(20) NOT NULL DEFAULT 'ROUTINE',
+  risk_source              VARCHAR(40) NOT NULL DEFAULT 'CLINICIAN_ENTERED',
+  risk_reason              TEXT,
+  status                   VARCHAR(30) NOT NULL DEFAULT 'ACTIVE',
+  next_due_date            DATE,
+  assigned_asha_phone      VARCHAR(50),
+  clinical_notes_restricted TEXT,
+  metadata_json            JSONB DEFAULT '{}'::jsonb,
+  created_by               VARCHAR(80),
+  updated_by               VARCHAR(80),
+  created_at               TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at               TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_mbmc_prog_type ON mbmc_programme_enrolments (programme, status);
+
+CREATE TABLE IF NOT EXISTS mbmc_vector_inspections (
+  id                   SERIAL PRIMARY KEY,
+  facility_id          INT REFERENCES mbmc_facilities(id),
+  service_area_id      INT REFERENCES mbmc_service_areas(id),
+  building_name        VARCHAR(160),
+  households_inspected INT NOT NULL DEFAULT 0,
+  containers_checked   INT NOT NULL DEFAULT 0,
+  larval_finding       VARCHAR(40) NOT NULL DEFAULT 'NEGATIVE',
+  fever_cases_found    INT NOT NULL DEFAULT 0,
+  referral_count       INT NOT NULL DEFAULT 0,
+  action_taken         TEXT,
+  inspector_phone      VARCHAR(50),
+  inspection_date      DATE NOT NULL DEFAULT CURRENT_DATE,
+  notes                TEXT,
+  created_at           TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_outreach_camps (
+  id                 SERIAL PRIMARY KEY,
+  title              VARCHAR(200) NOT NULL,
+  programme          VARCHAR(60) NOT NULL,
+  facility_id        INT REFERENCES mbmc_facilities(id),
+  venue              VARCHAR(200) NOT NULL,
+  camp_date          DATE NOT NULL,
+  start_time         VARCHAR(20),
+  end_time           VARCHAR(20),
+  target_population  VARCHAR(200),
+  staffing_notes     TEXT,
+  supplies_notes     TEXT,
+  mobilized_count    INT NOT NULL DEFAULT 0,
+  attended_count     INT NOT NULL DEFAULT 0,
+  services_delivered INT NOT NULL DEFAULT 0,
+  referrals_count    INT NOT NULL DEFAULT 0,
+  status             VARCHAR(30) NOT NULL DEFAULT 'PLANNED',
+  created_by         VARCHAR(80),
+  created_at         TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at         TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_incentive_rate_versions (
+  id                    SERIAL PRIMARY KEY,
+  task_code             VARCHAR(60) NOT NULL,
+  task_name             VARCHAR(160) NOT NULL,
+  scheme                VARCHAR(80) NOT NULL,
+  worker_category       VARCHAR(30) NOT NULL DEFAULT 'ASHA',
+  geography             VARCHAR(20) NOT NULL DEFAULT 'URBAN',
+  amount                NUMERIC(10, 2) NOT NULL,
+  unit                  VARCHAR(40) NOT NULL DEFAULT 'PER_VERIFIED_EVENT',
+  eligibility_condition TEXT NOT NULL,
+  evidence_requirement  TEXT NOT NULL,
+  monthly_cap           INT,
+  funding_source        VARCHAR(100),
+  effective_from        DATE NOT NULL,
+  effective_to          DATE,
+  source_document       VARCHAR(200) NOT NULL,
+  approving_authority   VARCHAR(160) NOT NULL,
+  is_demo_rate          BOOLEAN NOT NULL DEFAULT TRUE,
+  is_active             BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by            VARCHAR(80),
+  created_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_incentive_claims (
+  id                    SERIAL PRIMARY KEY,
+  claim_number          VARCHAR(50) NOT NULL UNIQUE,
+  asha_worker_phone     VARCHAR(50) NOT NULL,
+  facility_id           INT REFERENCES mbmc_facilities(id),
+  claim_period          VARCHAR(10) NOT NULL,
+  status                VARCHAR(30) NOT NULL DEFAULT 'DRAFT',
+  gross_amount          NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  deductions            NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  net_amount            NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  verified_by           VARCHAR(80),
+  verified_at           TIMESTAMP,
+  approved_by           VARCHAR(80),
+  approved_at           TIMESTAMP,
+  accounts_approved_by  VARCHAR(80),
+  accounts_approved_at  TIMESTAMP,
+  paid_reference        VARCHAR(100),
+  paid_at               TIMESTAMP,
+  rejection_reason      TEXT,
+  export_batch_id       VARCHAR(60),
+  created_by            VARCHAR(80),
+  created_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_incentive_claim_lines (
+  id                  SERIAL PRIMARY KEY,
+  claim_id            INT NOT NULL REFERENCES mbmc_incentive_claims(id) ON DELETE CASCADE,
+  rate_version_id     INT NOT NULL REFERENCES mbmc_incentive_rate_versions(id),
+  task_code           VARCHAR(60) NOT NULL,
+  source_entity_type  VARCHAR(40) NOT NULL,
+  source_entity_id    INT NOT NULL,
+  quantity            INT NOT NULL DEFAULT 1,
+  unit_rate           NUMERIC(10, 2) NOT NULL,
+  line_amount         NUMERIC(12, 2) NOT NULL,
+  formula_explanation TEXT NOT NULL,
+  evidence_ref        VARCHAR(120),
+  created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_inventory_items (
+  id                  SERIAL PRIMARY KEY,
+  item_code           VARCHAR(50) NOT NULL UNIQUE,
+  name                VARCHAR(160) NOT NULL,
+  category            VARCHAR(40) NOT NULL,
+  unit                VARCHAR(30) NOT NULL,
+  reorder_threshold   INT NOT NULL DEFAULT 10,
+  storage_requirement VARCHAR(160),
+  is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_inventory_batches (
+  id               SERIAL PRIMARY KEY,
+  item_id          INT NOT NULL REFERENCES mbmc_inventory_items(id),
+  facility_id      INT REFERENCES mbmc_facilities(id),
+  batch_number     VARCHAR(60) NOT NULL,
+  expiry_date      DATE,
+  quantity_on_hand INT NOT NULL DEFAULT 0,
+  created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_inventory_ledger (
+  id                     SERIAL PRIMARY KEY,
+  item_id                INT NOT NULL REFERENCES mbmc_inventory_items(id),
+  batch_id               INT REFERENCES mbmc_inventory_batches(id),
+  facility_id            INT REFERENCES mbmc_facilities(id),
+  tx_type                VARCHAR(30) NOT NULL,
+  quantity_delta         INT NOT NULL,
+  recipient_worker_phone VARCHAR(50),
+  reference_no           VARCHAR(80),
+  reason                 TEXT NOT NULL,
+  performed_by           VARCHAR(80) NOT NULL,
+  approved_by            VARCHAR(80),
+  created_at             TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mbmc_audit_events (
+  id              BIGSERIAL PRIMARY KEY,
+  actor_id        VARCHAR(80) NOT NULL,
+  actor_role      VARCHAR(40) NOT NULL,
+  action          VARCHAR(80) NOT NULL,
+  entity_type     VARCHAR(60) NOT NULL,
+  entity_id       VARCHAR(80),
+  before_summary  TEXT,
+  after_summary   TEXT,
+  reason          TEXT,
+  source_channel  VARCHAR(30) NOT NULL DEFAULT 'WEB_ADMIN',
+  ip_address      VARCHAR(60),
+  created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_mbmc_audit_created ON mbmc_audit_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mbmc_audit_actor ON mbmc_audit_events (actor_id, action);
+
+CREATE TABLE IF NOT EXISTS mbmc_system_settings (
+  setting_key  VARCHAR(80) PRIMARY KEY,
+  value_json   JSONB NOT NULL,
+  updated_by   VARCHAR(80),
+  updated_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ----------------------------------------------------------------------------
+-- ASHA Worker Mobile Enhancements: Worker ID + Password Auth, Hierarchy & GPS
+-- ----------------------------------------------------------------------------
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS worker_id VARCHAR(40);
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS password_hash VARCHAR(200);
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0;
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS locked_until TIMESTAMP;
+ALTER TABLE asha_workers ADD COLUMN IF NOT EXISTS password_updated_at TIMESTAMP;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_asha_worker_id ON asha_workers (UPPER(worker_id)) WHERE worker_id IS NOT NULL;
+
+ALTER TABLE cho_officers ADD COLUMN IF NOT EXISTS worker_id VARCHAR(40);
+ALTER TABLE cho_officers ADD COLUMN IF NOT EXISTS password_hash VARCHAR(200);
+ALTER TABLE cho_officers ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE cho_officers ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0;
+ALTER TABLE cho_officers ADD COLUMN IF NOT EXISTS locked_until TIMESTAMP;
+ALTER TABLE cho_officers ADD COLUMN IF NOT EXISTS password_updated_at TIMESTAMP;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cho_worker_id ON cho_officers (UPPER(worker_id)) WHERE worker_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS worker_refresh_tokens (
+  id            SERIAL PRIMARY KEY,
+  token_hash    VARCHAR(128) NOT NULL UNIQUE,
+  worker_id     VARCHAR(40) NOT NULL,
+  worker_phone  VARCHAR(50) NOT NULL,
+  role          VARCHAR(20) NOT NULL,
+  device_id     VARCHAR(120),
+  expires_at    TIMESTAMP NOT NULL,
+  revoked_at    TIMESTAMP,
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_wrt_worker ON worker_refresh_tokens (worker_id, revoked_at);
+
+CREATE TABLE IF NOT EXISTS worker_password_resets (
+  id            SERIAL PRIMARY KEY,
+  worker_id     VARCHAR(40) NOT NULL,
+  worker_phone  VARCHAR(50),
+  role          VARCHAR(20),
+  reason        TEXT,
+  status        VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+  reset_by      VARCHAR(60),
+  requested_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  resolved_at   TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS asha_buildings (
+  id                       SERIAL PRIMARY KEY,
+  client_uuid              VARCHAR(64) NOT NULL UNIQUE,
+  asha_worker_phone        VARCHAR(50) NOT NULL,
+  area_name                VARCHAR(180) NOT NULL,
+  cluster_type             VARCHAR(30) NOT NULL DEFAULT 'BUILDING',
+  cluster_name             VARCHAR(180) NOT NULL,
+  building_name            VARCHAR(160) NOT NULL,
+  wing                     VARCHAR(50),
+  latitude                 DOUBLE PRECISION NOT NULL,
+  longitude                DOUBLE PRECISION NOT NULL,
+  location_accuracy        DOUBLE PRECISION,
+  location_captured_at     TIMESTAMP,
+  location_provider        VARCHAR(40),
+  location_mocked          BOOLEAN DEFAULT FALSE,
+  is_deleted               BOOLEAN DEFAULT FALSE,
+  created_at               TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at               TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_ab_asha ON asha_buildings (asha_worker_phone);
+
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS area_name VARCHAR(180);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS cluster_type VARCHAR(30);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS cluster_name VARCHAR(180);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS building_id VARCHAR(64);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS location_accuracy DOUBLE PRECISION;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS location_captured_at TIMESTAMP;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS location_provider VARCHAR(40);
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS location_mocked BOOLEAN DEFAULT FALSE;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS building_latitude DOUBLE PRECISION;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS building_longitude DOUBLE PRECISION;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS building_location_accuracy DOUBLE PRECISION;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS building_location_captured_at TIMESTAMP;
+ALTER TABLE family_units ADD COLUMN IF NOT EXISTS building_location_provider VARCHAR(40);
+
+ALTER TABLE family_members ADD COLUMN IF NOT EXISTS pregnancy_registration_date DATE;
+ALTER TABLE family_members ADD COLUMN IF NOT EXISTS delivery_date DATE;
+ALTER TABLE family_members ADD COLUMN IF NOT EXISTS delivery_outcome VARCHAR(40);
+ALTER TABLE family_members ADD COLUMN IF NOT EXISTS hrp_recorded_by VARCHAR(100);
+ALTER TABLE family_members ADD COLUMN IF NOT EXISTS child_vaccinations_json JSONB DEFAULT '{}'::jsonb;
+
+ALTER TABLE visit_logs ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+ALTER TABLE visit_logs ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+ALTER TABLE visit_logs ADD COLUMN IF NOT EXISTS location_accuracy DOUBLE PRECISION;
+ALTER TABLE visit_logs ADD COLUMN IF NOT EXISTS distance_meters DOUBLE PRECISION;
+ALTER TABLE visit_logs ADD COLUMN IF NOT EXISTS location_mocked BOOLEAN DEFAULT FALSE;

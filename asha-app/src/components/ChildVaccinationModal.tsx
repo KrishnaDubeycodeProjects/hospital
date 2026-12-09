@@ -1,20 +1,43 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
   Modal,
-  TouchableOpacity,
   ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { Colors } from '../theme/colors';
-import { X, Check, Clock, AlertCircle, Volume2, ShieldCheck, Calendar, Hash } from 'lucide-react-native';
-import { ChildVaccinationRecord } from '../types/storage';
+import {
+  AlertCircle,
+  Calendar,
+  Check,
+  Clock,
+  HelpCircle,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-react-native';
+import {
+  ChildVaccinationRecord,
+  ChildVaccineDoseRecord,
+  ChildVaccineDoseStatus,
+} from '../types/storage';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
-import { SpeechEngine } from '../voice/speechEngine';
-import { emitVoiceNotice, getTtsDisabledMessage } from '../voice/voiceFeedback';
-import { useTr } from '../ui/useTr';
+import {
+  ComputedChildVaccineDose,
+  generateChildImmunisationTimeline,
+} from '../services/clinicalPriority';
+import {
+  FamilyProximityResult,
+  validateProximityToFamily,
+} from '../services/locationService';
+import { formatClinicalDate } from '../services/maternalMath';
+import { color, useTr } from '../ui';
+import { LocationGateBanner } from './LocationGateBanner';
+import { SpeakButton } from './SpeakButton';
+import { MetricStrip, StackedBarChart } from './VisualCharts';
 
 interface ChildVaccinationModalProps {
   visible: boolean;
@@ -22,80 +45,15 @@ interface ChildVaccinationModalProps {
   onClose: () => void;
 }
 
-interface VaccineGroup {
-  ageLabelEn: string;
-  ageLabelMr: string;
-  vaccines: { code: string; nameEn: string; nameMr: string }[];
-}
-
-const VACCINE_SCHEDULE: VaccineGroup[] = [
-  {
-    ageLabelEn: 'At Birth',
-    ageLabelMr: 'जन्माच्या वेळी',
-    vaccines: [
-      { code: 'BCG', nameEn: 'BCG', nameMr: 'बीसीजी (BCG)' },
-      { code: 'OPV-0', nameEn: 'OPV 0', nameMr: 'ओपीव्ही-० (OPV 0)' },
-      { code: 'Hepatitis-B-0', nameEn: 'Hepatitis B 0', nameMr: 'हिपॅटायटीस बी-० (Hep-B 0)' },
-    ],
-  },
-  {
-    ageLabelEn: '6 Weeks',
-    ageLabelMr: '६ आठवडे',
-    vaccines: [
-      { code: 'OPV-1', nameEn: 'OPV 1', nameMr: 'ओपीव्ही-१ (OPV 1)' },
-      { code: 'Pentavalent-1', nameEn: 'Pentavalent 1', nameMr: 'पेंटाव्हॅलेंट-१ (Penta 1)' },
-      { code: 'fIPV-1', nameEn: 'fIPV 1', nameMr: 'एफ-आयपीव्ही १ (fIPV 1)' },
-      { code: 'Rotavirus-1', nameEn: 'Rotavirus 1', nameMr: 'रोटाव्हायरस १ (Rota 1)' },
-      { code: 'PCV-1', nameEn: 'PCV 1', nameMr: 'पीसीव्ही-१ (PCV 1)' },
-    ],
-  },
-  {
-    ageLabelEn: '10 Weeks',
-    ageLabelMr: '१० आठवडे',
-    vaccines: [
-      { code: 'OPV-2', nameEn: 'OPV 2', nameMr: 'ओपीव्ही-२ (OPV 2)' },
-      { code: 'Pentavalent-2', nameEn: 'Pentavalent 2', nameMr: 'पेंटाव्हॅलेंट-२ (Penta 2)' },
-      { code: 'Rotavirus-2', nameEn: 'Rotavirus 2', nameMr: 'रोटाव्हायरस २ (Rota 2)' },
-    ],
-  },
-  {
-    ageLabelEn: '14 Weeks',
-    ageLabelMr: '१४ आठवडे',
-    vaccines: [
-      { code: 'OPV-3', nameEn: 'OPV 3', nameMr: 'ओपीव्ही-३ (OPV 3)' },
-      { code: 'Pentavalent-3', nameEn: 'Pentavalent 3', nameMr: 'पेंटाव्हॅलेंट-३ (Penta 3)' },
-      { code: 'Rotavirus-3', nameEn: 'Rotavirus 3', nameMr: 'रोटाव्हायरस ३ (Rota 3)' },
-      { code: 'fIPV-2', nameEn: 'fIPV 2', nameMr: 'एफ-आयपीव्ही २ (fIPV 2)' },
-      { code: 'PCV-2', nameEn: 'PCV 2', nameMr: 'पीसीव्ही-२ (PCV 2)' },
-    ],
-  },
-  {
-    ageLabelEn: '9–12 Months',
-    ageLabelMr: '९–१२ महिने',
-    vaccines: [
-      { code: 'MR-1', nameEn: 'MR 1 (Measles-Rubella)', nameMr: 'एमआर-१ गोवर-रुबेला (MR 1)' },
-      { code: 'PCV Booster', nameEn: 'PCV Booster', nameMr: 'पीसीव्ही बूस्टर (PCV Booster)' },
-      { code: 'JE-1', nameEn: 'JE 1', nameMr: 'जेई-१ (JE 1)' },
-      { code: 'Vitamin-A 1', nameEn: 'Vitamin A Dose 1', nameMr: 'जीवनसत्त्व-ए पहिला डोस (Vit-A 1)' },
-    ],
-  },
-  {
-    ageLabelEn: '16–24 Months',
-    ageLabelMr: '१६–२४ महिने',
-    vaccines: [
-      { code: 'MR-2', nameEn: 'MR 2', nameMr: 'एमआर-२ (MR 2)' },
-      { code: 'DPT Booster-1', nameEn: 'DPT Booster 1', nameMr: 'डीपीटी बूस्टर-१ (DPT B1)' },
-      { code: 'OPV Booster', nameEn: 'OPV Booster', nameMr: 'ओपीव्ही बूस्टर (OPV Booster)' },
-      { code: 'JE-2', nameEn: 'JE 2', nameMr: 'जेई-२ (JE 2)' },
-    ],
-  },
-  {
-    ageLabelEn: '5–6 Years',
-    ageLabelMr: '५–६ वर्षे',
-    vaccines: [
-      { code: 'DPT Booster-2', nameEn: 'DPT Booster 2', nameMr: 'डीपीटी बूस्टर-२ (DPT B2)' },
-    ],
-  },
+const DOSE_STATUS_OPTIONS: {
+  status: ChildVaccineDoseStatus;
+  labelEn: string;
+  labelMr: string;
+}[] = [
+  { status: 'Administered', labelEn: 'Administered', labelMr: 'दिलेली (Administered)' },
+  { status: 'Deferred', labelEn: 'Deferred', labelMr: 'पुढे ढकलली (Deferred)' },
+  { status: 'Missed', labelEn: 'Missed', labelMr: 'चुकली (Missed)' },
+  { status: 'Record Verification Required', labelEn: 'Needs Verification', labelMr: 'पडताळणी आवश्यक' },
 ];
 
 export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
@@ -103,377 +61,526 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
   childRecord,
   onClose,
 }) => {
-  const { language, localeCode, ttsEnabled } = useLanguage();
-  const { updateChildVaccine } = useOfflineData();
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [localVaccines, setLocalVaccines] = useState<Record<string, 'Given' | 'Due' | 'Not Given'>>({});
   const tr = useTr();
-  const isMr = language === 'mr';
-  const ageLabel = (grp: VaccineGroup) => (isMr ? grp.ageLabelMr : grp.ageLabelEn);
+  const { language } = useLanguage();
+  const { childVaccinations, members, families, updateChildVaccine } = useOfflineData();
 
-  useEffect(() => () => SpeechEngine.stop(), []);
-
-  useEffect(() => {
-    if (!visible || !childRecord) return;
-    setLocalVaccines({ ...(childRecord.vaccines || {}) });
-  }, [visible, childRecord?.childMemberId, childRecord?.vaccines]);
-
-  if (!childRecord) return null;
-
-  const currentVaccines = localVaccines;
-
-  const handleSpeakOverview = () => {
-    if (isSpeaking) {
-      SpeechEngine.stop();
-      setIsSpeaking(false);
-      return;
-    }
-    if (!ttsEnabled) {
-      const msg = getTtsDisabledMessage(localeCode);
-      emitVoiceNotice(msg.title, msg.message, 'amber', true);
-      return;
-    }
-
-    let givenCount = 0;
-    let dueCount = 0;
-    Object.values(currentVaccines).forEach((status) => {
-      if (status === 'Given') givenCount++;
-      if (status === 'Due') dueCount++;
-    });
-
-    let spoken = '';
-      if (language === 'mr') {
-        spoken = `बाल लसीकरण नोंदवही. बाळाचे नाव ${childRecord.childName}, वडील ${childRecord.fatherName}, वय ${childRecord.ageMonths} महिने. ${givenCount} लसी दिल्या आहेत आणि ${dueCount} लसी देय आहेत.`;
-      } else {
-        spoken = `Child immunisation register for ${childRecord.childName}, father ${childRecord.fatherName}, age ${childRecord.ageMonths} months. ${givenCount} vaccines given, ${dueCount} currently due.`;
-      }
-
-      SpeechEngine.speak(
-        spoken,
-        localeCode,
-        0.9,
-        () => setIsSpeaking(true),
-        () => setIsSpeaking(false)
-      );
-    };
-
-    const handleToggleStatus = (vaccineCode: string) => {
-      const currentStatus = currentVaccines[vaccineCode] || 'Not Given';
-      let nextStatus: 'Given' | 'Due' | 'Not Given' = 'Given';
-      if (currentStatus === 'Given') nextStatus = 'Due';
-      else if (currentStatus === 'Due') nextStatus = 'Not Given';
-      else nextStatus = 'Given';
-
-      setLocalVaccines((prev) => ({ ...prev, [vaccineCode]: nextStatus }));
-      updateChildVaccine(childRecord.childMemberId, vaccineCode, nextStatus, {
-        familyUnitId: childRecord.familyUnitId,
-        childName: childRecord.childName,
-        fatherName: childRecord.fatherName,
-        gender: childRecord.gender,
-        dob: childRecord.dob,
-        ageMonths: childRecord.ageMonths,
-        phone: childRecord.phone,
-      }).catch(() => {});
-    };
-
+  const liveChild = useMemo(() => {
+    if (!childRecord) return null;
     return (
-      <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            {/* Header */}
-            <View style={styles.modalHeader}>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <ShieldCheck size={20} color={Colors.primary} style={{ marginRight: 6 }} />
-                  <Text style={styles.modalTitle}>{childRecord.childName}</Text>
-                </View>
-                <Text style={styles.modalSub}>
-                  {tr('Father', 'वडील')}: {childRecord.fatherName} • {childRecord.ageMonths} {tr('months', 'महिने')} •{' '}
-                  {childRecord.gender === 'Female' ? tr('Girl', 'मुलगी') : tr('Boy', 'मुलगा')}
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                style={styles.speakBtn}
-                onPress={handleSpeakOverview}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={isSpeaking ? tr('Stop', 'थांबवा') : tr('Listen to vaccine schedule', 'लसीकरण वेळापत्रक ऐका')}
-              >
-                <Volume2 size={18} color={isSpeaking ? '#FFFFFF' : Colors.primary} />
-              </TouchableOpacity>
-
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-                <X size={22} color={Colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
-
-            {/* MCTS & DOB Metadata Card */}
-            <View style={styles.metaCard}>
-              <View style={styles.metaItem}>
-                <Hash size={13} color={Colors.textSecondary} style={{ marginRight: 4 }} />
-                <Text style={styles.metaLabel}>MCTS / RCH: </Text>
-                <Text style={styles.metaValue}>{childRecord.mctsCode || tr('Not available', 'उपलब्ध नाही')}</Text>
-              </View>
-              <View style={styles.metaItem}>
-                <Calendar size={13} color={Colors.textSecondary} style={{ marginRight: 4 }} />
-                <Text style={styles.metaLabel}>{tr('Born', 'जन्म')}: </Text>
-                <Text style={styles.metaValue}>{childRecord.dob}</Text>
-              </View>
-            </View>
-
-            {/* Quick instructions banner */}
-            <View style={styles.instructionBanner}>
-              <Text style={styles.instructionText}>
-                💡{' '}
-                {tr(
-                  'Tap any vaccine to change its status (Given ➔ Due ➔ Not given)',
-                  'स्थिती बदलण्यासाठी कोणत्याही लसीवर टॅप करा (दिली ➔ देय ➔ दिली नाही)'
-                )}
-              </Text>
-            </View>
-
-            {/* Vaccines Schedule by Age Group */}
-            <ScrollView contentContainerStyle={styles.scheduleList}>
-              {VACCINE_SCHEDULE.map((grp) => (
-                  <View key={grp.ageLabelEn} style={styles.stageBlock}>
-                    <View style={styles.stageHeader}>
-                      <Text style={styles.stageTitle}>{ageLabel(grp)}</Text>
-                    </View>
-
-                    {grp.vaccines.map((v) => {
-                      const status = currentVaccines[v.code] || 'Not Given';
-                      const isGiven = status === 'Given';
-                      const isDue = status === 'Due';
-
-                      return (
-                        <TouchableOpacity
-                          key={v.code}
-                          style={[
-                            styles.vaccineRow,
-                            isGiven && styles.vaccineRowGiven,
-                            isDue && styles.vaccineRowDue,
-                          ]}
-                          onPress={() => handleToggleStatus(v.code)}
-                          activeOpacity={0.7}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.vaccineName}>
-                              {isMr ? v.nameMr : v.nameEn}
-                            </Text>
-                            <Text style={styles.vaccineCodeText}>{v.code}</Text>
-                          </View>
-
-                          {/* Status Pill */}
-                          <View
-                            style={[
-                              styles.statusPill,
-                              isGiven && styles.statusPillGiven,
-                              isDue && styles.statusPillDue,
-                              !isGiven && !isDue && styles.statusPillNotGiven,
-                            ]}
-                          >
-                            {isGiven ? (
-                              <>
-                                <Check size={12} color="#15803D" style={{ marginRight: 4 }} />
-                                <Text style={styles.statusTextGiven}>{tr('Given', 'दिली')}</Text>
-                              </>
-                            ) : isDue ? (
-                              <>
-                                <Clock size={12} color="#B45309" style={{ marginRight: 4 }} />
-                                <Text style={styles.statusTextDue}>{tr('Due', 'देय')}</Text>
-                              </>
-                            ) : (
-                              <>
-                                <AlertCircle size={12} color="#B91C1C" style={{ marginRight: 4 }} />
-                                <Text style={styles.statusTextNotGiven}>{tr('Not given', 'दिली नाही')}</Text>
-                              </>
-                            )}
-                          </View>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-            ))}
-                </ScrollView>
-
-          {/* Close CTA */ }
-                < TouchableOpacity style = { styles.doneBtn } onPress = { onClose } activeOpacity = { 0.85} >
-            <Text style={styles.doneBtnText}>{tr('Done (Close)', 'पूर्ण (बंद करा)')}</Text>
-          </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      childVaccinations.find((c) => c.childMemberId === childRecord.childMemberId) ||
+      childRecord
     );
+  }, [childRecord, childVaccinations]);
+
+  const childMember = useMemo(() => {
+    if (!liveChild) return undefined;
+    return members.find((m) => m.id === liveChild.childMemberId);
+  }, [liveChild, members]);
+
+  const family = useMemo(() => {
+    const fid = liveChild?.familyUnitId || childMember?.familyUnitId;
+    return families.find((f) => f.id === fid) || null;
+  }, [families, liveChild?.familyUnitId, childMember?.familyUnitId]);
+
+  const timeline = useMemo(() => {
+    if (!liveChild) return null;
+    return generateChildImmunisationTimeline(
+      {
+        id: liveChild.childMemberId,
+        name: liveChild.childName,
+        dob: childMember?.dob || liveChild.dob,
+        age: childMember?.age,
+        childVaccinations: childMember?.childVaccinations,
+      },
+      liveChild,
+      new Date()
+    );
+  }, [liveChild, childMember]);
+
+  const [proximity, setProximity] = useState<FamilyProximityResult | null>(null);
+  const [editingDose, setEditingDose] = useState<ComputedChildVaccineDose | null>(null);
+  const [draftStatus, setDraftStatus] = useState<ChildVaccineDoseStatus>('Administered');
+  const [draftAdminDate, setDraftAdminDate] = useState('');
+  const [draftFacility, setDraftFacility] = useState('');
+  const [draftDeferralReason, setDraftDeferralReason] = useState('');
+  const [draftNotes, setDraftNotes] = useState('');
+  const [draftAuthorised, setDraftAuthorised] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  if (!liveChild || !timeline) return null;
+
+  const openEditor = (dose: ComputedChildVaccineDose) => {
+    setSaveError('');
+    setEditingDose(dose);
+    setDraftStatus(
+      dose.status === 'Not Yet Due' || dose.status === 'Due' || dose.status === 'Overdue'
+        ? 'Administered'
+        : dose.status
+    );
+    setDraftAdminDate(dose.actualDateIso || formatClinicalDate(new Date()));
+    setDraftFacility(dose.facilityOrProvider || '');
+    setDraftDeferralReason(dose.deferralReason || '');
+    setDraftNotes(dose.notes || '');
+    setDraftAuthorised(dose.authorisedRecord);
   };
 
-  const styles = StyleSheet.create({
-    modalOverlay: {
-      flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.5)',
-      justifyContent: 'flex-end',
-    },
-    modalContent: {
-      backgroundColor: '#FFFFFF',
-      borderTopLeftRadius: 20,
-      borderTopRightRadius: 20,
-      paddingTop: 18,
-      paddingHorizontal: 16,
-      paddingBottom: 28,
-      maxHeight: '90%',
-    },
-    modalHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 10,
-    },
-    modalTitle: {
-      fontSize: 17,
-      fontWeight: '700',
-      color: Colors.textPrimary,
-    },
-    modalSub: {
-      fontSize: 12,
-      color: Colors.textSecondary,
-      marginTop: 2,
-    },
-    speakBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: Colors.primaryLight,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 8,
-    },
-    closeBtn: {
-      padding: 6,
-    },
-    metaCard: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      backgroundColor: '#F9FAFB',
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderWidth: 1,
-      borderColor: Colors.border,
-      marginBottom: 10,
-    },
-    metaItem: {
-      flexDirection: 'row',
-      alignItems: 'center',
-    },
-    metaLabel: {
-      fontSize: 12,
-      color: Colors.textSecondary,
-    },
-    metaValue: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: Colors.textPrimary,
-    },
-    instructionBanner: {
-      backgroundColor: '#EFF6FF',
-      borderRadius: 8,
-      padding: 8,
-      marginBottom: 10,
-    },
-    instructionText: {
-      fontSize: 11,
-      color: '#1E40AF',
-      lineHeight: 15,
-    },
-    scheduleList: {
-      paddingBottom: 16,
-    },
-    stageBlock: {
-      marginBottom: 12,
-    },
-    stageHeader: {
-      backgroundColor: '#F3F4F6',
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 6,
-      marginBottom: 6,
-    },
-    stageTitle: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: Colors.textSecondary,
-    },
-    vaccineRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      backgroundColor: '#FFFFFF',
-      borderWidth: 1,
-      borderColor: Colors.border,
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      marginBottom: 6,
-    },
-    vaccineRowGiven: {
-      backgroundColor: '#F0FDF4',
-      borderColor: '#BBF7D0',
-    },
-    vaccineRowDue: {
-      backgroundColor: '#FFFBEB',
-      borderColor: '#FDE68A',
-    },
-    vaccineName: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: Colors.textPrimary,
-    },
-    vaccineCodeText: {
-      fontSize: 10,
-      color: Colors.textMuted,
-      marginTop: 1,
-    },
-    statusPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 6,
-      backgroundColor: '#F3F4F6',
-    },
-    statusPillGiven: {
-      backgroundColor: '#DCFCE7',
-    },
-    statusPillDue: {
-      backgroundColor: '#FEF3C7',
-    },
-    statusPillNotGiven: {
-      backgroundColor: '#FEE2E2',
-    },
-    statusTextGiven: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: '#15803D',
-    },
-    statusTextDue: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: '#B45309',
-    },
-    statusTextNotGiven: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: '#B91C1C',
-    },
-    doneBtn: {
-      backgroundColor: Colors.primary,
-      paddingVertical: 12,
-      borderRadius: 10,
-      alignItems: 'center',
-      marginTop: 6,
-    },
-    doneBtnText: {
-      color: '#FFFFFF',
-      fontSize: 14,
-      fontWeight: '700',
-    },
-  });
+  const handleSaveDose = async () => {
+    if (!editingDose) return;
+    setSaveError('');
+
+    if (draftStatus === 'Administered' && !draftAuthorised) {
+      setSaveError(
+        tr(
+          'Confirm an authorised vaccination record (MCP card / ANM register) before marking Administered.',
+          'लस दिल्याची नोंद करण्यापूर्वी अधिकृत MCP कार्ड किंवा ANM नोंदवही तपासल्याची खात्री करा.'
+        )
+      );
+      return;
+    }
+
+    if (draftStatus === 'Deferred' && !draftDeferralReason.trim()) {
+      setSaveError(
+        tr(
+          'Please enter the reason why this dose was deferred.',
+          'कृपया ही लस पुढे का ढकलली याचे कारण लिहा.'
+        )
+      );
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const locCheck = proximity?.valid
+        ? proximity
+        : await validateProximityToFamily(family?.location);
+      setProximity(locCheck);
+      if (!locCheck.valid) {
+        // Preserve draft edits without clearing inputs!
+        setSaveError(locCheck.message);
+        return;
+      }
+
+      const legacyStatus: 'Given' | 'Due' | 'Not Given' =
+        draftStatus === 'Administered'
+          ? 'Given'
+          : draftStatus === 'Deferred'
+          ? 'Not Given'
+          : 'Due';
+
+      const doseRecord: ChildVaccineDoseRecord = {
+        vaccineKey: editingDose.key,
+        doseNumber: editingDose.doseNumber,
+        scheduledAge: editingDose.scheduledAgeEn,
+        dueDate: editingDose.dueDateIso || undefined,
+        administeredDate: draftStatus === 'Administered' ? draftAdminDate.trim() || formatClinicalDate(new Date()) : undefined,
+        status: draftStatus,
+        facilityOrProvider: draftFacility.trim() || undefined,
+        notes: draftNotes.trim() || undefined,
+        deferralReason: draftStatus === 'Deferred' || draftStatus === 'Missed' ? draftDeferralReason.trim() || undefined : undefined,
+        authorisedRecord: draftStatus === 'Administered' && draftAuthorised,
+        recordedAt: new Date().toISOString(),
+      };
+
+      await updateChildVaccine(liveChild.childMemberId, editingDose.key, legacyStatus, {
+        familyUnitId: liveChild.familyUnitId,
+        childName: liveChild.childName,
+        fatherName: liveChild.fatherName,
+        gender: liveChild.gender,
+        dob: liveChild.dob,
+        ageMonths: liveChild.ageMonths,
+        phone: liveChild.phone,
+        doseRecord,
+        locationEvidence: locCheck.evidence,
+      });
+
+      setEditingDose(null);
+    } catch (e: any) {
+      setSaveError(e?.message || tr('Could not save dose update.', 'लसीची नोंद जतन करता आली नाही.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const statusMeta = (status: ChildVaccineDoseStatus) => {
+    switch (status) {
+      case 'Administered':
+        return { bg: color.greenSoft, border: color.green, text: color.greenText, label: tr('Administered', 'दिलेली') };
+      case 'Overdue':
+        return { bg: color.redSoft, border: color.red, text: color.redText, label: tr('Overdue', 'थकीत') };
+      case 'Missed':
+        return { bg: color.redSoft, border: color.red, text: color.redText, label: tr('Missed', 'चुकलेली') };
+      case 'Due':
+        return { bg: color.amberSoft, border: color.amber, text: color.amberText, label: tr('Due', 'देय') };
+      case 'Deferred':
+        return { bg: color.canvas, border: color.line, text: color.muted, label: tr('Deferred', 'पुढे ढकलली') };
+      case 'Record Verification Required':
+        return { bg: color.accentSoft, border: color.accent, text: color.accentPressed, label: tr('Verify Record', 'पडताळणी आवश्यक') };
+      default:
+        return { bg: color.canvas, border: color.line, text: color.muted, label: tr('Not Yet Due', 'अद्याप देय नाही') };
+    }
+  };
+
+  const summarySpeech =
+    language === 'mr'
+      ? `${liveChild.childName} लसीकरण वेळापत्रक. पूर्ण डोस: ${timeline.counts.administered}. देय डोस: ${timeline.counts.due}. थकीत डोस: ${timeline.counts.overdue}. ${
+          timeline.nextScheduledDose
+            ? `पुढील डोस ${timeline.nextScheduledDose.vaccineNameMr}, देय तारीख ${timeline.nextScheduledDose.dueDateIso || 'तपासा'}.`
+            : ''
+        }`
+      : `${liveChild.childName} immunisation timeline. Administered: ${timeline.counts.administered}. Due: ${timeline.counts.due}. Overdue: ${timeline.counts.overdue}. ${
+          timeline.nextScheduledDose
+            ? `Next dose ${timeline.nextScheduledDose.vaccineNameEn}, due date ${timeline.nextScheduledDose.dueDateIso || 'check DOB'}.`
+            : ''
+        }`;
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.overlay}>
+        <View style={styles.sheet}>
+          <View style={styles.header}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.title}>{liveChild.childName}</Text>
+              <Text style={styles.subtitle}>
+                {tr('UIP Immunisation Timeline', 'राष्ट्रीय लसीकरण वेळापत्रक (UIP)')} •{' '}
+                {timeline.dobIso ? `${tr('DOB', 'जन्मतारीख')}: ${timeline.dobIso}` : tr('DOB Missing', 'जन्मतारीख नाही')}
+              </Text>
+            </View>
+            <SpeakButton id={`child-vax-${liveChild.childMemberId}`} text={summarySpeech} />
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button">
+              <X size={20} color={color.ink} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.body}>
+            <LocationGateBanner family={family} onStatusChange={setProximity} />
+
+            {!timeline.dobReliable ? (
+              <View style={styles.warnBox}>
+                <ShieldAlert size={18} color={color.accent} />
+                <Text style={styles.warnText}>
+                  {tr(
+                    timeline.verificationIssueEn || 'Date of birth verification required.',
+                    timeline.verificationIssueMr || 'जन्मतारीख पडताळणी आवश्यक आहे.'
+                  )}
+                </Text>
+              </View>
+            ) : null}
+
+            <MetricStrip
+              items={[
+                { key: 'given', value: timeline.counts.administered, label: tr('Given', 'दिलेल्या'), icon: Check, tone: 'green' },
+                { key: 'due', value: timeline.counts.due, label: tr('Due', 'देय'), icon: Clock, tone: 'amber' },
+                { key: 'over', value: timeline.counts.overdue + timeline.counts.missed, label: tr('Overdue', 'थकीत'), icon: AlertCircle, tone: 'red' },
+                { key: 'tot', value: timeline.counts.total, label: tr('Total', 'एकूण'), icon: ShieldCheck, tone: 'neutral' },
+              ]}
+            />
+
+            <StackedBarChart
+              title={tr('UIP Progress', 'लसीकरण प्रगती')}
+              totalLabel={`${timeline.counts.administered}/${timeline.counts.total}`}
+              segments={[
+                { key: 'given', label: tr('Given', 'पूर्ण'), value: timeline.counts.administered, tone: 'green' },
+                { key: 'due', label: tr('Due', 'देय'), value: timeline.counts.due, tone: 'amber' },
+                { key: 'over', label: tr('Overdue', 'थकीत'), value: timeline.counts.overdue + timeline.counts.missed, tone: 'red' },
+                { key: 'rem', label: tr('Upcoming', 'पुढील'), value: timeline.counts.notYetDue + timeline.counts.deferred, tone: 'neutral' },
+              ]}
+            />
+
+            {editingDose ? (
+              <View style={styles.editorCard}>
+                <View style={styles.editorHeader}>
+                  <Text style={styles.editorTitle}>
+                    {tr(editingDose.vaccineNameEn, editingDose.vaccineNameMr)} ({editingDose.doseNumber})
+                  </Text>
+                  <TouchableOpacity onPress={() => setEditingDose(null)}>
+                    <Text style={styles.cancelLink}>{tr('Cancel', 'रद्द करा')}</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.fieldLabel}>{tr('Select Official Status', 'लस स्थिती निवडा')}</Text>
+                <View style={styles.statusGrid}>
+                  {DOSE_STATUS_OPTIONS.map((opt) => {
+                    const selected = draftStatus === opt.status;
+                    return (
+                      <TouchableOpacity
+                        key={opt.status}
+                        onPress={() => setDraftStatus(opt.status)}
+                        style={[styles.statusOpt, selected && styles.statusOptSelected]}
+                      >
+                        <Text style={[styles.statusOptText, selected && { color: color.accent, fontWeight: '700' }]}>
+                          {tr(opt.labelEn, opt.labelMr)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {draftStatus === 'Administered' ? (
+                  <>
+                    <Text style={styles.fieldLabel}>{tr('Administration Date (YYYY-MM-DD)', 'लस दिल्याची तारीख')}</Text>
+                    <TextInput
+                      value={draftAdminDate}
+                      onChangeText={setDraftAdminDate}
+                      placeholder="YYYY-MM-DD"
+                      style={styles.input}
+                    />
+                    <Text style={styles.fieldLabel}>{tr('Facility / ANM Provider', 'आरोग्य केंद्र / ANM नाव')}</Text>
+                    <TextInput
+                      value={draftFacility}
+                      onChangeText={setDraftFacility}
+                      placeholder={tr('e.g. PHC Sub-Centre / ANM Sunita', 'उदा. उपकेंद्र / ANM सुनीता')}
+                      style={styles.input}
+                    />
+                    <TouchableOpacity
+                      onPress={() => setDraftAuthorised(!draftAuthorised)}
+                      style={styles.checkRow}
+                    >
+                      <View style={[styles.checkbox, draftAuthorised && styles.checkboxOn]}>
+                        {draftAuthorised ? <Check size={14} color="#FFF" /> : null}
+                      </View>
+                      <Text style={styles.checkText}>
+                        {tr(
+                          'Verified against authorised MCP card / ANM immunisation register',
+                          'अधिकृत MCP कार्ड किंवा ANM नोंदीनुसार खात्री केली आहे'
+                        )}
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                ) : null}
+
+                {draftStatus === 'Deferred' || draftStatus === 'Missed' ? (
+                  <>
+                    <Text style={styles.fieldLabel}>{tr('Deferral / Missed Reason', 'पुढे ढकलण्याचे किंवा चुकण्याचे कारण')}</Text>
+                    <TextInput
+                      value={draftDeferralReason}
+                      onChangeText={setDraftDeferralReason}
+                      placeholder={tr('e.g. Child unwell / temporarily out of village', 'उदा. बाळ आजारी आहे / गावी गेले आहेत')}
+                      style={styles.input}
+                    />
+                  </>
+                ) : null}
+
+                <Text style={styles.fieldLabel}>{tr('Notes (Optional)', 'टीप (ऐच्छिक)')}</Text>
+                <TextInput
+                  value={draftNotes}
+                  onChangeText={setDraftNotes}
+                  placeholder={tr('Additional follow-up notes', 'अतिरिक्त पाठपुरावा टीप')}
+                  style={styles.input}
+                />
+
+                {saveError ? <Text style={styles.errText}>{saveError}</Text> : null}
+
+                <TouchableOpacity
+                  onPress={handleSaveDose}
+                  disabled={saving}
+                  style={[styles.saveBtn, saving && { opacity: 0.6 }]}
+                >
+                  <Text style={styles.saveBtnText}>
+                    {saving ? tr('Saving...', 'जतन होत आहे...') : tr('Save Authorised Dose Update', 'लसीची नोंद जतन करा')}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
+            {timeline.doses.map((dose) => {
+              const meta = statusMeta(dose.status);
+              const lineSpeech =
+                language === 'mr'
+                  ? `${dose.vaccineNameMr}, वय ${dose.scheduledAgeMr}, स्थिती ${meta.label}. देय तारीख ${dose.dueDateIso || 'माहिती नाही'}.`
+                  : `${dose.vaccineNameEn}, scheduled ${dose.scheduledAgeEn}, status ${meta.label}. Due date ${dose.dueDateIso || 'unknown'}.`;
+
+              return (
+                <View key={dose.key} style={styles.doseCard}>
+                  <View style={styles.doseTop}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.doseName}>{tr(dose.vaccineNameEn, dose.vaccineNameMr)}</Text>
+                      <Text style={styles.doseMeta}>
+                        {dose.doseNumber} • {tr(dose.scheduledAgeEn, dose.scheduledAgeMr)}
+                        {dose.dueDateIso ? ` • ${tr('Due', 'देय')}: ${dose.dueDateIso}` : ''}
+                      </Text>
+                    </View>
+                    <SpeakButton id={`dose-${dose.key}`} text={lineSpeech} size="sm" />
+                  </View>
+
+                  {dose.awaitingLocalApproval ? (
+                    <Text style={styles.localApprovalNote}>
+                      {tr(
+                        'Configurable endemic vaccine — awaiting MBMC/district approval',
+                        'स्थानिक निर्देशानुसार — जिल्हा/एमबीएमसी मंजुरीच्या अधीन'
+                      )}
+                    </Text>
+                  ) : null}
+
+                  <View style={styles.doseBottom}>
+                    <View style={[styles.badge, { backgroundColor: meta.bg, borderColor: meta.border }]}>
+                      {dose.status === 'Administered' ? (
+                        <Check size={13} color={meta.text} />
+                      ) : dose.status === 'Overdue' || dose.status === 'Missed' ? (
+                        <AlertCircle size={13} color={meta.text} />
+                      ) : dose.status === 'Record Verification Required' ? (
+                        <HelpCircle size={13} color={meta.text} />
+                      ) : (
+                        <Clock size={13} color={meta.text} />
+                      )}
+                      <Text style={[styles.badgeText, { color: meta.text }]}>
+                        {meta.label}
+                        {dose.daysOverdue > 0 ? ` (${dose.daysOverdue}d)` : ''}
+                      </Text>
+                    </View>
+
+                    <TouchableOpacity onPress={() => openEditor(dose)} style={styles.updateBtn}>
+                      <Text style={styles.updateBtnText}>{tr('Update', 'नोंदवा')}</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {dose.actualDateIso ? (
+                    <Text style={styles.detailLine}>
+                      {tr('Administered on', 'दिल्याची तारीख')}: {dose.actualDateIso}
+                      {dose.facilityOrProvider ? ` • ${dose.facilityOrProvider}` : ''}
+                    </Text>
+                  ) : null}
+                  {dose.deferralReason ? (
+                    <Text style={styles.detailLine}>
+                      {tr('Reason', 'कारण')}: {dose.deferralReason}
+                    </Text>
+                  ) : null}
+                  {dose.nextDoseNameEn ? (
+                    <Text style={styles.detailLine}>
+                      {tr('Next', 'पुढील')}: {dose.nextDoseNameEn}
+                      {dose.nextDoseDueDateIso ? ` (${dose.nextDoseDueDateIso})` : ''}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '92%' },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: color.line,
+  },
+  title: { fontSize: 18, fontWeight: '800', color: color.ink },
+  subtitle: { fontSize: 12, color: color.muted, marginTop: 2 },
+  closeBtn: { padding: 8, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  body: { padding: 16, paddingBottom: 32, gap: 10 },
+  warnBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: color.accentSoft,
+    borderColor: color.accent,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+  },
+  warnText: { flex: 1, fontSize: 13, color: color.ink, lineHeight: 18 },
+  countsRow: { flexDirection: 'row', gap: 8 },
+  countPill: { flex: 1, borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
+  countNum: { fontSize: 18, fontWeight: '800' },
+  countLabel: { fontSize: 11, color: color.muted, fontWeight: '600' },
+  editorCard: {
+    backgroundColor: color.canvas,
+    borderColor: color.accent,
+    borderWidth: 1.5,
+    borderRadius: 14,
+    padding: 14,
+    gap: 8,
+  },
+  editorHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  editorTitle: { fontSize: 15, fontWeight: '800', color: color.ink, flex: 1 },
+  cancelLink: { fontSize: 13, fontWeight: '700', color: color.accent },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: color.ink, marginTop: 4 },
+  statusGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  statusOpt: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: color.surface,
+  },
+  statusOptSelected: { borderColor: color.accent, backgroundColor: color.accentSoft },
+  statusOptText: { fontSize: 12, color: color.ink },
+  input: {
+    borderWidth: 1,
+    borderColor: color.line,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    backgroundColor: color.surface,
+    fontSize: 14,
+    color: color.ink,
+  },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: color.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.surface,
+  },
+  checkboxOn: { backgroundColor: color.accent },
+  checkText: { flex: 1, fontSize: 12, color: color.ink, lineHeight: 17 },
+  errText: { fontSize: 12, color: color.redText, fontWeight: '600' },
+  saveBtn: {
+    backgroundColor: color.accent,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  saveBtnText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+  doseCard: {
+    borderWidth: 1,
+    borderColor: color.line,
+    borderRadius: 12,
+    backgroundColor: color.surface,
+    padding: 12,
+    gap: 6,
+  },
+  doseTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+  doseName: { fontSize: 15, fontWeight: '700', color: color.ink },
+  doseMeta: { fontSize: 12, color: color.muted, marginTop: 2 },
+  localApprovalNote: { fontSize: 11, color: color.amberText, backgroundColor: color.amberSoft, padding: 6, borderRadius: 6 },
+  doseBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  badgeText: { fontSize: 12, fontWeight: '700' },
+  updateBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: color.canvas,
+    borderWidth: 1,
+    borderColor: color.line,
+    minHeight: 36,
+    justifyContent: 'center',
+  },
+  updateBtnText: { fontSize: 12, fontWeight: '700', color: color.accent },
+  detailLine: { fontSize: 12, color: color.muted },
+});

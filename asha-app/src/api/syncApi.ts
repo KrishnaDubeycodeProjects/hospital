@@ -701,8 +701,9 @@ export class SyncApi {
         } else if (downloadRes.ok) {
           const remoteData = await downloadRes.json();
 
-          // 🌟 Rehydrate & merge remote families, members, visit logs, and tombstones into local storage
+          // 🌟 Rehydrate & merge remote buildings, families, members, visit logs, and tombstones into local storage
           if (
+            (remoteData.buildings && Array.isArray(remoteData.buildings)) ||
             (remoteData.families && Array.isArray(remoteData.families)) ||
             (remoteData.members && Array.isArray(remoteData.members)) ||
             (remoteData.visitLogs && Array.isArray(remoteData.visitLogs)) ||
@@ -714,7 +715,8 @@ export class SyncApi {
               remoteData.members || [],
               [...(remoteData.deletedFamilyIds || []), ...(remoteData.deletedFamilyClientUuids || [])],
               [...(remoteData.deletedMemberIds || []), ...(remoteData.deletedMemberClientUuids || [])],
-              remoteData.visitLogs || []
+              remoteData.visitLogs || [],
+              remoteData.buildings || []
             );
           }
 

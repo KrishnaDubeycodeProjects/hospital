@@ -186,10 +186,10 @@ export function buildAllottedBuildings(
 
     for (const f of bFams) {
       const fMembers = membersByFam.get(f.id) || [];
-      const wingLabel = (f.wing || '').trim() || 'Main';
-      const floorLabel = (f.floor || '').trim() || 'G';
+      const wingLabel = (f.wing || '').trim();
+      const floorLabel = (f.floor || '').trim();
       const flatLabel = (f.flatUnitNumber || '').trim() || String(f.houseNumber || f.sequentialNumber);
-      wingsSet.add(wingLabel);
+      if (wingLabel) wingsSet.add(wingLabel);
 
       const log = latestTodayByFamily.get(f.id);
       const completedToday = completedTodayByFamily.has(f.id);

@@ -1,6 +1,6 @@
 /**
  * Role-based bottom navigation — icon + short label, 48 dp+ targets, active = tinted pill.
- *   ASHA: Today · Families · ＋ · Sync · Me
+ *   ASHA: My Priorities · Families · Nearby (500m Location) · Meetings · Me
  *   ANM : Today · ASHA · Session · Me
  *   CHO : Performance · Referrals · ASHA · Me
  */
@@ -8,9 +8,9 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import {
   CalendarCheck,
+  CalendarDays,
   Users,
-  Plus,
-  RefreshCw,
+  Compass,
   UserRound,
   ClipboardList,
   QrCode,
@@ -24,7 +24,7 @@ import { color, radius, icon as iconSize, useTr } from '../ui';
 export type TabKey =
   | 'today'
   | 'families'
-  | 'sync'
+  | 'meetings'
   | 'me'
   | 'anmQueue'
   | 'anmWorkers'
@@ -41,32 +41,40 @@ interface BottomNavProps {
   role: UserRole;
   activeTab: TabKey;
   onTabChange: (tab: TabKey) => void;
+  onNearbyPress?: () => void;
   onAddPress?: () => void;
   badges?: Partial<Record<TabKey, number>>;
 }
 
-export const BottomNav: React.FC<BottomNavProps> = ({ role, activeTab, onTabChange, onAddPress, badges = {} }) => {
+export const BottomNav: React.FC<BottomNavProps> = ({
+  role,
+  activeTab,
+  onTabChange,
+  onNearbyPress,
+  onAddPress,
+  badges = {},
+}) => {
   const tr = useTr();
 
   const tabs: { key: TabKey; label: string; icon: LucideIcon }[] =
     role === 'CHO'
       ? [
-        { key: 'choPerformance', label: tr('Performance', 'कामगिरी'), icon: ChartColumn },
-        { key: 'choReferrals', label: tr('Referrals', 'संदर्भ'), icon: Route },
-        { key: 'choWorkers', label: tr('ASHA', 'आशा'), icon: Users },
-        { key: 'me', label: tr('Me', 'मी'), icon: UserRound },
-      ]
+          { key: 'choPerformance', label: tr('Performance', 'कामगिरी'), icon: ChartColumn },
+          { key: 'choReferrals', label: tr('Referrals', 'संदर्भ'), icon: Route },
+          { key: 'choWorkers', label: tr('ASHA', 'आशा'), icon: Users },
+          { key: 'me', label: tr('Me', 'मी'), icon: UserRound },
+        ]
       : role === 'ANM'
-        ? [
+      ? [
           { key: 'anmQueue', label: tr('Today', 'आज'), icon: ClipboardList },
           { key: 'anmWorkers', label: tr('ASHA', 'आशा'), icon: Users },
           { key: 'anmSession', label: tr('Session', 'सत्र'), icon: QrCode },
           { key: 'me', label: tr('Me', 'मी'), icon: UserRound },
         ]
-        : [
-          { key: 'today', label: tr('Today', 'आज'), icon: CalendarCheck },
+      : [
+          { key: 'today', label: tr('Priorities', 'प्राधान्ये'), icon: CalendarCheck },
           { key: 'families', label: tr('Families', 'कुटुंबे'), icon: Users },
-          { key: 'sync', label: tr('Sync', 'सिंक'), icon: RefreshCw },
+          { key: 'meetings', label: tr('Meetings', 'बैठका'), icon: CalendarDays },
           { key: 'me', label: tr('Me', 'मी'), icon: UserRound },
         ];
 
@@ -98,23 +106,23 @@ export const BottomNav: React.FC<BottomNavProps> = ({ role, activeTab, onTabChan
     );
   };
 
-  // ASHA: big centre ＋ between परिवार and सिंक
-  const showAdd = role === 'ASHA' && !!onAddPress;
-  const left = showAdd ? tabs.slice(0, 2) : tabs;
-  const right = showAdd ? tabs.slice(2) : [];
+  const centerAction = onNearbyPress || onAddPress;
+  const showCenter = role === 'ASHA' && !!centerAction;
+  const left = showCenter ? tabs.slice(0, 2) : tabs;
+  const right = showCenter ? tabs.slice(2) : [];
 
   return (
     <View style={styles.bar}>
       {left.map(renderTab)}
-      {showAdd ? (
+      {showCenter ? (
         <Pressable
-          onPress={onAddPress}
+          onPress={centerAction}
           accessibilityRole="button"
-          accessibilityLabel={tr('Add new', 'नवीन जोडा')}
+          accessibilityLabel={tr('Nearby Locations', 'जवळपास शोधा')}
           style={({ pressed }) => [styles.addWrap, pressed && { transform: [{ scale: 0.95 }] }]}
         >
           <View style={styles.addButton}>
-            <Plus size={30} color={color.white} strokeWidth={2.6} />
+            <Compass size={26} color={color.white} strokeWidth={2.4} />
           </View>
         </Pressable>
       ) : null}
@@ -130,51 +138,70 @@ const styles = StyleSheet.create({
     backgroundColor: color.surface,
     borderTopWidth: 1,
     borderTopColor: color.line,
+    paddingHorizontal: 6,
     paddingTop: 6,
     paddingBottom: 10,
-    paddingHorizontal: 4,
+    minHeight: 72,
   },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 56, gap: 2 },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    minHeight: 54,
+  },
   iconPill: {
-    width: 56,
+    width: 48,
     height: 32,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconPillActive: { backgroundColor: color.accentSoft },
-  label: { fontSize: 12, fontWeight: '700', color: color.muted, lineHeight: 17 },
-  labelActive: { color: color.accent },
+  iconPillActive: {
+    backgroundColor: color.accentSoft,
+  },
   badge: {
     position: 'absolute',
-    top: -4,
-    right: 6,
+    top: 0,
+    right: 2,
     minWidth: 18,
     height: 18,
-    paddingHorizontal: 4,
-    borderRadius: radius.pill,
+    borderRadius: 9,
     backgroundColor: color.red,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
     borderColor: color.surface,
   },
-  badgeText: { color: color.white, fontSize: 10, fontWeight: '800' },
-  addWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 56 },
+  badgeText: {
+    color: color.white,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  label: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: color.muted,
+  },
+  labelActive: {
+    color: color.accentPressed,
+  },
+  addWrap: {
+    width: 68,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: -18,
+  },
   addButton: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: color.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: -22,
-    borderWidth: 4,
+    borderWidth: 3,
     borderColor: color.surface,
-    shadowColor: color.accent,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 6,
+    elevation: 4,
   },
 });

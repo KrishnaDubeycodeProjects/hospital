@@ -1,0 +1,505 @@
+/**
+ * Language & Offline Voice Model Settings Screen.
+ *
+ * Clearly separates:
+ *  - Selected Application Language (English / Marathi)
+ *  - Independent English & Marathi Offline Voice Model cards (download, progress, pause/resume,
+ *    retry, error guidance, sample playback, usable device voice selection, speech speed, delete)
+ */
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Linking } from 'react-native';
+import {
+  Download,
+  Pause,
+  Play,
+  RotateCcw,
+  Trash2,
+  Volume2,
+  Square,
+  CheckCircle2,
+  AlertTriangle,
+  Settings,
+  X,
+  Gauge,
+  Languages,
+} from 'lucide-react-native';
+import { useLanguage } from '../context/LanguageContext';
+import {
+  VoiceModelLang,
+  VoiceModelState,
+  cancelVoiceModelDownload,
+  deleteVoiceModel,
+  downloadVoiceModel,
+  formatBytesCompact,
+  getSpeechRate,
+  getVoiceModelState,
+  initializeVoiceModels,
+  openSystemVoiceSettings,
+  pauseVoiceModelDownload,
+  refreshUsableOsVoices,
+  selectPreferredVoice,
+  setSpeechRate,
+  subscribeVoiceModels,
+} from '../voice/voiceModelManager';
+import { SpeechEngine } from '../voice/speechEngine';
+import { AppBar, Button, Card, Chips, SectionTitle, Segmented, StatusPill, Screen, Tone, color, radius, space, text, touch, useTr } from '../ui';
+import { SpeakButton } from '../components/SpeakButton';
+import { MetricStrip } from '../components/VisualCharts';
+
+interface Props {
+  onBack?: () => void;
+}
+
+const SPEED_OPTIONS = [
+  { key: '0.75', label: '0.75×' },
+  { key: '0.9', label: '0.9×' },
+  { key: '1', label: '1.0×' },
+  { key: '1.15', label: '1.15×' },
+];
+
+export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
+  const { language, setLanguage, ttsEnabled, setTtsEnabled } = useLanguage();
+  const tr = useTr();
+
+  const [enState, setEnState] = useState<VoiceModelState>(() => getVoiceModelState('en'));
+  const [mrState, setMrState] = useState<VoiceModelState>(() => getVoiceModelState('mr'));
+  const [rate, setRate] = useState<number>(() => getSpeechRate());
+  const [confirmDelete, setConfirmDelete] = useState<VoiceModelLang | null>(null);
+  const [playingSample, setPlayingSample] = useState<VoiceModelLang | null>(null);
+
+  useEffect(() => {
+    initializeVoiceModels().catch(() => {});
+    const sync = () => {
+      setEnState({ ...getVoiceModelState('en') });
+      setMrState({ ...getVoiceModelState('mr') });
+      setRate(getSpeechRate());
+    };
+    sync();
+    const unsubModels = subscribeVoiceModels(sync);
+    const unsubSpeech = SpeechEngine.subscribe((id) => {
+      if (!id) setPlayingSample(null);
+    });
+    return () => {
+      unsubModels();
+      unsubSpeech();
+      SpeechEngine.stop();
+    };
+  }, []);
+
+  const statusMeta = (st: VoiceModelState): { tone: Tone; label: string } => {
+    switch (st.status) {
+      case 'ready':
+        return { tone: 'green', label: tr('Installed & Ready', 'स्थापित आणि तयार') };
+      case 'installing':
+        return { tone: 'accent', label: tr('Installing…', 'स्थापित होत आहे…') };
+      case 'downloaded':
+        return { tone: 'accent', label: tr('Download Completed', 'डाउनलोड पूर्ण') };
+      case 'downloading':
+        return { tone: 'accent', label: tr('Downloading', 'डाउनलोड सुरू आहे') };
+      case 'pending':
+        return { tone: 'amber', label: tr('Download Pending', 'डाउनलोड प्रतीक्षेत') };
+      case 'paused':
+        return { tone: 'amber', label: tr('Paused', 'थांबवले') };
+      case 'failed':
+        return { tone: 'red', label: tr('Download Failed', 'डाउनलोड अयशस्वी') };
+      case 'unavailable':
+        return { tone: 'red', label: tr('Unavailable', 'उपलब्ध नाही') };
+      default:
+        return { tone: 'neutral', label: tr('Not Downloaded', 'डाउनलोड केलेले नाही') };
+    }
+  };
+
+  const handlePlaySample = (lang: VoiceModelLang, st: VoiceModelState) => {
+    if (playingSample === lang) {
+      SpeechEngine.stop();
+      setPlayingSample(null);
+      return;
+    }
+    const sample =
+      st.sampleSentence ||
+      (lang === 'mr'
+        ? 'नमस्कार आशा ताई. आजच्या प्राधान्य यादीत एक गरोदर माता तपासणीसाठी बाकी आहे.'
+        : "Hello ASHA worker. One pregnant beneficiary in today's priority list needs follow-up.");
+    setPlayingSample(lang);
+    SpeechEngine.speak(
+      sample,
+      lang === 'mr' ? 'mr-IN' : 'en-IN',
+      rate,
+      () => setPlayingSample(lang),
+      () => setPlayingSample(null),
+      `sample-${lang}`
+    );
+  };
+
+  const renderModelCard = (st: VoiceModelState) => {
+    const isMr = st.lang === 'mr';
+    const title = isMr ? tr('Marathi Voice', 'मराठी आवाज') : tr('English Voice', 'इंग्रजी आवाज');
+    const meta = statusMeta(st);
+    const downloadedLabel = formatBytesCompact(st.bytesDownloaded);
+    const totalLabel = formatBytesCompact(st.totalBytes);
+    const pctText = `${Math.round(st.percent * 10) / 10}%`;
+    const activeDownload = st.status === 'downloading' || st.status === 'pending' || st.status === 'installing';
+    const hasOsVoice = st.osTtsVoices.length > 0;
+
+    return (
+      <Card key={st.lang} tone={st.status === 'failed' ? 'red' : st.status === 'ready' ? 'green' : undefined}>
+        <View style={styles.cardHeader}>
+          <View style={styles.flex}>
+            <Text style={text.heading}>{title}</Text>
+            <Text style={text.caption}>
+              {tr('Model size', 'मॉडेल आकार')}: {totalLabel} · {isMr ? 'mr-IN' : 'en-IN'}
+            </Text>
+          </View>
+          <StatusPill
+            tone={meta.tone}
+            icon={st.status === 'ready' ? CheckCircle2 : st.status === 'failed' ? AlertTriangle : undefined}
+            label={meta.label}
+          />
+        </View>
+
+        <View style={styles.metaGrid}>
+          <Text style={text.caption}>
+            {tr('Offline bundle', 'ऑफलाइन पॅक')}:{' '}
+            <Text style={text.label}>
+              {st.status === 'ready' ? tr('Installed', 'स्थापित') : tr('Not installed', 'स्थापित नाही')}
+            </Text>
+          </Text>
+          <Text style={text.caption}>
+            {tr('Device speech voice', 'डिव्हाइस आवाज')}:{' '}
+            <Text style={text.label}>
+              {hasOsVoice
+                ? `${st.osTtsVoices.length} ${tr('available', 'उपलब्ध')}`
+                : tr('System voice needed', 'सिस्टम आवाज आवश्यक')}
+            </Text>
+          </Text>
+        </View>
+
+        {/* Live download progress bar */}
+        {(st.status === 'downloading' || st.status === 'paused' || st.status === 'downloaded' || st.status === 'installing') && (
+          <View style={styles.progressBlock}>
+            <View style={styles.progressLabels}>
+              <Text style={text.label}>
+                {title} — {downloadedLabel} / {totalLabel}
+              </Text>
+              <Text style={[text.label, { color: color.accent }]}>{pctText}</Text>
+            </View>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${Math.min(100, Math.max(0, st.percent))}%` }]} />
+            </View>
+          </View>
+        )}
+
+        {/* Clear user-facing error + action */}
+        {st.status === 'failed' || st.status === 'unavailable' ? (
+          <View style={styles.errorBox}>
+            <AlertTriangle size={16} color={color.red} strokeWidth={2} />
+            <Text style={[text.caption, styles.flex, { color: color.redText }]}>
+              {st.errorMessage ||
+                tr('The download could not be completed. Please try again.', 'डाउनलोड पूर्ण होऊ शकले नाही. कृपया पुन्हा प्रयत्न करा.')}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Usable device voices selector (no hard-coded unavailable identifiers) */}
+        {st.osTtsVoices.length > 0 ? (
+          <View style={styles.voicesSection}>
+            <Text style={text.caption}>{tr('Installed device voices', 'उपलब्ध डिव्हाइस आवाज')}</Text>
+            <Chips
+              value={st.selectedVoiceId || st.osTtsVoices[0].identifier}
+              onChange={(id) => selectPreferredVoice(st.lang, id)}
+              options={st.osTtsVoices.slice(0, 4).map((v, idx) => ({
+                key: v.identifier,
+                label: v.name || `${isMr ? 'Marathi' : 'English'} ${idx + 1}`,
+                tone: 'accent',
+              }))}
+            />
+          </View>
+        ) : (
+          <Pressable onPress={openSystemVoiceSettings} accessibilityRole="button" style={styles.ttsTip}>
+            <Settings size={15} color={color.amberText} strokeWidth={2} />
+            <Text style={[text.caption, styles.flex, { color: color.amberText }]}>
+              {isMr
+                ? tr('Tap to install Marathi voice in Android TTS settings if audio is silent', 'आवाज येत नसल्यास Android TTS सेटिंग्जमधून मराठी आवाज स्थापित करा')
+                : tr('Tap to verify English voice in Android TTS settings', 'Android TTS सेटिंग्जमधून इंग्रजी आवाज तपासा')}
+            </Text>
+          </Pressable>
+        )}
+
+        {/* Action controls */}
+        <View style={styles.actionRow}>
+          {st.status === 'not_downloaded' && (
+            <View style={styles.flex}>
+              <Button
+                label={tr('Download', 'डाउनलोड करा')}
+                icon={Download}
+                onPress={() => downloadVoiceModel(st.lang, language)}
+              />
+            </View>
+          )}
+          {st.status === 'downloading' && (
+            <>
+              <View style={styles.flex}>
+                <Button
+                  label={tr('Pause', 'थांबवा')}
+                  icon={Pause}
+                  variant="secondary"
+                  onPress={() => pauseVoiceModelDownload(st.lang)}
+                />
+              </View>
+              <View style={styles.flex}>
+                <Button
+                  label={tr('Cancel', 'रद्द करा')}
+                  icon={X}
+                  variant="ghost"
+                  onPress={() => cancelVoiceModelDownload(st.lang)}
+                />
+              </View>
+            </>
+          )}
+          {st.status === 'paused' && (
+            <>
+              <View style={styles.flex}>
+                <Button
+                  label={tr('Resume', 'पुढे सुरू करा')}
+                  icon={Play}
+                  onPress={() => downloadVoiceModel(st.lang, language)}
+                />
+              </View>
+              <View style={styles.flex}>
+                <Button
+                  label={tr('Cancel', 'रद्द करा')}
+                  icon={X}
+                  variant="secondary"
+                  onPress={() => cancelVoiceModelDownload(st.lang)}
+                />
+              </View>
+            </>
+          )}
+          {(st.status === 'failed' || st.status === 'unavailable') && (
+            <>
+              <View style={styles.flex}>
+                <Button
+                  label={tr('Retry', 'पुन्हा प्रयत्न करा')}
+                  icon={RotateCcw}
+                  onPress={() => downloadVoiceModel(st.lang, language)}
+                />
+              </View>
+              {st.errorAction === 'open_settings' || st.errorAction === 'check_storage' ? (
+                <View style={styles.flex}>
+                  <Button
+                    label={st.errorAction === 'check_storage' ? tr('Check Storage', 'स्टोरेज तपासा') : tr('Open Settings', 'सेटिंग्ज उघडा')}
+                    icon={Settings}
+                    variant="secondary"
+                    onPress={() => Linking.openSettings().catch(() => {})}
+                  />
+                </View>
+              ) : null}
+            </>
+          )}
+
+          {!activeDownload && (
+            <View style={styles.flex}>
+              <Button
+                label={playingSample === st.lang ? tr('Stop Sample', 'थांबवा') : tr('Play Sample', 'नमुना ऐका')}
+                icon={playingSample === st.lang ? Square : Volume2}
+                variant="secondary"
+                onPress={() => handlePlaySample(st.lang, st)}
+              />
+            </View>
+          )}
+        </View>
+
+        {st.status === 'ready' && (
+          confirmDelete === st.lang ? (
+            <View style={styles.confirmBox}>
+              <Text style={[text.caption, { color: color.redText }]}>
+                {tr(
+                  'Delete this offline voice model? Family and patient records will NOT be affected.',
+                  'हे ऑफलाइन आवाज मॉडेल काढून टाकायचे का? कुटुंब आणि रुग्णांच्या नोंदी सुरक्षित राहतील.'
+                )}
+              </Text>
+              <View style={styles.actionRow}>
+                <View style={styles.flex}>
+                  <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" onPress={() => setConfirmDelete(null)} />
+                </View>
+                <View style={styles.flex}>
+                  <Button
+                    label={tr('Confirm Delete', 'काढून टाका')}
+                    icon={Trash2}
+                    variant="danger"
+                    onPress={async () => {
+                      await deleteVoiceModel(st.lang);
+                      setConfirmDelete(null);
+                    }}
+                  />
+                </View>
+              </View>
+            </View>
+          ) : (
+            <Pressable
+              onPress={() => setConfirmDelete(st.lang)}
+              accessibilityRole="button"
+              style={styles.deleteLink}
+            >
+              <Trash2 size={15} color={color.red} strokeWidth={2} />
+              <Text style={[text.label, { color: color.red }]}>
+                {tr('Delete downloaded model', 'डाउनलोड केलेले मॉडेल काढा')}
+              </Text>
+            </Pressable>
+          )
+        )}
+      </Card>
+    );
+  };
+
+  return (
+    <View style={styles.flex}>
+      {onBack ? (
+        <AppBar
+          title={tr('Language & Voice Settings', 'भाषा आणि आवाज सेटिंग्ज')}
+          onBack={onBack}
+          backLabel={tr('Back', 'मागे')}
+        />
+      ) : null}
+      <Screen>
+        <MetricStrip
+          items={[
+            {
+              key: 'lang',
+              value: language === 'mr' ? 'MR' : 'EN',
+              label: tr('Language', 'भाषा'),
+              icon: Languages,
+              tone: 'accent',
+            },
+            {
+              key: 'en',
+              value: enState.status === 'ready' ? '100%' : `${Math.round(enState.percent)}%`,
+              label: 'EN Voice',
+              icon: Volume2,
+              tone: enState.status === 'ready' ? 'green' : enState.status === 'failed' ? 'red' : 'neutral',
+            },
+            {
+              key: 'mr',
+              value: mrState.status === 'ready' ? '100%' : `${Math.round(mrState.percent)}%`,
+              label: 'MR Voice',
+              icon: Volume2,
+              tone: mrState.status === 'ready' ? 'green' : mrState.status === 'failed' ? 'red' : 'neutral',
+            },
+            {
+              key: 'spd',
+              value: `${rate}×`,
+              label: tr('Speed', 'वेग'),
+              icon: Gauge,
+              tone: 'neutral',
+            },
+          ]}
+        />
+
+        {/* Clear distinction: App Language vs Voice Model */}
+        <Card>
+          <View style={styles.cardHeader}>
+            <Languages size={20} color={color.accent} strokeWidth={2} />
+            <Text style={[text.heading, styles.flex]}>{tr('App Language', 'अ‍ॅपची भाषा')}</Text>
+            <SpeakButton
+              text={tr(
+                'Choose your display language. Offline voice models are managed separately below.',
+                'अ‍ॅपची भाषा निवडा. ऑफलाइन आवाज मॉडेल खाली स्वतंत्रपणे व्यवस्थापित केले जातात.'
+              )}
+            />
+          </View>
+          <Segmented
+            options={[
+              { key: 'en', label: 'English' },
+              { key: 'mr', label: 'मराठी' },
+            ]}
+            value={language}
+            onChange={(l) => {
+              setLanguage(l);
+              refreshUsableOsVoices(l).catch(() => {});
+            }}
+          />
+        </Card>
+
+        {/* Speech speed & audio output toggle */}
+        <Card>
+          <View style={styles.cardHeader}>
+            <Gauge size={20} color={color.accent} strokeWidth={2} />
+            <Text style={[text.heading, styles.flex]}>{tr('Playback Speed & Audio', 'आवाजाचा वेग आणि ऑडिओ')}</Text>
+          </View>
+          <View style={styles.actionRow}>
+            <View style={styles.flex}>
+              <Button
+                label={ttsEnabled ? tr('Voice Audio: ON', 'आवाज मार्गदर्शन: चालू') : tr('Voice Audio: OFF', 'आवाज मार्गदर्शन: बंद')}
+                icon={Volume2}
+                variant={ttsEnabled ? 'primary' : 'secondary'}
+                onPress={() => setTtsEnabled(!ttsEnabled)}
+              />
+            </View>
+          </View>
+          <Text style={[text.caption, { marginTop: space.md, marginBottom: space.xs }]}>
+            {tr('Speech speed', 'बोलण्याचा वेग')}
+          </Text>
+          <Segmented
+            options={SPEED_OPTIONS}
+            value={String(rate === 1 ? 1 : rate)}
+            onChange={(v) => {
+              const num = Number(v);
+              setRate(num);
+              setSpeechRate(num).catch(() => {});
+            }}
+          />
+        </Card>
+
+        <SectionTitle label={tr('Offline Voice Models', 'ऑफलाइन आवाज मॉडेल्स')} />
+        {renderModelCard(mrState)}
+        {renderModelCard(enState)}
+      </Screen>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.xs },
+  metaGrid: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.sm, marginBottom: space.sm },
+  progressBlock: { gap: 6, marginVertical: space.sm },
+  progressLabels: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  progressTrack: { height: 8, borderRadius: 4, backgroundColor: color.line, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: color.accent, borderRadius: 4 },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.xs,
+    padding: space.sm,
+    borderRadius: radius.control,
+    backgroundColor: color.redSoft,
+    marginBottom: space.sm,
+  },
+  voicesSection: { gap: space.xs, marginVertical: space.xs },
+  ttsTip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+    padding: space.sm,
+    borderRadius: radius.control,
+    backgroundColor: color.amberSoft,
+    marginVertical: space.xs,
+    minHeight: touch,
+  },
+  actionRow: { flexDirection: 'row', gap: space.sm, marginTop: space.sm, flexWrap: 'wrap' },
+  confirmBox: {
+    marginTop: space.md,
+    padding: space.sm,
+    borderRadius: radius.control,
+    backgroundColor: color.redSoft,
+    gap: space.xs,
+  },
+  deleteLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: touch,
+    marginTop: space.sm,
+  },
+});

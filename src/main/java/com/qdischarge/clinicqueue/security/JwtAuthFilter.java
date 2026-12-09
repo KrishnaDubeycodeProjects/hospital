@@ -50,8 +50,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             String token = authHeader.substring(7);
             JwtService.DecodedToken decoded = jwtService.decode(token);
             if (decoded != null) {
+                java.util.List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>();
+                authorities.add(new SimpleGrantedAuthority("ROLE_" + decoded.role()));
+                if (JwtService.MBMC_STAFF_ROLE.equals(decoded.role()) && decoded.mbmcRole() != null) {
+                    authorities.add(new SimpleGrantedAuthority("ROLE_MBMC_" + decoded.mbmcRole()));
+                }
                 var authentication = new UsernamePasswordAuthenticationToken(
-                        decoded.subject(), null, List.of(new SimpleGrantedAuthority("ROLE_" + decoded.role())));
+                        decoded.subject(), null, authorities);
                 authentication.setDetails(decoded);
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }

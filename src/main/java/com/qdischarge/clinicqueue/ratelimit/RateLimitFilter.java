@@ -58,6 +58,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         } else if ("POST".equals(method) && (path.equals("/api/auth/otp/send") || path.equals("/api/auth/otp/verify"))) {
             limit = appProperties.getRateLimitOtpPerMinute();
             bucket = "otp";
+        } else if ("POST".equals(method) && (path.equals("/api/auth/worker/login") || path.equals("/api/auth/worker/forgot-password") || path.equals("/api/auth/worker/refresh"))) {
+            limit = Math.max(10, appProperties.getRateLimitLoginPerMinute());
+            bucket = "worker-auth";
         } else if (path.startsWith("/api/family/public")) {
             limit = 30; // Max 30 public family lookups per minute
             bucket = "family-public";

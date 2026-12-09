@@ -1,0 +1,234 @@
+package com.qdischarge.clinicqueue.mbmc.service;
+
+import com.qdischarge.clinicqueue.config.AppProperties;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Seeds configurable MBMC baseline master data and synthetic demo fixtures idempotently.
+ * All directory entries, rates, and thresholds are marked as baseline/demo pending official MBMC sign-off.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class MbmcSeedService {
+
+    private final NamedParameterJdbcTemplate jdbc;
+    private final MbmcSchemaService schemaService;
+    private final PasswordEncoder passwordEncoder;
+    private final AppProperties appProperties;
+    private final AtomicBoolean seeded = new AtomicBoolean(false);
+
+    public void ensureBaselineData() {
+        schemaService.ensureSchema();
+        if (seeded.get()) return;
+        try {
+            Integer orgCount = jdbc.getJdbcTemplate().queryForObject(
+                    "SELECT COUNT(*) FROM clinicqueue.mbmc_org_units", Integer.class);
+            if (orgCount != null && orgCount > 0) {
+                seeded.set(true);
+                return;
+            }
+        } catch (Exception ignored) {
+            return;
+        }
+
+        try {
+            // 1. Organisational hierarchy (configurable baseline)
+            Integer corpId = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_org_units (unit_type, name, official_code, notes, created_by) " +
+                    "VALUES ('CORPORATION', 'Mira-Bhayandar Municipal Corporation (MBMC)', 'MBMC-CORP', 'Configurable municipal root', 'SEED') RETURNING id",
+                    new MapSqlParameterSource(), Integer.class);
+            Integer deptId = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_org_units (unit_type, name, official_code, parent_id, notes, created_by) " +
+                    "VALUES ('DEPARTMENT', 'Public Health Department', 'MBMC-PHD', :pid, 'Medical Health & RCH Division', 'SEED') RETURNING id",
+                    new MapSqlParameterSource("pid", corpId), Integer.class);
+
+            Integer prabhag1 = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_org_units (unit_type, name, official_code, parent_id, notes, created_by) " +
+                    "VALUES ('PRABHAG', 'Prabhag Samiti 1 — Uttan & Bhayandar West (Baseline)', 'PS-01', :pid, 'Confirm official boundary with MBMC', 'SEED') RETURNING id",
+                    new MapSqlParameterSource("pid", deptId), Integer.class);
+            Integer prabhag2 = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_org_units (unit_type, name, official_code, parent_id, notes, created_by) " +
+                    "VALUES ('PRABHAG', 'Prabhag Samiti 2 — Bhayandar East & Navghar (Baseline)', 'PS-02', :pid, 'Confirm official boundary with MBMC', 'SEED') RETURNING id",
+                    new MapSqlParameterSource("pid", deptId), Integer.class);
+            Integer prabhag3 = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_org_units (unit_type, name, official_code, parent_id, notes, created_by) " +
+                    "VALUES ('PRABHAG', 'Prabhag Samiti 3 — Mira Road East & Kashigaon (Baseline)', 'PS-03', :pid, 'Confirm official boundary with MBMC', 'SEED') RETURNING id",
+                    new MapSqlParameterSource("pid", deptId), Integer.class);
+
+            // 2. Facilities from MBMC directory (clearly marked as directory transcription requiring MBMC confirmation)
+            Integer navgharId = insertFacility("UHC", "Navghar Urban Health Centre", "MBMC-UHC-NAV", prabhag2,
+                    "Near Hanuman Temple, Navghar Municipal School, Bhayandar (East)", "Dr. Rajesh Patil",
+                    19.3012, 72.8589, "Directory transcription — confirm with MBMC");
+            Integer bhayandarWId = insertFacility("UHC", "Bhayandar (West) Urban Health Centre", "MBMC-UHC-BHYW", prabhag1,
+                    "Near Police Station, Bhayandar (West)", "Dr. Ananya Verma",
+                    19.2981, 72.8473, "Directory transcription — confirm with MBMC");
+            insertFacility("UHC", "Uttan Urban Health Centre", "MBMC-UHC-UTT", prabhag1,
+                    "Uttan Naka, Motha Gaon, Chikhal Khadi, Uttan", "Medical Officer (Vacant/TBD)",
+                    19.2775, 72.7931, "Directory transcription — confirm with MBMC");
+            insertFacility("UHC", "Mira Road Urban Health Centre", "MBMC-UHC-MIRA", prabhag3,
+                    "Bharti Park, Mira Road (East)", "Dr. Snehal Patil",
+                    19.2869, 72.8685, "Directory transcription — confirm with MBMC");
+            insertFacility("UHC", "Ideal Park Urban Health Centre", "MBMC-UHC-IDP", prabhag3,
+                    "Opposite Seven Square School, P.K. Road, Mira Road (East)", "Medical Officer (TBD)",
+                    19.2914, 72.8641, "Directory transcription — confirm with MBMC");
+            insertFacility("UHWC", "Penkarpada Urban Health & Wellness Centre", "MBMC-UHWC-PENK", prabhag3,
+                    "Penkarpada Municipal School No. 14", "CHO / Facility Supervisor (TBD)",
+                    19.2712, 72.8742, "Directory transcription — confirm with MBMC");
+            insertFacility("HOSPITAL", "Bharat Ratna Indira Gandhi Hospital", "MBMC-HOSP-BRIG", prabhag3,
+                    "Poonam Sagar, Mira Road (East)", "Medical Superintendent",
+                    19.2823, 72.8662, "Municipal Hospital — confirm referral desk mapping");
+
+            // 3. Service Areas & Buildings (synthetic pilot sample)
+            Integer areaNavghar = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_service_areas (facility_id, org_unit_id, area_type, name, assigned_asha_phone) " +
+                    "VALUES (:fid, :oid, 'LOCALITY', 'Navghar Nagar (Pilot Sample)', '+919876543210') RETURNING id",
+                    new MapSqlParameterSource("fid", navgharId).addValue("oid", prabhag2), Integer.class);
+            Integer areaBhayandar = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_service_areas (facility_id, org_unit_id, area_type, name, assigned_asha_phone) " +
+                    "VALUES (:fid, :oid, 'SOCIETY', 'Bhayandar West Cluster (Pilot Sample)', '+919876543209') RETURNING id",
+                    new MapSqlParameterSource("fid", bhayandarWId).addValue("oid", prabhag1), Integer.class);
+
+            jdbc.update(
+                    "INSERT INTO clinicqueue.mbmc_buildings (service_area_id, facility_id, building_name, wing, floor_count, address, gps_status) VALUES " +
+                    "(:a1, :f1, 'Navghar Nagar - Building A', 'A', 4, 'Navghar Road, Bhayandar East (Demo)', 'UNAVAILABLE'), " +
+                    "(:a1, :f1, 'Sai Residency', 'B', 6, 'Near Hanuman Mandir, Navghar (Demo)', 'CAPTURED'), " +
+                    "(:a2, :f2, 'Shanti Sagar CHS', 'A', 5, 'Station Road, Bhayandar West (Demo)', 'UNAVAILABLE')",
+                    new MapSqlParameterSource("a1", areaNavghar).addValue("f1", navgharId)
+                            .addValue("a2", areaBhayandar).addValue("f2", bhayandarWId));
+
+            // 4. Link existing demo ASHA workers to baseline facilities if unset
+            jdbc.update(
+                    "UPDATE clinicqueue.asha_workers SET facility_id = COALESCE(facility_id, :f1), " +
+                    "employee_code = COALESCE(employee_code, 'ASHA-DEMO-' || id), " +
+                    "availability_status = COALESCE(availability_status, 'ACTIVE') WHERE is_active = TRUE",
+                    new MapSqlParameterSource("f1", navgharId));
+            jdbc.update(
+                    "UPDATE clinicqueue.family_units SET facility_id = COALESCE(facility_id, :f1), " +
+                    "service_area_id = COALESCE(service_area_id, :a1) WHERE asha_worker_phone IS NOT NULL",
+                    new MapSqlParameterSource("f1", navgharId).addValue("a1", areaNavghar));
+
+            // 5. Synthetic Demo Staff Accounts (demo-mode only)
+            if (appProperties.isDemoMode()) {
+                String demoHash = passwordEncoder.encode("mbmcDemo123");
+                insertStaffUser("mho_admin", "Dr. Meenakshi Deshmukh (Demo MHO)", "MBMC-EMP-001", "DEPT_ADMIN", null, deptId, demoHash);
+                insertStaffUser("mo_navghar", "Dr. Rajesh Patil (Demo UHC MO)", "MBMC-EMP-002", "UHC_MEDICAL_OFFICER", navgharId, prabhag2, demoHash);
+                insertStaffUser("prog_mch", "Dr. Kavita Kulkarni (Demo Programme Officer)", "MBMC-EMP-003", "PROGRAMME_OFFICER", null, deptId, demoHash);
+                insertStaffUser("accounts_mbmc", "Suresh Sawant (Demo Accounts)", "MBMC-EMP-004", "ACCOUNTS_OFFICER", null, deptId, demoHash);
+                insertStaffUser("auditor_mbmc", "Priya Joshi (Demo Auditor)", "MBMC-EMP-005", "AUDITOR", null, deptId, demoHash);
+                insertStaffUser("sys_admin", "Nikhil Rane (Demo System Admin)", "MBMC-EMP-006", "SYSTEM_ADMIN", null, corpId, demoHash);
+            }
+
+            // 6. Configurable Demo Incentive Rate Versions (explicitly marked is_demo_rate = TRUE)
+            jdbc.update(
+                    "INSERT INTO clinicqueue.mbmc_incentive_rate_versions " +
+                    "(task_code, task_name, scheme, worker_category, geography, amount, unit, eligibility_condition, evidence_requirement, monthly_cap, funding_source, effective_from, source_document, approving_authority, is_demo_rate, created_by) VALUES " +
+                    "('ANC_FOLLOWUP_VERIFIED', 'Verified ANC Home Follow-up (DEMO)', 'RCH / Maternal Health (Demo)', 'ASHA', 'URBAN', 100.00, 'PER_VERIFIED_VISIT', 'Visit verified by supervisor with ANC checklist', 'Visit log + supervisor verification', 30, 'NHM / MBMC (Pending Confirmation)', '2026-04-01', 'DEMO RATE — NOT AN OFFICIAL MBMC/NHM RATE', 'Pending MBMC Finance Sign-off', TRUE, 'SEED'), " +
+                    "('IMMUNIZATION_MOBILIZATION', 'Immunisation Due-List Mobilisation (DEMO)', 'Routine Immunisation (Demo)', 'ASHA', 'URBAN', 75.00, 'PER_VERIFIED_CHILD', 'Due vaccine dose confirmed by ANM/supervisor', 'Immunisation card + supervisor verification', 40, 'NHM (Pending Confirmation)', '2026-04-01', 'DEMO RATE — NOT AN OFFICIAL MBMC/NHM RATE', 'Pending MBMC Finance Sign-off', TRUE, 'SEED'), " +
+                    "('VECTOR_SURVEILLANCE_DRIVE', 'Vector Container Inspection Drive (DEMO)', 'NVBDCP / Monsoon Control (Demo)', 'ASHA', 'URBAN', 150.00, 'PER_VERIFIED_DRIVE', 'Completed assigned building container drive', 'Visit log + inspection summary verified', 20, 'MBMC Municipal Health (Pending Confirmation)', '2026-04-01', 'DEMO RATE — NOT AN OFFICIAL MBMC/NHM RATE', 'Pending MBMC Finance Sign-off', TRUE, 'SEED'), " +
+                    "('MONTHLY_FACILITY_MEETING', 'Monthly UHC Review Meeting (DEMO)', 'NHM Urban ASHA Routine (Demo)', 'ASHA', 'URBAN', 150.00, 'PER_MONTH', 'Attended monthly UHC review meeting', 'Attendance sheet verified', 1, 'NHM State PIP (Verify Current Order)', '2026-04-01', 'DEMO RATE — Verify against latest Maharashtra PIP/GO', 'Pending MBMC Finance Sign-off', TRUE, 'SEED')",
+                    new MapSqlParameterSource());
+
+            // 7. Sample Inventory Master & Batches
+            Integer bpItem = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_inventory_items (item_code, name, category, unit, reorder_threshold, storage_requirement) " +
+                    "VALUES ('KIT-BP-01', 'Digital BP Monitor (ASHA Kit)', 'ASHA_KIT', 'Units', 5, 'Dry room temperature') RETURNING id",
+                    new MapSqlParameterSource(), Integer.class);
+            Integer orsItem = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_inventory_items (item_code, name, category, unit, reorder_threshold, storage_requirement) " +
+                    "VALUES ('CON-ORS-01', 'ORS Packets (WHO Formula)', 'CONSUMABLE', 'Packets', 100, 'Cool dry storage') RETURNING id",
+                    new MapSqlParameterSource(), Integer.class);
+            Integer rdtItem = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_inventory_items (item_code, name, category, unit, reorder_threshold, storage_requirement) " +
+                    "VALUES ('DIAG-MAL-RDT', 'Malaria/Dengue Rapid Test Kit (Demo)', 'DIAGNOSTIC', 'Kits', 20, '2–30°C protected from light') RETURNING id",
+                    new MapSqlParameterSource(), Integer.class);
+
+            Integer b1 = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_inventory_batches (item_id, facility_id, batch_number, expiry_date, quantity_on_hand) " +
+                    "VALUES (:item, :fac, 'BP-2026-A', '2028-06-30', 14) RETURNING id",
+                    new MapSqlParameterSource("item", bpItem).addValue("fac", navgharId), Integer.class);
+            Integer b2 = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_inventory_batches (item_id, facility_id, batch_number, expiry_date, quantity_on_hand) " +
+                    "VALUES (:item, :fac, 'ORS-26-09', '2027-02-15', 85) RETURNING id",
+                    new MapSqlParameterSource("item", orsItem).addValue("fac", navgharId), Integer.class);
+            Integer b3 = jdbc.queryForObject(
+                    "INSERT INTO clinicqueue.mbmc_inventory_batches (item_id, facility_id, batch_number, expiry_date, quantity_on_hand) " +
+                    "VALUES (:item, :fac, 'RDT-26-04', '2027-01-10', 12) RETURNING id",
+                    new MapSqlParameterSource("item", rdtItem).addValue("fac", navgharId), Integer.class);
+
+            jdbc.update(
+                    "INSERT INTO clinicqueue.mbmc_inventory_ledger (item_id, batch_id, facility_id, tx_type, quantity_delta, reference_no, reason, performed_by, approved_by) VALUES " +
+                    "(:i1, :b1, :fac, 'RECEIPT', 14, 'GRN-DEMO-001', 'Initial baseline stock receipt', 'SEED', 'SEED'), " +
+                    "(:i2, :b2, :fac, 'RECEIPT', 85, 'GRN-DEMO-002', 'Initial baseline stock receipt (below threshold demo)', 'SEED', 'SEED'), " +
+                    "(:i3, :b3, :fac, 'RECEIPT', 12, 'GRN-DEMO-003', 'Initial baseline stock receipt (near-expiry & low-stock demo)', 'SEED', 'SEED')",
+                    new MapSqlParameterSource("i1", bpItem).addValue("b1", b1)
+                            .addValue("i2", orsItem).addValue("b2", b2)
+                            .addValue("i3", rdtItem).addValue("b3", b3)
+                            .addValue("fac", navgharId));
+
+            // 8. Sample Outreach Camp & Vector Surveillance Inspection
+            jdbc.update(
+                    "INSERT INTO clinicqueue.mbmc_outreach_camps (title, programme, facility_id, venue, camp_date, start_time, end_time, target_population, staffing_notes, supplies_notes, mobilized_count, attended_count, services_delivered, referrals_count, status, created_by) VALUES " +
+                    "('Navghar Urban Health & Nutrition Day (UHND Sample)', 'MATERNAL_CHILD', :fac, 'Navghar Municipal School Hall', CURRENT_DATE + 3, '09:30', '13:30', 'Pregnant women & children < 5 yrs', '1 MO, 2 ANMs, 4 ASHAs', 'IFA, Calcium, Pentavalent vaccines, ORS', 42, 0, 0, 0, 'PLANNED', 'SEED')",
+                    new MapSqlParameterSource("fac", navgharId));
+
+            jdbc.update(
+                    "INSERT INTO clinicqueue.mbmc_vector_inspections (facility_id, service_area_id, building_name, households_inspected, containers_checked, larval_finding, fever_cases_found, referral_count, action_taken, inspector_phone, inspection_date, notes) VALUES " +
+                    "(:fac, :area, 'Navghar Nagar - Building A', 24, 62, 'BREEDING_DETECTED', 1, 1, 'Overhead tank & cooler emptied; temephos applied; 1 fever case referred to Navghar UHC', '+919876543210', CURRENT_DATE - 1, 'Synthetic baseline inspection')",
+                    new MapSqlParameterSource("fac", navgharId).addValue("area", areaNavghar));
+
+            // 9. System Settings
+            jdbc.update(
+                    "INSERT INTO clinicqueue.mbmc_system_settings (setting_key, value_json, updated_by) VALUES " +
+                    "('alerts_and_thresholds', '{\"vectorClusterThreshold\": 3, \"vectorWindowDays\": 7, \"overdueEscalationDays\": 3, \"nearExpiryDays\": 60, \"requireGpsForVisitVerification\": false}'::jsonb, 'SEED'), " +
+                    "('programme_governance', '{\"adminLanguage\": \"en\", \"ashaAppLanguages\": [\"en\", \"mr\"], \"dataRetentionDays\": 180, \"externalPortalsMode\": \"CONTROLLED_EXPORTS_ONLY\", \"officialMasterConfirmed\": false}'::jsonb, 'SEED') " +
+                    "ON CONFLICT (setting_key) DO NOTHING",
+                    new MapSqlParameterSource());
+
+            seeded.set(true);
+            log.info("MBMC baseline master data & synthetic demo fixtures initialized.");
+        } catch (Exception e) {
+            log.warn("MBMC seed skipped/partial: {}", e.getMessage());
+        }
+    }
+
+    private Integer insertFacility(String type, String name, String code, Integer orgUnitId,
+                                   String address, String oic, double lat, double lon, String note) {
+        return jdbc.queryForObject(
+                "INSERT INTO clinicqueue.mbmc_facilities (facility_type, name, code, org_unit_id, address, officer_in_charge, latitude, longitude, source_note, created_by) " +
+                "VALUES (:type, :name, :code, :oid, :addr, :oic, :lat, :lon, :note, 'SEED') RETURNING id",
+                new MapSqlParameterSource()
+                        .addValue("type", type)
+                        .addValue("name", name)
+                        .addValue("code", code)
+                        .addValue("oid", orgUnitId)
+                        .addValue("addr", address)
+                        .addValue("oic", oic)
+                        .addValue("lat", lat)
+                        .addValue("lon", lon)
+                        .addValue("note", note),
+                Integer.class);
+    }
+
+    private void insertStaffUser(String username, String fullName, String empCode, String role,
+                                 Integer facilityId, Integer orgUnitId, String passwordHash) {
+        jdbc.update(
+                "INSERT INTO clinicqueue.mbmc_staff_users (username, full_name, employee_code, password_hash, role, facility_id, org_unit_id, is_active, created_by) " +
+                "VALUES (:u, :name, :emp, :hash, :role, :fid, :oid, TRUE, 'SEED') ON CONFLICT (username) DO NOTHING",
+                new MapSqlParameterSource()
+                        .addValue("u", username)
+                        .addValue("name", fullName)
+                        .addValue("emp", empCode)
+                        .addValue("hash", passwordHash)
+                        .addValue("role", role)
+                        .addValue("fid", facilityId)
+                        .addValue("oid", orgUnitId));
+    }
+}

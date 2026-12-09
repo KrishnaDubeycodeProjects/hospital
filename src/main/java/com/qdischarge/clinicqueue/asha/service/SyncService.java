@@ -102,14 +102,15 @@ public class SyncService {
             Integer readyCount = jdbcTemplate.getJdbcTemplate().queryForObject(
                     "SELECT COUNT(*) FROM information_schema.columns " +
                     "WHERE table_schema = 'clinicqueue' AND (" +
-                    "  (table_name = 'family_units' AND column_name IN ('client_uuid', 'flat_unit_number', 'toilet_type', 'water_source', 'ration_card_number')) OR " +
-                    "  (table_name = 'family_members' AND column_name IN ('client_uuid', 'lmp_date', 'is_hrp', 'pregnancy_care')) OR " +
+                    "  (table_name = 'family_units' AND column_name IN ('client_uuid', 'flat_unit_number', 'toilet_type', 'water_source', 'ration_card_number', 'area_name', 'latitude', 'building_latitude')) OR " +
+                    "  (table_name = 'family_members' AND column_name IN ('client_uuid', 'lmp_date', 'is_hrp', 'pregnancy_care', 'delivery_outcome', 'child_vaccinations_json')) OR " +
+                    "  (table_name = 'asha_buildings' AND column_name IN ('client_uuid', 'latitude')) OR " +
                     "  (table_name = 'follow_up_tasks' AND column_name = 'family_member_id' AND is_nullable = 'YES') OR " +
-                    "  (table_name = 'visit_logs' AND column_name = 'offline_id') OR " +
+                    "  (table_name = 'visit_logs' AND column_name = 'distance_meters') OR " +
                     "  (table_name = 'worker_attendance' AND column_name = 'attendance_date')" +
                     ")",
                     Integer.class);
-            if (readyCount != null && readyCount >= 12) {
+            if (readyCount != null && readyCount >= 19) {
                 syncSchemaReady.set(true);
                 return;
             }
@@ -174,7 +175,40 @@ public class SyncService {
                 "id SERIAL PRIMARY KEY, asha_worker_phone VARCHAR(20) NOT NULL, attendance_date DATE NOT NULL, " +
                 "status VARCHAR(20) NOT NULL DEFAULT 'PRESENT', source VARCHAR(10) NOT NULL DEFAULT 'AUTO', " +
                 "marked_by VARCHAR(50), marked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, note TEXT, " +
-                "UNIQUE (asha_worker_phone, attendance_date))"
+                "UNIQUE (asha_worker_phone, attendance_date))",
+            "CREATE TABLE IF NOT EXISTS clinicqueue.asha_buildings (" +
+                "id SERIAL PRIMARY KEY, client_uuid VARCHAR(64) NOT NULL UNIQUE, asha_worker_phone VARCHAR(50) NOT NULL, " +
+                "area_name VARCHAR(180) NOT NULL, cluster_type VARCHAR(30) NOT NULL DEFAULT 'BUILDING', " +
+                "cluster_name VARCHAR(180) NOT NULL, building_name VARCHAR(160) NOT NULL, wing VARCHAR(50), " +
+                "latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL, location_accuracy DOUBLE PRECISION, " +
+                "location_captured_at TIMESTAMP, location_provider VARCHAR(40), location_mocked BOOLEAN DEFAULT FALSE, " +
+                "is_deleted BOOLEAN DEFAULT FALSE, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE INDEX IF NOT EXISTS idx_ab_asha ON clinicqueue.asha_buildings (asha_worker_phone)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS area_name VARCHAR(180)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS cluster_type VARCHAR(30)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS cluster_name VARCHAR(180)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_id VARCHAR(64)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS location_accuracy DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS location_captured_at TIMESTAMP",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS location_provider VARCHAR(40)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS location_mocked BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_latitude DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_longitude DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_location_accuracy DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_location_captured_at TIMESTAMP",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_location_provider VARCHAR(40)",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS pregnancy_registration_date DATE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS delivery_date DATE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS delivery_outcome VARCHAR(40)",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS hrp_recorded_by VARCHAR(100)",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS child_vaccinations_json JSONB DEFAULT '{}'::jsonb",
+            "ALTER TABLE clinicqueue.visit_logs ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.visit_logs ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.visit_logs ADD COLUMN IF NOT EXISTS location_accuracy DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.visit_logs ADD COLUMN IF NOT EXISTS distance_meters DOUBLE PRECISION",
+            "ALTER TABLE clinicqueue.visit_logs ADD COLUMN IF NOT EXISTS location_mocked BOOLEAN DEFAULT FALSE"
         };
         boolean allOk = true;
         for (String statement : ddl) {
@@ -221,6 +255,75 @@ public class SyncService {
     private static String isoDate(Object o) {
         LocalDate d = ClinicalValueNormalizer.parseDate(o);
         return d != null ? d.toString() : null;
+    }
+
+    private static Double dbl(Object o) {
+        if (o instanceof Number n) {
+            double v = n.doubleValue();
+            return Double.isFinite(v) ? v : null;
+        }
+        String s = str(o);
+        if (s == null) return null;
+        try {
+            double v = Double.parseDouble(s);
+            return Double.isFinite(v) ? v : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Geodesic distance in metres between two WGS84 coordinates (Haversine). */
+    public static double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
+        final double R = 6371000.0;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return R * c;
+    }
+
+    private static final double MAX_FAMILY_EDIT_RADIUS_METERS = 50.0;
+    private static final double MAX_ALLOWED_ACCURACY_METERS = 100.0;
+
+    /**
+     * Enforces the mandatory 50-metre radius rule server-side when a family record already has
+     * recorded GPS coordinates. Returns null when valid (or when the family has no saved GPS yet),
+     * or a rejection reason code when missing/out-of-range/poor-accuracy.
+     */
+    @SuppressWarnings("unchecked")
+    private String validateFamilyLocationEvidence(Integer familyId, Map<String, Object> rec) {
+        if (familyId == null) return null;
+        List<Map<String, Object>> rows;
+        try {
+            rows = jdbcTemplate.queryForList(
+                    "SELECT latitude, longitude FROM clinicqueue.family_units WHERE id = :id",
+                    new MapSqlParameterSource("id", familyId));
+        } catch (Exception e) {
+            return null;
+        }
+        if (rows.isEmpty()) return null;
+        Double savedLat = dbl(rows.get(0).get("latitude"));
+        Double savedLon = dbl(rows.get(0).get("longitude"));
+        if (savedLat == null || savedLon == null) return null;
+
+        Object rawEv = rec.get("locationEvidence");
+        Map<String, Object> ev = rawEv instanceof Map<?, ?> m ? (Map<String, Object>) m : rec;
+        Double evLat = dbl(ev.get("latitude"));
+        Double evLon = dbl(ev.get("longitude"));
+        Double evAcc = dbl(ev.get("accuracy"));
+        if (evLat == null || evLon == null) {
+            return "LOCATION_EVIDENCE_MISSING";
+        }
+        if (evAcc != null && evAcc > MAX_ALLOWED_ACCURACY_METERS) {
+            return "LOCATION_ACCURACY_POOR";
+        }
+        double dist = haversineMeters(savedLat, savedLon, evLat, evLon);
+        if (dist > MAX_FAMILY_EDIT_RADIUS_METERS) {
+            return "LOCATION_OUT_OF_RANGE";
+        }
+        return null;
     }
 
     private static String rawPhoneOf(String ashaPhone) {
@@ -373,6 +476,8 @@ public class SyncService {
         String rawPhone = rawPhoneOf(ashaPhone);
         List<SyncRecordResult> results = new ArrayList<>();
 
+        for (Map<String, Object> rec : nz(request.getBuildings()))
+            results.add(guarded("BUILDING", rec, () -> upsertBuilding(rec, ashaPhone)));
         for (Map<String, Object> rec : nz(request.getFamilies()))
             results.add(guarded("FAMILY", rec, () -> upsertFamily(rec, ashaPhone, rawPhone)));
         for (Map<String, Object> rec : nz(request.getMembers()))
@@ -433,6 +538,50 @@ public class SyncService {
             log.error("Sync {} {} failed", entity, clientUuid, e);
             return SyncRecordResult.rejected(outboxId, clientUuid, entity, "SERVER_ERROR", true);
         }
+    }
+
+    private SyncRecordResult upsertBuilding(Map<String, Object> rec, String ashaPhone) {
+        String outboxId = str(rec.get("outboxId"));
+        String uuid = str(rec.get("clientUuid"));
+        if (uuid == null) return SyncRecordResult.rejected(outboxId, null, "BUILDING", "MISSING_ID", false);
+        String areaName = truncate(firstNonNull(str(rec.get("areaName")), str(rec.get("villageName"))), 180);
+        String clusterType = truncate(firstNonNull(str(rec.get("clusterType")), "BUILDING"), 30);
+        String clusterName = truncate(firstNonNull(str(rec.get("clusterName")), str(rec.get("buildingName"))), 180);
+        String buildingName = truncate(firstNonNull(str(rec.get("buildingName")), clusterName), 160);
+        String wing = truncate(str(rec.get("wing")), 50);
+        Double lat = dbl(rec.get("latitude"));
+        Double lon = dbl(rec.get("longitude"));
+        Double acc = dbl(rec.get("locationAccuracy"));
+        String provider = truncate(str(rec.get("locationProvider")), 40);
+        Boolean mocked = ClinicalValueNormalizer.affirmative(rec.get("locationMocked"));
+        Instant capInst = parseInstant(rec.get("locationCapturedAt"));
+        Timestamp capTs = capInst != null ? Timestamp.from(capInst) : Timestamp.from(Instant.now());
+        if (areaName == null || buildingName == null) {
+            return SyncRecordResult.rejected(outboxId, uuid, "BUILDING", "INVALID_DATA", false);
+        }
+        if (lat == null || lon == null) {
+            return SyncRecordResult.rejected(outboxId, uuid, "BUILDING", "LOCATION_EVIDENCE_MISSING", false);
+        }
+        List<Integer> saved = ids(
+                "INSERT INTO clinicqueue.asha_buildings (client_uuid, asha_worker_phone, area_name, cluster_type, cluster_name, " +
+                "building_name, wing, latitude, longitude, location_accuracy, location_captured_at, location_provider, location_mocked, is_deleted, created_at, updated_at) " +
+                "VALUES (:uuid, :ashaPhone, :area, :ctype, :cname, :bldg, :wing, :lat, :lon, :acc, :capTs, :prov, COALESCE(:mocked, FALSE), FALSE, NOW(), NOW()) " +
+                "ON CONFLICT (client_uuid) DO UPDATE SET area_name = EXCLUDED.area_name, cluster_type = EXCLUDED.cluster_type, " +
+                "cluster_name = EXCLUDED.cluster_name, building_name = EXCLUDED.building_name, wing = EXCLUDED.wing, " +
+                "latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, location_accuracy = EXCLUDED.location_accuracy, " +
+                "location_captured_at = EXCLUDED.location_captured_at, location_provider = EXCLUDED.location_provider, " +
+                "location_mocked = EXCLUDED.location_mocked, updated_at = NOW() " +
+                "WHERE clinicqueue.asha_buildings.asha_worker_phone = EXCLUDED.asha_worker_phone RETURNING id",
+                new MapSqlParameterSource("uuid", uuid).addValue("ashaPhone", ashaPhone)
+                        .addValue("area", areaName).addValue("ctype", clusterType)
+                        .addValue("cname", clusterName != null ? clusterName : buildingName)
+                        .addValue("bldg", buildingName).addValue("wing", wing)
+                        .addValue("lat", lat).addValue("lon", lon).addValue("acc", acc)
+                        .addValue("capTs", capTs).addValue("prov", provider).addValue("mocked", mocked));
+        if (saved.isEmpty()) {
+            return SyncRecordResult.rejected(outboxId, uuid, "BUILDING", "OWNED_BY_OTHER_WORKER", false);
+        }
+        return SyncRecordResult.accepted(outboxId, uuid, "BUILDING", saved.get(0), null);
     }
 
     private String updateExistingFamily(
@@ -535,13 +684,53 @@ public class SyncService {
 
         Integer existing = (uuid != null || seq != null) ? resolveFamilyId(uuid, seq, ashaPhone, rawPhone) : null;
 
+        String areaName = truncate(str(rec.get("areaName")), 180);
+        String clusterType = truncate(str(rec.get("clusterType")), 30);
+        String clusterName = truncate(str(rec.get("clusterName")), 180);
+        String buildingId = truncate(str(rec.get("buildingId")), 64);
+        Double famLat = dbl(rec.get("latitude"));
+        Double famLon = dbl(rec.get("longitude"));
+        Double famAcc = dbl(rec.get("locationAccuracy"));
+        Instant famCap = parseInstant(rec.get("locationCapturedAt"));
+        String famProv = truncate(str(rec.get("locationProvider")), 40);
+        Boolean famMocked = ClinicalValueNormalizer.affirmative(rec.get("locationMocked"));
+        Double bldgLat = dbl(rec.get("buildingLatitude"));
+        Double bldgLon = dbl(rec.get("buildingLongitude"));
+        Double bldgAcc = dbl(rec.get("buildingLocationAccuracy"));
+        Instant bldgCap = parseInstant(rec.get("buildingLocationCapturedAt"));
+        String bldgProv = truncate(str(rec.get("buildingLocationProvider")), 40);
+
         if (existing != null) {
+            String locErr = validateFamilyLocationEvidence(existing, rec);
+            if (locErr != null) {
+                return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", locErr, false);
+            }
             String reason = updateExistingFamily(existing, headName, village, house,
                     hasBuildingName, buildingName, hasWing, wing, hasFloor, floor,
                     hasFlatUnitNumber, flatUnitNumber,
                     hasToiletType, toiletType, hasWaterSource, waterSource, bplCard,
                     hasRationCardType, rationCardType, hasRationCardNumber, rationCardNumber,
                     seq, interval, nextVisit, phone);
+            jdbcTemplate.update(
+                    "UPDATE clinicqueue.family_units SET " +
+                    "area_name = COALESCE(:areaName, area_name), cluster_type = COALESCE(:clusterType, cluster_type), " +
+                    "cluster_name = COALESCE(:clusterName, cluster_name), building_id = COALESCE(:buildingId, building_id), " +
+                    "latitude = COALESCE(latitude, :famLat), longitude = COALESCE(longitude, :famLon), " +
+                    "location_accuracy = COALESCE(location_accuracy, :famAcc), " +
+                    "location_captured_at = COALESCE(location_captured_at, :famCap), " +
+                    "location_provider = COALESCE(location_provider, :famProv), " +
+                    "building_latitude = COALESCE(building_latitude, :bldgLat), building_longitude = COALESCE(building_longitude, :bldgLon), " +
+                    "building_location_accuracy = COALESCE(building_location_accuracy, :bldgAcc), " +
+                    "building_location_captured_at = COALESCE(building_location_captured_at, :bldgCap), " +
+                    "building_location_provider = COALESCE(building_location_provider, :bldgProv) " +
+                    "WHERE id = :id",
+                    new MapSqlParameterSource("id", existing)
+                            .addValue("areaName", areaName).addValue("clusterType", clusterType)
+                            .addValue("clusterName", clusterName).addValue("buildingId", buildingId)
+                            .addValue("famLat", famLat).addValue("famLon", famLon).addValue("famAcc", famAcc)
+                            .addValue("famCap", famCap != null ? Timestamp.from(famCap) : null).addValue("famProv", famProv)
+                            .addValue("bldgLat", bldgLat).addValue("bldgLon", bldgLon).addValue("bldgAcc", bldgAcc)
+                            .addValue("bldgCap", bldgCap != null ? Timestamp.from(bldgCap) : null).addValue("bldgProv", bldgProv));
             return SyncRecordResult.accepted(outboxId, uuid, "FAMILY", existing, reason);
         }
 
@@ -552,9 +741,13 @@ public class SyncService {
             Integer id = jdbcTemplate.queryForObject(
                     "INSERT INTO clinicqueue.family_units (primary_phone, head_name, village_name, house_number, " +
                     "building_name, wing, floor, flat_unit_number, toilet_type, water_source, bpl_card, ration_card_type, ration_card_number, " +
+                    "area_name, cluster_type, cluster_name, building_id, latitude, longitude, location_accuracy, location_captured_at, location_provider, location_mocked, " +
+                    "building_latitude, building_longitude, building_location_accuracy, building_location_captured_at, building_location_provider, " +
                     "sequential_number, visit_interval_days, next_visit_date, asha_worker_phone, client_uuid, is_deleted, created_at, updated_at) " +
                     "VALUES (:phone, :headName, :village, :house, :buildingName, :wing, :floor, :flatUnitNumber, " +
                     ":toiletType, :waterSource, CAST(:bplCard AS boolean), :rationCardType, :rationCardNumber, " +
+                    ":areaName, :clusterType, :clusterName, :buildingId, :famLat, :famLon, :famAcc, :famCap, :famProv, COALESCE(:famMocked, FALSE), " +
+                    ":bldgLat, :bldgLon, :bldgAcc, :bldgCap, :bldgProv, " +
                     ":seq, :interval, CAST(:nextVisit AS date), :ashaPhone, :uuid, FALSE, NOW(), NOW()) RETURNING id",
                     new MapSqlParameterSource("phone", storedPhone).addValue("headName", headName).addValue("village", village)
                             .addValue("house", house).addValue("buildingName", buildingName).addValue("wing", wing)
@@ -562,6 +755,13 @@ public class SyncService {
                             .addValue("toiletType", toiletType).addValue("waterSource", waterSource)
                             .addValue("bplCard", bplCard).addValue("rationCardType", rationCardType)
                             .addValue("rationCardNumber", rationCardNumber)
+                            .addValue("areaName", areaName).addValue("clusterType", clusterType)
+                            .addValue("clusterName", clusterName).addValue("buildingId", buildingId)
+                            .addValue("famLat", famLat).addValue("famLon", famLon).addValue("famAcc", famAcc)
+                            .addValue("famCap", famCap != null ? Timestamp.from(famCap) : null).addValue("famProv", famProv)
+                            .addValue("famMocked", famMocked)
+                            .addValue("bldgLat", bldgLat).addValue("bldgLon", bldgLon).addValue("bldgAcc", bldgAcc)
+                            .addValue("bldgCap", bldgCap != null ? Timestamp.from(bldgCap) : null).addValue("bldgProv", bldgProv)
                             .addValue("seq", seq).addValue("interval", interval)
                             .addValue("nextVisit", nextVisit).addValue("ashaPhone", ashaPhone).addValue("uuid", uuid),
                     Integer.class);
@@ -605,6 +805,11 @@ public class SyncService {
         Integer famId = resolveFamilyIdWithServer(famRef, strictInt(rec.get("familyServerId")), strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone);
         if (famId == null) return SyncRecordResult.rejected(outboxId, uuid, "MEMBER", "FAMILY_NOT_FOUND", true);
 
+        String locErr = validateFamilyLocationEvidence(famId, rec);
+        if (locErr != null) {
+            return SyncRecordResult.rejected(outboxId, uuid, "MEMBER", locErr, false);
+        }
+
         String name = truncate(str(rec.get("name")), 100);
         String relationship = truncate(str(rec.get("relationship")), 50);
         if (name == null) return SyncRecordResult.rejected(outboxId, uuid, "MEMBER", "MISSING_NAME", false);
@@ -614,6 +819,12 @@ public class SyncService {
         if (rec.get("pregnancyCare") instanceof Map<?, ?>) {
             try {
                 pregCareJson = objectMapper.writeValueAsString(rec.get("pregnancyCare"));
+            } catch (Exception ignored) {}
+        }
+        String childVaxJson = null;
+        if (rec.get("childVaccinations") instanceof Map<?, ?>) {
+            try {
+                childVaxJson = objectMapper.writeValueAsString(rec.get("childVaccinations"));
             } catch (Exception ignored) {}
         }
 
@@ -628,8 +839,13 @@ public class SyncService {
                 .addValue("preg", ClinicalValueNormalizer.affirmative(rec.get("isPregnant")))
                 .addValue("edd", isoDate(rec.get("expectedDeliveryDate")))
                 .addValue("lmpDate", isoDate(rec.get("lmpDate")))
+                .addValue("pregRegDate", isoDate(rec.get("pregnancyRegistrationDate")))
+                .addValue("delivDate", isoDate(rec.get("deliveryDate")))
+                .addValue("delivOutcome", truncate(str(rec.get("deliveryOutcome")), 40))
                 .addValue("isHrp", ClinicalValueNormalizer.affirmative(rec.get("isHrp")))
+                .addValue("hrpBy", truncate(str(rec.get("hrpRecordedBy")), 100))
                 .addValue("pregCare", pregCareJson)
+                .addValue("childVax", childVaxJson)
                 .addValue("chronic", ClinicalValueNormalizer.affirmative(rec.get("hasChronicCondition")))
                 .addValue("ctype", truncate(str(rec.get("chronicConditionType")), 100));
 
@@ -640,8 +856,13 @@ public class SyncService {
                     "phone = COALESCE(:phone, phone), is_pregnant = COALESCE(CAST(:preg AS boolean), is_pregnant), " +
                     "expected_delivery_date = COALESCE(CAST(:edd AS date), expected_delivery_date), " +
                     "lmp_date = COALESCE(CAST(:lmpDate AS date), lmp_date), " +
+                    "pregnancy_registration_date = COALESCE(CAST(:pregRegDate AS date), pregnancy_registration_date), " +
+                    "delivery_date = COALESCE(CAST(:delivDate AS date), delivery_date), " +
+                    "delivery_outcome = COALESCE(:delivOutcome, delivery_outcome), " +
                     "is_hrp = COALESCE(CAST(:isHrp AS boolean), is_hrp), " +
+                    "hrp_recorded_by = COALESCE(:hrpBy, hrp_recorded_by), " +
                     "pregnancy_care = COALESCE(CAST(:pregCare AS jsonb), pregnancy_care), " +
+                    "child_vaccinations_json = COALESCE(CAST(:childVax AS jsonb), child_vaccinations_json), " +
                     "has_chronic_condition = COALESCE(CAST(:chronic AS boolean), has_chronic_condition), " +
                     "chronic_condition_type = COALESCE(:ctype, chronic_condition_type), is_deleted = FALSE, updated_at = NOW() WHERE id = :id",
                     p.addValue("id", existing));
@@ -650,9 +871,10 @@ public class SyncService {
 
         Integer id = jdbcTemplate.queryForObject(
                 "INSERT INTO clinicqueue.family_members (family_unit_id, client_uuid, name, dob, age, gender, relationship, phone, " +
-                "is_pregnant, expected_delivery_date, lmp_date, is_hrp, pregnancy_care, has_chronic_condition, chronic_condition_type, is_deleted, created_at, updated_at) " +
+                "is_pregnant, expected_delivery_date, lmp_date, pregnancy_registration_date, delivery_date, delivery_outcome, is_hrp, hrp_recorded_by, pregnancy_care, child_vaccinations_json, has_chronic_condition, chronic_condition_type, is_deleted, created_at, updated_at) " +
                 "VALUES (:fid, :uuid, :name, CAST(:dob AS date), :age, :gender, :rel, :phone, CAST(:preg AS boolean), CAST(:edd AS date), " +
-                "CAST(:lmpDate AS date), COALESCE(CAST(:isHrp AS boolean), FALSE), COALESCE(CAST(:pregCare AS jsonb), '{}'::jsonb), " +
+                "CAST(:lmpDate AS date), CAST(:pregRegDate AS date), CAST(:delivDate AS date), :delivOutcome, COALESCE(CAST(:isHrp AS boolean), FALSE), :hrpBy, " +
+                "COALESCE(CAST(:pregCare AS jsonb), '{}'::jsonb), COALESCE(CAST(:childVax AS jsonb), '{}'::jsonb), " +
                 "CAST(:chronic AS boolean), :ctype, FALSE, NOW(), NOW()) " +
                 "ON CONFLICT (family_unit_id, name, relationship) DO UPDATE SET " +
                 "client_uuid = COALESCE(clinicqueue.family_members.client_uuid, EXCLUDED.client_uuid), " +
@@ -663,8 +885,13 @@ public class SyncService {
                 "is_pregnant = COALESCE(EXCLUDED.is_pregnant, clinicqueue.family_members.is_pregnant), " +
                 "expected_delivery_date = COALESCE(EXCLUDED.expected_delivery_date, clinicqueue.family_members.expected_delivery_date), " +
                 "lmp_date = COALESCE(EXCLUDED.lmp_date, clinicqueue.family_members.lmp_date), " +
+                "pregnancy_registration_date = COALESCE(EXCLUDED.pregnancy_registration_date, clinicqueue.family_members.pregnancy_registration_date), " +
+                "delivery_date = COALESCE(EXCLUDED.delivery_date, clinicqueue.family_members.delivery_date), " +
+                "delivery_outcome = COALESCE(EXCLUDED.delivery_outcome, clinicqueue.family_members.delivery_outcome), " +
                 "is_hrp = COALESCE(EXCLUDED.is_hrp, clinicqueue.family_members.is_hrp), " +
+                "hrp_recorded_by = COALESCE(EXCLUDED.hrp_recorded_by, clinicqueue.family_members.hrp_recorded_by), " +
                 "pregnancy_care = COALESCE(CAST(:pregCare AS jsonb), clinicqueue.family_members.pregnancy_care), " +
+                "child_vaccinations_json = COALESCE(CAST(:childVax AS jsonb), clinicqueue.family_members.child_vaccinations_json), " +
                 "has_chronic_condition = COALESCE(EXCLUDED.has_chronic_condition, clinicqueue.family_members.has_chronic_condition), " +
                 "chronic_condition_type = COALESCE(EXCLUDED.chronic_condition_type, clinicqueue.family_members.chronic_condition_type), " +
                 "is_deleted = FALSE, updated_at = NOW() RETURNING id",
@@ -687,6 +914,11 @@ public class SyncService {
         if (memId == null) return SyncRecordResult.rejected(outboxId, offlineId, "SURVEY", "MEMBER_NOT_FOUND", true);
         Integer memberFamily = familyOfMember(memId);
         if (memberFamily != null) famId = memberFamily;
+
+        String locErr = validateFamilyLocationEvidence(famId, rec);
+        if (locErr != null) {
+            return SyncRecordResult.rejected(outboxId, offlineId, "SURVEY", locErr, false);
+        }
 
         String code = str(rec.get("categoryCode"));
         code = code != null && CATEGORIES.contains(code.toUpperCase()) ? code.toUpperCase() : "GENERAL";
@@ -727,7 +959,24 @@ public class SyncService {
                 "ELSE COALESCE(description || E'\\n', '') || CAST(:note AS text) END " +
                 "WHERE (offline_id = :oid OR (CAST(:serverId AS int) IS NOT NULL AND id = CAST(:serverId AS int))) AND " + PHONE_MATCH + " RETURNING id",
                 scoped(ashaPhone, rawPhone).addValue("status", status).addValue("note", note).addValue("oid", offlineId).addValue("serverId", serverId));
-        if (!updated.isEmpty()) return SyncRecordResult.accepted(outboxId, offlineId, "FOLLOW_UP", updated.get(0), null);
+        if (!updated.isEmpty()) {
+            if ("COMPLETED".equals(status)) {
+                try {
+                    jdbcTemplate.update(
+                            "UPDATE clinicqueue.mbmc_assignments SET status = 'PENDING_VERIFICATION', updated_at = NOW() " +
+                            "WHERE linked_follow_up_task_id = :tid AND status IN ('ASSIGNED', 'ACCEPTED', 'IN_PROGRESS', 'OVERDUE')",
+                            new MapSqlParameterSource("tid", updated.get(0)));
+                    jdbcTemplate.update(
+                            "INSERT INTO clinicqueue.mbmc_review_events (entity_type, entity_id, client_event_id, asha_worker_phone, local_event_time, server_received_time, review_status) " +
+                            "VALUES ('FOLLOW_UP', :eid, :oid, :asha, NOW(), NOW(), 'PENDING_VERIFICATION') " +
+                            "ON CONFLICT (entity_type, entity_id) DO NOTHING",
+                            new MapSqlParameterSource("eid", updated.get(0)).addValue("oid", offlineId).addValue("asha", ashaPhone));
+                } catch (Exception ignored) {
+                    // Safe no-op if MBMC tables are absent or mocked in unit tests.
+                }
+            }
+            return SyncRecordResult.accepted(outboxId, offlineId, "FOLLOW_UP", updated.get(0), null);
+        }
 
         // 2. New task — must bind to a real family member of this ASHA.
         Integer famId = resolveFamilyIdWithServer(firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId"))),
@@ -817,6 +1066,10 @@ public class SyncService {
             if (famId == null) {
                 return SyncRecordResult.rejected(outboxId, offlineId, "VISIT_LOG", "FAMILY_NOT_FOUND", true);
             }
+            String locErr = validateFamilyLocationEvidence(famId, rec);
+            if (locErr != null) {
+                return SyncRecordResult.rejected(outboxId, offlineId, "VISIT_LOG", locErr, false);
+            }
         }
 
         String memRef = firstNonNull(str(rec.get("memberClientUuid")), str(rec.get("familyMemberId")));
@@ -880,6 +1133,16 @@ public class SyncService {
             savedId = ((Number) existing.get(0).get("id")).intValue();
         } else {
             savedId = inserted.get(0);
+            try {
+                jdbcTemplate.update(
+                        "INSERT INTO clinicqueue.mbmc_review_events (entity_type, entity_id, client_event_id, asha_worker_phone, local_event_time, server_received_time, review_status) " +
+                        "VALUES ('VISIT_LOG', :eid, :oid, :asha, :localTs, NOW(), 'PENDING_VERIFICATION') " +
+                        "ON CONFLICT (entity_type, entity_id) DO NOTHING",
+                        new MapSqlParameterSource("eid", savedId).addValue("oid", offlineId)
+                                .addValue("asha", ashaPhone).addValue("localTs", endTs));
+            } catch (Exception ignored) {
+                // Safe no-op if MBMC tables are absent or mocked in unit tests.
+            }
         }
 
         String w10 = ChoReferralService.lastTenDigits(ashaPhone);
@@ -997,6 +1260,33 @@ public class SyncService {
         MapSqlParameterSource params = scoped(ashaPhone, rawPhone)
                 .addValue("since", sinceTime);
 
+        // Active buildings/clusters
+        try {
+            String bldgSql = "SELECT * FROM clinicqueue.asha_buildings WHERE " + PHONE_MATCH + " AND " + NOT_DELETED +
+                    (isDelta ? " AND COALESCE(updated_at, created_at) >= :since" : "");
+            List<Map<String, Object>> buildings = jdbcTemplate.query(bldgSql, params, (rs, rn) -> {
+                Map<String, Object> b = new LinkedHashMap<>();
+                b.put("id", rs.getInt("id"));
+                b.put("clientUuid", rs.getString("client_uuid"));
+                b.put("areaName", rs.getString("area_name"));
+                b.put("clusterType", rs.getString("cluster_type"));
+                b.put("clusterName", rs.getString("cluster_name"));
+                b.put("buildingName", rs.getString("building_name"));
+                b.put("wing", rs.getString("wing"));
+                b.put("latitude", rs.getObject("latitude", Double.class));
+                b.put("longitude", rs.getObject("longitude", Double.class));
+                b.put("locationAccuracy", rs.getObject("location_accuracy", Double.class));
+                Timestamp cap = rs.getTimestamp("location_captured_at");
+                b.put("locationCapturedAt", cap != null ? cap.toInstant().toString() : null);
+                b.put("locationProvider", rs.getString("location_provider"));
+                b.put("locationMocked", rs.getObject("location_mocked", Boolean.class));
+                return b;
+            });
+            response.setBuildings(buildings);
+        } catch (Exception ignored) {
+            response.setBuildings(Collections.emptyList());
+        }
+
         // Active families only
         String familiesSql = "SELECT * FROM clinicqueue.family_units " +
                 "WHERE " + PHONE_MATCH + " AND " + NOT_DELETED +
@@ -1014,6 +1304,25 @@ public class SyncService {
             dto.setWing(rs.getString("wing"));
             dto.setFloor(rs.getString("floor"));
             dto.setFlatUnitNumber(rs.getString("flat_unit_number"));
+            try {
+                dto.setAreaName(rs.getString("area_name"));
+                dto.setClusterType(rs.getString("cluster_type"));
+                dto.setClusterName(rs.getString("cluster_name"));
+                dto.setBuildingId(rs.getString("building_id"));
+                dto.setLatitude(rs.getObject("latitude", Double.class));
+                dto.setLongitude(rs.getObject("longitude", Double.class));
+                dto.setLocationAccuracy(rs.getObject("location_accuracy", Double.class));
+                Timestamp cap = rs.getTimestamp("location_captured_at");
+                if (cap != null) dto.setLocationCapturedAt(cap.toInstant().toString());
+                dto.setLocationProvider(rs.getString("location_provider"));
+                dto.setLocationMocked(rs.getObject("location_mocked", Boolean.class));
+                dto.setBuildingLatitude(rs.getObject("building_latitude", Double.class));
+                dto.setBuildingLongitude(rs.getObject("building_longitude", Double.class));
+                dto.setBuildingLocationAccuracy(rs.getObject("building_location_accuracy", Double.class));
+                Timestamp bcap = rs.getTimestamp("building_location_captured_at");
+                if (bcap != null) dto.setBuildingLocationCapturedAt(bcap.toInstant().toString());
+                dto.setBuildingLocationProvider(rs.getString("building_location_provider"));
+            } catch (Exception ignored) {}
             dto.setToiletType(rs.getString("toilet_type"));
             dto.setWaterSource(rs.getString("water_source"));
             dto.setBplCard(rs.getObject("bpl_card", Boolean.class));
@@ -1043,6 +1352,8 @@ public class SyncService {
             dto.setFamilyClientUuid(rs.getString("family_client_uuid"));
             dto.setName(rs.getString("name"));
             dto.setPhone(rs.getString("phone"));
+            java.sql.Date dob = rs.getDate("dob");
+            if (dob != null) dto.setDob(dob.toLocalDate());
             dto.setAge(rs.getObject("age", Integer.class));
             dto.setGender(rs.getString("gender"));
             dto.setRelationship(rs.getString("relationship"));
@@ -1052,6 +1363,18 @@ public class SyncService {
             java.sql.Date lmp = rs.getDate("lmp_date");
             if (lmp != null) dto.setLmpDate(lmp.toLocalDate());
             dto.setIsHrp(rs.getObject("is_hrp", Boolean.class));
+            try {
+                java.sql.Date pregReg = rs.getDate("pregnancy_registration_date");
+                if (pregReg != null) dto.setPregnancyRegistrationDate(pregReg.toLocalDate());
+                java.sql.Date delivDate = rs.getDate("delivery_date");
+                if (delivDate != null) dto.setDeliveryDate(delivDate.toLocalDate());
+                dto.setDeliveryOutcome(rs.getString("delivery_outcome"));
+                dto.setHrpRecordedBy(rs.getString("hrp_recorded_by"));
+                String vaxRaw = rs.getString("child_vaccinations_json");
+                if (vaxRaw != null && !vaxRaw.isBlank()) {
+                    dto.setChildVaccinations(objectMapper.readValue(vaxRaw, new TypeReference<Map<String, Object>>() {}));
+                }
+            } catch (Exception ignored) {}
             try {
                 String careRaw = rs.getString("pregnancy_care");
                 if (careRaw != null && !careRaw.isBlank()) {

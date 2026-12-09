@@ -23,6 +23,7 @@ export const MAX_UPLOAD_CHUNK_SIZE = 50;
 
 export interface UploadBody {
   contractVersion: 2;
+  buildings: Record<string, any>[];
   families: Record<string, any>[];
   members: Record<string, any>[];
   surveys: Record<string, any>[];
@@ -91,6 +92,8 @@ function normalizeAnswers(answers: Record<string, any> | undefined): Record<stri
 function getCoalesceKey(item: OutboxItem): string | null {
   const p = item.payload || {};
   switch (item.action) {
+    case 'CREATE_BUILDING':
+      return p.id != null ? `building:${p.id}` : null;
     case 'CREATE_FAMILY':
     case 'UPDATE_FAMILY':
       return p.id != null ? `family:${p.id}` : null;
@@ -159,6 +162,8 @@ export function coalesceOutboxItems(pending: OutboxItem[]): {
 
 function dependencyRank(action: OutboxItem['action']): number {
   switch (action) {
+    case 'CREATE_BUILDING':
+      return -1;
     case 'CREATE_FAMILY':
     case 'UPDATE_FAMILY':
       return 0;
@@ -194,6 +199,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
 
   const body: UploadBody = {
     contractVersion: 2,
+    buildings: [],
     families: [],
     members: [],
     surveys: [],
@@ -213,9 +219,31 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
     const base = { outboxId: item.id };
 
     switch (item.action) {
+      case 'CREATE_BUILDING': {
+        const loc = p.location || {};
+        body.buildings.push({
+          ...base,
+          clientUuid: p.id,
+          areaName: p.areaName || '',
+          clusterType: p.clusterType || 'BUILDING',
+          clusterName: p.clusterName || p.buildingName || '',
+          buildingName: p.buildingName || p.clusterName || '',
+          wing: p.wing || null,
+          latitude: loc.latitude ?? p.latitude ?? null,
+          longitude: loc.longitude ?? p.longitude ?? null,
+          locationAccuracy: loc.accuracy ?? p.locationAccuracy ?? null,
+          locationCapturedAt: loc.capturedAt ?? p.locationCapturedAt ?? null,
+          locationProvider: loc.provider ?? p.locationProvider ?? null,
+          locationMocked: loc.mocked ?? p.locationMocked ?? false,
+        });
+        uploadedIds.push(item.id);
+        break;
+      }
       case 'CREATE_FAMILY':
       case 'UPDATE_FAMILY': {
         const days = p.visitIntervalDays || (p.status === '7days' ? 7 : p.status === '15days' ? 15 : p.status === '30days' ? 30 : null);
+        const famLoc = p.location || {};
+        const bldgLoc = p.buildingLocation || {};
         body.families.push({
           ...base,
           clientUuid: p.id,
@@ -228,6 +256,22 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           wing: p.wing ?? '',
           floor: p.floor ?? '',
           flatUnitNumber: p.flatUnitNumber ?? '',
+          areaName: p.areaName ?? p.villageName ?? '',
+          clusterType: p.clusterType ?? 'BUILDING',
+          clusterName: p.clusterName ?? '',
+          buildingId: p.buildingId ?? null,
+          latitude: famLoc.latitude ?? p.latitude ?? null,
+          longitude: famLoc.longitude ?? p.longitude ?? null,
+          locationAccuracy: famLoc.accuracy ?? p.locationAccuracy ?? null,
+          locationCapturedAt: famLoc.capturedAt ?? p.locationCapturedAt ?? null,
+          locationProvider: famLoc.provider ?? p.locationProvider ?? null,
+          locationMocked: famLoc.mocked ?? p.locationMocked ?? false,
+          buildingLatitude: bldgLoc.latitude ?? p.buildingLatitude ?? null,
+          buildingLongitude: bldgLoc.longitude ?? p.buildingLongitude ?? null,
+          buildingLocationAccuracy: bldgLoc.accuracy ?? p.buildingLocationAccuracy ?? null,
+          buildingLocationCapturedAt: bldgLoc.capturedAt ?? p.buildingLocationCapturedAt ?? null,
+          buildingLocationProvider: bldgLoc.provider ?? p.buildingLocationProvider ?? null,
+          ...(p.locationEvidence ? { locationEvidence: p.locationEvidence } : {}),
           toiletType: p.toiletType ?? '',
           waterSource: p.waterSource ?? '',
           rationCardType: p.rationCardType ?? '',
@@ -263,10 +307,16 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           isPregnant: parseAffirmative(p.isPregnant),
           expectedDeliveryDate: toIsoDate(p.expectedDeliveryDate),
           lmpDate: toIsoDate(p.lmpDate),
+          pregnancyRegistrationDate: toIsoDate(p.pregnancyRegistrationDate),
+          deliveryDate: toIsoDate(p.deliveryDate),
+          deliveryOutcome: p.deliveryOutcome || null,
+          hrpRecordedBy: p.hrpRecordedBy || null,
           isHrp: p.isHrp != null ? parseAffirmative(p.isHrp) : null,
           pregnancyCare: p.pregnancyCare || null,
+          childVaccinations: p.childVaccinations || null,
           hasChronicCondition: parseAffirmative(p.hasChronicCondition),
           chronicConditionType: p.chronicConditionType || null,
+          ...(p.locationEvidence ? { locationEvidence: p.locationEvidence } : {}),
         });
         uploadedIds.push(item.id);
         break;
@@ -306,6 +356,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           memberName: member?.name || p.answers?.memberName || null,
           categoryCode: p.categoryCode || 'GENERAL',
           answers: normalizeAnswers(p.answers),
+          ...(p.locationEvidence ? { locationEvidence: p.locationEvidence } : {}),
         });
         uploadedIds.push(item.id);
         break;
@@ -425,6 +476,12 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           outcome: p.outcome || null,
           notes: p.notes || null,
           visitDate: toIsoDate(p.visitDate) || today(),
+          latitude: p.latitude ?? p.locationEvidence?.latitude ?? null,
+          longitude: p.longitude ?? p.locationEvidence?.longitude ?? null,
+          locationAccuracy: p.locationAccuracy ?? p.locationEvidence?.accuracy ?? null,
+          distanceMeters: p.distanceMeters ?? p.locationEvidence?.distanceMeters ?? null,
+          locationMocked: p.locationMocked ?? p.locationEvidence?.mocked ?? false,
+          ...(p.locationEvidence ? { locationEvidence: p.locationEvidence } : {}),
         });
         uploadedIds.push(item.id);
         break;

@@ -404,10 +404,29 @@ export const Field: React.FC<{
   placeholder?: string;
   multiline?: boolean;
   autoFocus?: boolean;
+  secureTextEntry?: boolean;
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  autoCorrect?: boolean;
   right?: React.ReactNode;
   /** Adds a mic: speak to fill. The answer is cleaned for this kind (phone, name, age, bp…). */
   voice?: VoiceKind;
-}> = ({ label, value, onChangeText, keyboardType, error, helper, maxLength, placeholder, multiline, autoFocus, right, voice }) => {
+}> = ({
+  label,
+  value,
+  onChangeText,
+  keyboardType,
+  error,
+  helper,
+  maxLength,
+  placeholder,
+  multiline,
+  autoFocus,
+  secureTextEntry,
+  autoCapitalize,
+  autoCorrect,
+  right,
+  voice,
+}) => {
   const tr = useTr();
   const [vs, setVs] = useState<VoiceState>({ listening: false, partial: null, notUnderstood: false, error: null });
   const [altDismissed, setAltDismissed] = useState(false);
@@ -438,6 +457,9 @@ export const Field: React.FC<{
           placeholderTextColor={color.faint}
           multiline={multiline}
           autoFocus={autoFocus}
+          secureTextEntry={secureTextEntry}
+          autoCapitalize={autoCapitalize}
+          autoCorrect={autoCorrect}
           accessibilityLabel={label}
           style={[styles.input, multiline && styles.inputMultiline]}
         />

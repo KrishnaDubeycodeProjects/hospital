@@ -192,7 +192,7 @@ export const GridScreen: React.FC<GridScreenProps> = ({
         },
         familyUnitId: fam.id,
         primaryPhone: fam.primaryPhone || '',
-        villageName: fam.villageName || tr('Chandpur Village', 'चांदपूर गाव'),
+        villageName: fam.villageName || tr('Mira Road East', 'मीरा रोड पूर्व'),
         buildingName: fam.buildingName,
         wing: fam.wing,
         floor: fam.floor,

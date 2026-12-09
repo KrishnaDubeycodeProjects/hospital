@@ -33,6 +33,12 @@ import {
 } from '../services/formValidation';
 import { validateSurveyInput } from '../services/syncValidation';
 import {
+  FamilyProximityResult,
+  validateProximityToFamily,
+} from '../services/locationService';
+import { LocationGateBanner } from '../components/LocationGateBanner';
+import { SpeakButton } from '../components/SpeakButton';
+import {
   parseClinicalDate,
   formatClinicalDate,
   calculateEdd,
@@ -69,7 +75,12 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
 }) => {
   const { language, ttsEnabled, localeCode } = useLanguage();
   const tr = useTr();
-  const { submitSurvey } = useOfflineData();
+  const { families, submitSurvey } = useOfflineData();
+  const targetFamily = React.useMemo(
+    () => (familyUnitId ? families.find((f) => f.id === familyUnitId) || null : null),
+    [families, familyUnitId]
+  );
+  const [proximity, setProximity] = useState<FamilyProximityResult | null>(null);
 
   const pregnancyQuestions: QuestionDef[] = [
     {
@@ -457,13 +468,26 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
     }
     setIsSaving(true);
     try {
-      await submitSurvey({
-        familyUnitId,
-        familyMemberId,
-        categoryCode: formType === 'OTHER' ? 'GENERAL' : formType,
-        ashaWorkerPhone: getStorageWorkerPhone(),
-        answers: payloadAnswers,
-      });
+      const locCheck = targetFamily
+        ? proximity?.valid
+          ? proximity
+          : await validateProximityToFamily(targetFamily.location)
+        : null;
+      if (locCheck) setProximity(locCheck);
+      if (locCheck && !locCheck.valid) {
+        setSaveError(locCheck.message);
+        return;
+      }
+      await submitSurvey(
+        {
+          familyUnitId,
+          familyMemberId,
+          categoryCode: formType === 'OTHER' ? 'GENERAL' : formType,
+          ashaWorkerPhone: getStorageWorkerPhone(),
+          answers: payloadAnswers,
+        },
+        locCheck?.evidence
+      );
       onComplete();
     } catch (e: any) {
       console.error('Error submitting survey:', e);
@@ -575,6 +599,9 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
       </View>
 
       <Screen footer={footer}>
+        {isLastQuestion && targetFamily ? (
+          <LocationGateBanner family={targetFamily} onStatusChange={setProximity} />
+        ) : null}
         <Text style={styles.question}>{currentQ.title}</Text>
 
         {/* Binary / options */}

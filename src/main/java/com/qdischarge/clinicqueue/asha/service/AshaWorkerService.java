@@ -7,9 +7,12 @@ import com.qdischarge.clinicqueue.asha.dto.FamilyGridDto;
 import com.qdischarge.clinicqueue.asha.dto.MemberDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,19 +24,38 @@ import java.util.Optional;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AshaWorkerService {
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final PasswordEncoder passwordEncoder;
+
+    public AshaWorkerService(NamedParameterJdbcTemplate jdbcTemplate) {
+        this(jdbcTemplate, new BCryptPasswordEncoder());
+    }
+
+    @Autowired
+    public AshaWorkerService(NamedParameterJdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.passwordEncoder = passwordEncoder;
+    }
 
     @Transactional
     public AshaWorkerDto register(AshaWorkerDto body) {
-        String lang = body.getPreferredLanguage() != null && !body.getPreferredLanguage().isBlank() 
-                ? body.getPreferredLanguage().trim().toLowerCase() : "en";
+        String lang = body.getPreferredLanguage() != null && !body.getPreferredLanguage().isBlank()
+                && "mr".equalsIgnoreCase(body.getPreferredLanguage().trim())
+                ? "mr" : "en";
         // Only ASHA / ANM can be registered here; CHOs are provisioned (app.cho-phones / cho_officers).
         String role = "ANM".equalsIgnoreCase(body.getRole() != null ? body.getRole().trim() : "") ? "ANM" : "ASHA";
-        String sql = "INSERT INTO clinicqueue.asha_workers (phone, name, village_name, block_name, district_name, phc_id, anm_phone, preferred_language, role, is_active, created_at, updated_at) " +
-                "VALUES (:phone, :name, :villageName, :blockName, :districtName, :phcId, :anmPhone, :prefLang, :role, true, NOW(), NOW())";
+        String wid = body.getWorkerId() != null && !body.getWorkerId().isBlank()
+                ? body.getWorkerId().trim().toUpperCase(java.util.Locale.ROOT)
+                : null;
+        String rawInitial = body.getInitialPassword();
+        String passwordHash = (rawInitial != null && !rawInitial.isBlank()) ? passwordEncoder.encode(rawInitial.trim()) : null;
+        boolean mustChange = passwordHash != null && (body.getMustChangePassword() == null || body.getMustChangePassword());
+
+        String sql = "INSERT INTO clinicqueue.asha_workers " +
+                "(phone, name, village_name, block_name, district_name, phc_id, anm_phone, preferred_language, role, worker_id, password_hash, must_change_password, is_active, created_at, updated_at) " +
+                "VALUES (:phone, :name, :villageName, :blockName, :districtName, :phcId, :anmPhone, :prefLang, :role, :workerId, :passwordHash, :mustChange, true, NOW(), NOW())";
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("phone", body.getPhone())
                 .addValue("name", body.getName())
@@ -43,11 +65,18 @@ public class AshaWorkerService {
                 .addValue("phcId", body.getPhcId())
                 .addValue("anmPhone", body.getAnmPhone())
                 .addValue("prefLang", lang)
-                .addValue("role", role);
+                .addValue("role", role)
+                .addValue("workerId", wid)
+                .addValue("passwordHash", passwordHash)
+                .addValue("mustChange", mustChange);
 
         jdbcTemplate.update(sql, params);
-        log.info("Registered ASHA worker: {}", body.getPhone());
-        return getByPhone(body.getPhone()).orElseThrow();
+        log.info("Registered ASHA worker: {} ({})", wid != null ? wid : "no-id", body.getPhone());
+        AshaWorkerDto created = getByPhone(body.getPhone()).orElseThrow();
+        if (rawInitial != null && !rawInitial.isBlank()) {
+            created.setInitialPassword(rawInitial.trim());
+        }
+        return created;
     }
 
     /**
@@ -107,18 +136,18 @@ public class AshaWorkerService {
             default -> ("CHO".equals(role) ? "Dr. Health Officer" : "ANM".equals(role) ? "ANM Officer" : "ASHA Worker");
         };
         String village = switch (p10) {
-            case "9876522222" -> "Chandpur PHC / CHC";
-            case "9876522223" -> "Haveli PHC / RH";
-            case "9876543211" -> "Chandpur Subcenter";
-            case "9876543212" -> "Haveli Subcenter";
-            case "9876543210" -> "Rampur Village";
-            case "9876543209" -> "Shivpur Village";
-            case "9876543208" -> "Wagholi Village";
-            case "9876543207" -> "Khed Village";
-            default -> "Sector Village";
+            case "9876522222" -> "Bhayandar East UPHC";
+            case "9876522223" -> "Mira Road East UPHC";
+            case "9876543211" -> "Kanakia Park Sub-Centre";
+            case "9876543212" -> "Kashimira Sub-Centre";
+            case "9876543210" -> "Mira Road East";
+            case "9876543209" -> "Bhayandar East";
+            case "9876543208" -> "Bhayandar West";
+            case "9876543207" -> "Uttan Ward";
+            default -> "Mira Bhayandar Sector";
         };
-        String block = ("9876522223".equals(p10) || "9876543212".equals(p10) || "9876543208".equals(p10) || "9876543207".equals(p10)) ? "Haveli Block" : "Chandpur Block";
-        String district = ("9876522223".equals(p10) || "9876543212".equals(p10) || "9876543208".equals(p10) || "9876543207".equals(p10)) ? "Pune" : "Varanasi";
+        String block = ("9876522223".equals(p10) || "9876543212".equals(p10) || "9876543208".equals(p10) || "9876543207".equals(p10)) ? "Mira-Bhayandar Ward B" : "Mira-Bhayandar Ward A";
+        String district = "Thane";
         String anmPhone = ("9876543208".equals(p10) || "9876543207".equals(p10)) ? "9876543212" : "9876543211";
 
         return AshaWorkerDto.builder()
@@ -390,6 +419,9 @@ public class AshaWorkerService {
     private AshaWorkerDto mapAshaWorker(ResultSet rs) throws SQLException {
         AshaWorkerDto dto = new AshaWorkerDto();
         dto.setId(rs.getInt("id"));
+        try {
+            dto.setWorkerId(rs.getString("worker_id"));
+        } catch (Exception ignored) {}
         dto.setPhone(rs.getString("phone"));
         dto.setName(rs.getString("name"));
         dto.setVillageName(rs.getString("village_name"));
@@ -398,11 +430,15 @@ public class AshaWorkerService {
         dto.setPhcId(rs.getObject("phc_id", Integer.class));
         dto.setAnmPhone(rs.getString("anm_phone"));
         try {
-            dto.setPreferredLanguage(rs.getString("preferred_language"));
+            String pl = rs.getString("preferred_language");
+            dto.setPreferredLanguage("mr".equalsIgnoreCase(pl) ? "mr" : "en");
         } catch (Exception ignored) {}
         try {
             String role = rs.getString("role");
             dto.setRole(role != null ? role.toUpperCase() : "ASHA");
+        } catch (Exception ignored) {}
+        try {
+            dto.setMustChangePassword(rs.getBoolean("must_change_password"));
         } catch (Exception ignored) {}
         dto.setIsActive(rs.getBoolean("is_active"));
         java.sql.Timestamp created = rs.getTimestamp("created_at");

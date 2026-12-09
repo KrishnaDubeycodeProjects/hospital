@@ -210,7 +210,7 @@ export const Dictation = {
     }
     if (current && current.retryingFallback) {
       current.retryingFallback = false;
-      const fallbackLang = current.lang === 'mr-IN' ? 'hi-IN' : 'en-US';
+      const fallbackLang = current.lang === 'mr-IN' ? 'mr-IN' : 'en-US';
       try {
         ExpoSpeechRecognitionModule.start({
           lang: fallbackLang,

@@ -1,51 +1,71 @@
 /**
- * Login — phone + OTP only. Workers are registered by their CHO; the profile loads from the
- * server after verification. Unregistered numbers get AuthContext's NOT_REGISTERED_MESSAGE.
- *
- * Rendered before LanguageProvider mounts, so the en/mr choice is kept locally here and saved
- * to the same storage key the LanguageProvider reads after login.
+ * Login — ASHA Worker ID + Password authentication (English & Marathi only).
+ * Mobile OTP is removed from routine login; supervisor-assisted recovery and forced
+ * first-login password change are supported cleanly.
  */
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Image, Platform, KeyboardAvoidingView, Pressable } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  Image,
+  Platform,
+  KeyboardAvoidingView,
+  Pressable,
+  Modal,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Phone, ShieldCheck, ArrowRight, MessageSquare, RotateCcw, Pencil, AlertTriangle, CircleCheck } from 'lucide-react-native';
+import {
+  UserCheck,
+  Lock,
+  Eye,
+  EyeOff,
+  LogIn,
+  HelpCircle,
+  AlertTriangle,
+  CircleCheck,
+  CheckSquare,
+  Square,
+  X,
+  KeyRound,
+} from 'lucide-react-native';
 import { useAuth } from '../context/AuthContext';
-import { Button, Card, Field, IconBadge, color, radius, space, text } from '../ui';
+import { Button, Card, Field, IconBadge, IconButton, color, radius, space, text } from '../ui';
 
 const LANGUAGE_STORAGE_KEY = '@asha_selected_language';
 
-/** Test accounts with good live data, per role. All use OTP 123456 (test numbers only). */
-const TEST_NUMBERS: { role: 'CHO' | 'ANM' | 'ASHA'; phone: string; name: string }[] = [
-  { role: 'CHO', phone: '9876522222', name: 'Dr. Ananya Verma' },
-  { role: 'CHO', phone: '9820100001', name: 'Dr. Snehal Patil' },
-  { role: 'ANM', phone: '9876543211', name: 'Rekha Sharma' },
-  { role: 'ANM', phone: '9820100011', name: 'Sushma Pawar' },
-  { role: 'ASHA', phone: '9876543210', name: 'Sunita Devi' },
-  { role: 'ASHA', phone: '9876544101', name: 'Geeta Yadav' },
-  { role: 'ASHA', phone: '9876544102', name: 'Pooja Maurya' },
-];
-
 export const LoginScreen: React.FC = () => {
-  const { sendOtp, verifyOtp } = useAuth();
+  const { loginWithWorkerId, requestPasswordReset, rememberedWorkerId } = useAuth();
   const [lang, setLang] = useState<'en' | 'mr'>('en');
   const tr = (en: string, mr: string) => (lang === 'mr' ? mr : en);
 
-  const [phone, setPhone] = useState('');
-  const [otp, setOtp] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [countdown, setCountdown] = useState(0);
-  const [loadingSend, setLoadingSend] = useState(false);
-  const [loadingVerify, setLoadingVerify] = useState(false);
+  const [workerId, setWorkerId] = useState(rememberedWorkerId || '');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberId, setRememberId] = useState(true);
+  const [loadingLogin, setLoadingLogin] = useState(false);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  // Set only for designated test numbers, so testers can see the fixed test code.
-  const [testOtp, setTestOtp] = useState<string | undefined>(undefined);
+
+  // Forgot password modal
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotWorkerId, setForgotWorkerId] = useState('');
+  const [forgotReason, setForgotReason] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotStatus, setForgotStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (rememberedWorkerId && !workerId) {
+      setWorkerId(rememberedWorkerId);
+    }
+  }, [rememberedWorkerId]);
 
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
       .then((v) => {
         if (v === 'mr' || v === 'en') {
           setLang(v);
-        } else if (v === 'hi') {
+        } else {
           setLang('en');
           AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, 'en').catch(() => {});
         }
@@ -53,55 +73,43 @@ export const LoginScreen: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (countdown <= 0) return;
-    const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [countdown]);
-
   const switchLang = (next: 'en' | 'mr') => {
     setLang(next);
     AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, next).catch(() => {});
   };
 
-  const digits = phone.replace(/[^0-9]/g, '');
-
-  const handleSendOtp = async () => {
+  const handleLogin = async () => {
+    if (loadingLogin) return;
     setStatus(null);
-    if (digits.length !== 10) {
-      setStatus({ type: 'error', text: tr('Enter a 10-digit mobile number', '10 अंकी मोबाइल नंबर टाका') });
+    const cleanId = workerId.trim().toUpperCase();
+    if (!cleanId) {
+      setStatus({ type: 'error', text: tr('Enter your ASHA Worker ID.', 'कृपया तुमचा आशा कार्यकर्ता आयडी टाका.') });
       return;
     }
-    setLoadingSend(true);
-    const result = await sendOtp(digits);
-    setLoadingSend(false);
-    if (result.success) {
-      setOtpSent(true);
-      setOtp('');
-      setCountdown(60);
-      setTestOtp(result.testOtp);
-      setStatus({
-        type: 'success',
-        text: result.testOtp
-          ? tr(`Test number — OTP: ${result.testOtp}`, `टेस्ट नंबर — OTP: ${result.testOtp}`)
-          : tr('OTP sent successfully', 'OTP यशस्वीरित्या पाठवला'),
-      });
-    } else {
+    if (!password) {
+      setStatus({ type: 'error', text: tr('Enter your password.', 'कृपया पासवर्ड टाका.') });
+      return;
+    }
+    setLoadingLogin(true);
+    const result = await loginWithWorkerId(cleanId, password, rememberId);
+    setLoadingLogin(false);
+    if (!result.success) {
       setStatus({ type: 'error', text: result.message });
     }
   };
 
-  const handleVerifyOtp = async (code: string = otp) => {
-    if (loadingVerify) return;
-    setStatus(null);
-    if (code.replace(/[^0-9]/g, '').length < 6) {
-      setStatus({ type: 'error', text: tr('Enter the 6-digit OTP', '6 अंकी OTP टाका') });
+  const handleForgotSubmit = async () => {
+    if (forgotLoading) return;
+    setForgotStatus(null);
+    const idToUse = (forgotWorkerId || workerId).trim().toUpperCase();
+    if (!idToUse) {
+      setForgotStatus({ type: 'error', text: tr('Enter your Worker ID.', 'कृपया तुमचा कार्यकर्ता आयडी टाका.') });
       return;
     }
-    setLoadingVerify(true);
-    const result = await verifyOtp(digits, code.trim());
-    setLoadingVerify(false);
-    if (!result.success) setStatus({ type: 'error', text: result.message });
+    setForgotLoading(true);
+    const res = await requestPasswordReset(idToUse, forgotReason);
+    setForgotLoading(false);
+    setForgotStatus({ type: res.success ? 'success' : 'error', text: res.message });
   };
 
   const logoSource =
@@ -112,7 +120,7 @@ export const LoginScreen: React.FC = () => {
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        {/* Language Selection */}
+        {/* Language Selection (English & Marathi only) */}
         <View style={styles.langRow} accessibilityRole="tablist">
           {(['en', 'mr'] as const).map((l) => (
             <Pressable
@@ -129,7 +137,7 @@ export const LoginScreen: React.FC = () => {
           ))}
         </View>
 
-        {/* Brand: clean emblem */}
+        {/* Brand */}
         <View style={styles.brand}>
           <View style={styles.logoSquircle}>
             <Image source={logoSource} style={styles.logo} resizeMode="contain" />
@@ -140,12 +148,18 @@ export const LoginScreen: React.FC = () => {
 
         <Card>
           <View style={styles.cardHead}>
-            <IconBadge icon={otpSent ? MessageSquare : ShieldCheck} tone="accent" />
-            <Text style={text.heading}>{otpSent ? tr('Enter OTP', 'OTP टाका') : tr('Worker Login', 'लॉगिन करा')}</Text>
+            <IconBadge icon={UserCheck} tone="accent" />
+            <View style={styles.flex}>
+              <Text style={text.heading}>{tr('Worker Login', 'कार्यकर्ता लॉगिन')}</Text>
+              <Text style={text.caption}>{tr('Sign in with your assigned Worker ID', 'दिलेल्या कार्यकर्ता आयडीने लॉगिन करा')}</Text>
+            </View>
           </View>
 
           {status ? (
-            <View style={[styles.status, status.type === 'error' ? styles.statusError : styles.statusOk]} accessibilityLiveRegion="polite">
+            <View
+              style={[styles.status, status.type === 'error' ? styles.statusError : styles.statusOk]}
+              accessibilityLiveRegion="polite"
+            >
               {status.type === 'error' ? (
                 <AlertTriangle size={18} color={color.red} strokeWidth={2} />
               ) : (
@@ -157,126 +171,171 @@ export const LoginScreen: React.FC = () => {
             </View>
           ) : null}
 
-          {!otpSent ? (
-            <View style={styles.gap}>
-              <Field
-                label={tr('Mobile Number', 'मोबाइल नंबर')}
-                value={phone}
-                onChangeText={(v) => setPhone(v.replace(/[^0-9]/g, '').slice(0, 10))}
-                keyboardType="number-pad"
-                maxLength={10}
-                placeholder="98765 43210"
-                right={<Phone size={20} color={color.faint} strokeWidth={2} />}
-              />
-              <Button
-                label={tr('Send OTP', 'OTP पाठवा')}
-                icon={ArrowRight}
-                loading={loadingSend}
-                disabled={digits.length !== 10}
-                onPress={handleSendOtp}
-              />
-            </View>
-          ) : (
-            <View style={styles.gap}>
-              <Pressable onPress={() => { setOtpSent(false); setTestOtp(undefined); }} accessibilityRole="button" style={styles.phoneChip}>
-                <Phone size={16} color={color.accent} strokeWidth={2} />
-                <Text style={[text.label, styles.flex]}>+91 {digits}</Text>
-                <Pencil size={16} color={color.muted} strokeWidth={2} />
-              </Pressable>
-              <Field
-                label={tr('6-Digit OTP', '6 अंकी OTP')}
-                value={otp}
-                onChangeText={(v) => {
-                  const next = v.replace(/[^0-9]/g, '').slice(0, 6);
-                  setOtp(next);
-                  if (next.length === 6 && otp.length < 6) handleVerifyOtp(next);
-                }}
-                keyboardType="number-pad"
-                maxLength={6}
-                autoFocus
-                placeholder="• • • • • •"
-              />
-              {testOtp ? (
+          <View style={styles.gap}>
+            <Field
+              label={tr('ASHA Worker ID', 'आशा कार्यकर्ता आयडी')}
+              value={workerId}
+              onChangeText={(v) => {
+                setWorkerId(v.toUpperCase());
+                setStatus(null);
+              }}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              placeholder="ASHA-3210"
+              right={<UserCheck size={20} color={color.faint} strokeWidth={2} />}
+            />
+
+            <Field
+              label={tr('Password', 'पासवर्ड')}
+              value={password}
+              onChangeText={(v) => {
+                setPassword(v);
+                setStatus(null);
+              }}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="••••••••"
+              right={
                 <Pressable
-                  onPress={() => { setOtp(testOtp); handleVerifyOtp(testOtp); }}
+                  onPress={() => setShowPassword((s) => !s)}
                   accessibilityRole="button"
-                  style={styles.testOtpChip}
+                  accessibilityLabel={showPassword ? tr('Hide password', 'पासवर्ड लपवा') : tr('Show password', 'पासवर्ड दाखवा')}
+                  hitSlop={10}
+                  style={styles.eyeBtn}
                 >
-                  <Text style={[text.label, { color: color.greenText, textAlign: 'center' }]}>
-                    {tr(`Test number — OTP ${testOtp} (tap to fill)`, `टेस्ट नंबर — OTP ${testOtp} (भरण्यासाठी टॅप करा)`)}
-                  </Text>
+                  {showPassword ? (
+                    <EyeOff size={20} color={color.muted} strokeWidth={2} />
+                  ) : (
+                    <Eye size={20} color={color.muted} strokeWidth={2} />
+                  )}
                 </Pressable>
-              ) : null}
-              <Button
-                label={tr('Verify & Login', 'पडताळा')}
-                icon={ShieldCheck}
-                loading={loadingVerify}
-                disabled={otp.length < 6}
-                onPress={() => handleVerifyOtp()}
-              />
-              <Button
-                label={
-                  countdown > 0
-                    ? `${tr('Resend', 'पुन्हा पाठवा')} (${countdown}s)`
-                    : tr('Resend OTP', 'OTP पुन्हा पाठवा')
-                }
-                icon={RotateCcw}
-                variant="secondary"
-                disabled={countdown > 0 || loadingSend}
-                loading={loadingSend}
-                onPress={handleSendOtp}
-              />
+              }
+            />
+
+            <View style={styles.optionsRow}>
+              <Pressable
+                onPress={() => setRememberId((r) => !r)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: rememberId }}
+                style={styles.rememberWrap}
+              >
+                {rememberId ? (
+                  <CheckSquare size={20} color={color.accent} strokeWidth={2} />
+                ) : (
+                  <Square size={20} color={color.muted} strokeWidth={2} />
+                )}
+                <Text style={text.body}>{tr('Remember ID', 'आयडी लक्षात ठेवा')}</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  setForgotWorkerId(workerId);
+                  setForgotStatus(null);
+                  setForgotOpen(true);
+                }}
+                accessibilityRole="button"
+                style={styles.forgotLink}
+              >
+                <HelpCircle size={16} color={color.accent} strokeWidth={2} />
+                <Text style={[text.label, { color: color.accent }]}>
+                  {tr('Forgot Password?', 'पासवर्ड विसरलात?')}
+                </Text>
+              </Pressable>
             </View>
-          )}
+
+            <Button
+              label={tr('Login', 'लॉगिन करा')}
+              icon={LogIn}
+              loading={loadingLogin}
+              disabled={!workerId.trim() || !password}
+              onPress={handleLogin}
+            />
+          </View>
         </Card>
 
-        {!otpSent ? (
-          <View style={styles.testBox}>
-            <Text style={[text.label, { marginBottom: space.xs }]}>
-              {tr('Test numbers (OTP: 123456)', 'टेस्ट नंबर (OTP: 123456)')}
-            </Text>
-            {TEST_NUMBERS.map((t) => (
-              <Pressable
-                key={t.phone}
-                onPress={() => { setStatus(null); setPhone(t.phone); }}
-                accessibilityRole="button"
-                style={styles.testRow}
-              >
-                <Text style={[text.body, styles.flex]}>{t.role}: {t.name}</Text>
-                <Text style={[text.label, { color: color.accent }]}>{t.phone}</Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-
         <Text style={styles.footnote}>
-          {tr('Field workers are registered by their CHO', 'नंबर सीएचओ नोंदवतात')}
+          {tr(
+            'Official Worker IDs and passwords are issued by your CHO or administrator.',
+            'अधिकृत कार्यकर्ता आयडी आणि पासवर्ड सीएचओ किंवा प्रशासकांकडून दिले जातात.'
+          )}
         </Text>
       </ScrollView>
+
+      {/* Forgot Password Modal */}
+      <Modal visible={forgotOpen} transparent animationType="slide" onRequestClose={() => setForgotOpen(false)}>
+        <Pressable style={styles.scrim} onPress={() => setForgotOpen(false)} />
+        <View style={styles.sheet}>
+          <View style={styles.sheetHead}>
+            <View style={styles.sheetTitleRow}>
+              <IconBadge icon={KeyRound} tone="accent" size="sm" />
+              <Text style={text.heading}>{tr('Password Recovery', 'पासवर्ड पुनर्प्राप्ती')}</Text>
+            </View>
+            <IconButton icon={X} label={tr('Close', 'बंद करा')} onPress={() => setForgotOpen(false)} />
+          </View>
+          <Text style={[text.body, { color: color.muted, marginBottom: space.md }]}>
+            {tr(
+              'Submit a reset request for your Worker ID. Your CHO or administrator will issue a temporary password that you must change on your next login.',
+              'तुमच्या कार्यकर्ता आयडीसाठी रीसेट विनंती पाठवा. तुमचे सीएचओ किंवा प्रशासक तात्पुरता पासवर्ड देतील, जो तुम्हाला पुढील लॉगिनवेळी बदलावा लागेल.'
+            )}
+          </Text>
+
+          {forgotStatus ? (
+            <View
+              style={[
+                styles.status,
+                forgotStatus.type === 'error' ? styles.statusError : styles.statusOk,
+              ]}
+            >
+              <Text
+                style={[
+                  text.body,
+                  styles.flex,
+                  { color: forgotStatus.type === 'error' ? color.redText : color.greenText },
+                ]}
+              >
+                {forgotStatus.text}
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={styles.gap}>
+            <Field
+              label={tr('ASHA Worker ID', 'आशा कार्यकर्ता आयडी')}
+              value={forgotWorkerId}
+              onChangeText={(v) => setForgotWorkerId(v.toUpperCase())}
+              autoCapitalize="characters"
+              placeholder="ASHA-3210"
+              right={<Lock size={18} color={color.faint} strokeWidth={2} />}
+            />
+            <Field
+              label={tr('Note for supervisor (optional)', 'पर्यवेक्षकांसाठी टीप (ऐच्छिक)')}
+              value={forgotReason}
+              onChangeText={setForgotReason}
+              placeholder={tr('e.g. Forgot password / new phone', 'उदा. पासवर्ड विसरले / नवीन फोन')}
+            />
+            <Button
+              label={tr('Request Reset', 'रीसेट विनंती पाठवा')}
+              icon={KeyRound}
+              loading={forgotLoading}
+              onPress={handleForgotSubmit}
+            />
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
-  testBox: {
-    marginTop: space.lg,
-    padding: space.md,
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: color.faint,
-  },
-  testRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 6 },
-  testOtpChip: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: color.green,
-  },
   flex: { flex: 1 },
-  scroll: { flexGrow: 1, padding: space.lg, gap: space.xl, backgroundColor: color.canvas, justifyContent: 'center' },
+  scroll: {
+    flexGrow: 1,
+    padding: space.lg,
+    gap: space.xl,
+    backgroundColor: color.canvas,
+    justifyContent: 'center',
+  },
   langRow: { flexDirection: 'row', alignSelf: 'flex-end', gap: space.sm },
   langChip: {
     minHeight: 40,
@@ -293,12 +352,7 @@ const styles = StyleSheet.create({
   langText: { fontSize: 14, fontWeight: '700', color: color.muted, lineHeight: 19 },
   langTextActive: { color: color.accentPressed },
   brand: { alignItems: 'center', gap: space.sm },
-  logoSquircle: {
-    width: 96,
-    height: 96,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  logoSquircle: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center' },
   logo: { width: '100%', height: '100%' },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginBottom: space.lg },
   gap: { gap: space.lg },
@@ -313,14 +367,30 @@ const styles = StyleSheet.create({
   },
   statusError: { backgroundColor: color.redSoft, borderColor: color.redLine },
   statusOk: { backgroundColor: color.greenSoft, borderColor: color.greenLine },
-  phoneChip: {
-    minHeight: 48,
+  eyeBtn: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  optionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: space.sm,
-    paddingHorizontal: space.md,
-    borderRadius: radius.control,
-    backgroundColor: color.accentSoft,
   },
+  rememberWrap: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 44 },
+  forgotLink: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   footnote: { ...text.caption, textAlign: 'center' },
+  scrim: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  sheet: {
+    backgroundColor: color.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: space.lg,
+    paddingBottom: space.xxl,
+  },
+  sheetHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: space.sm,
+  },
+  sheetTitleRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, StyleSheet, SafeAreaView, StatusBar, Platform, BackHandler } from 'react-native';
+import { View, Text, StyleSheet, SafeAreaView, StatusBar, Platform, BackHandler, Modal } from 'react-native';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LanguageProvider } from './src/context/LanguageContext';
 import { OfflineDataProvider, useOfflineData } from './src/context/OfflineDataContext';
@@ -7,24 +7,21 @@ import { Header } from './src/components/Header';
 import { FailedSyncBar } from './src/components/FailedSyncBar';
 import { VoicePackBanner } from './src/components/VoicePackBanner';
 import { BottomNav, TabKey, homeTabFor } from './src/components/BottomNav';
-import { AddActionSheet } from './src/components/AddActionSheet';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
-import { color } from './src/ui';
+import { Button, Field, color, useTr } from './src/ui';
 import { FamilyMember } from './src/types/storage';
 import { DictationEventBridge } from './src/voice/dictation';
 import { StartingAnimation } from './src/components/StartingAnimation';
-import { VoiceRecognition, SpeechEngine } from './src/voice/speechEngine';
+import { SpeechEngine } from './src/voice/speechEngine';
 import { runBackGuard } from './src/navigation/backGuard';
-import { BroadcastApi, Broadcast } from './src/api/broadcastApi';
-import { countRemainingAssignedToday } from './src/services/taskDeduplication';
+import { computeMyPriorities } from './src/services/clinicalPriority';
 
-// Auth (phone + OTP only — workers are registered by their CHO)
+// Auth (ASHA Worker ID + Password — workers provisioned by CHO/admin)
 import { LoginScreen } from './src/screens/LoginScreen';
 
 // Tab roots
 import { TodayScreen } from './src/screens/TodayScreen';
 import { FamiliesScreen } from './src/screens/FamiliesScreen';
-import { SyncScreen } from './src/screens/SyncScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { AnmOpenFormsScreen } from './src/screens/AnmOpenFormsScreen';
 import { ChoDashboardScreen } from './src/screens/ChoDashboardScreen';
@@ -40,6 +37,8 @@ import { SyncSuccessScreen } from './src/screens/SyncSuccessScreen';
 import { AnmWorkerDetailScreen, AnmMemberForms } from './src/screens/AnmWorkerDetailScreen';
 import { AnmFormDetailScreen } from './src/screens/AnmFormDetailScreen';
 import { AshaMeetingsScreen } from './src/screens/AshaMeetingsScreen';
+import { NearbyDiscoveryScreen } from './src/screens/NearbyDiscoveryScreen';
+import { VoiceSettingsScreen } from './src/screens/VoiceSettingsScreen';
 
 /** Sub-screens pushed on top of the active tab (per-tab history; back pops). */
 type SubScreen =
@@ -48,6 +47,8 @@ type SubScreen =
   | 'survey'
   | 'followUps'
   | 'meetings'
+  | 'nearby'
+  | 'voiceSettings'
   | 'sendData'
   | 'syncSuccess'
   | 'anmWorkerDetail'
@@ -56,17 +57,19 @@ type SubScreen =
 type SurveyType = 'PREGNANCY' | 'CHILD' | 'OTHER';
 
 const MainAppContent: React.FC = () => {
-  const { user } = useAuth();
-  const { families, members, followUps, visitLogs, pendingSyncCount, failedSyncCount, lastSyncResult } = useOfflineData();
-  const [cachedBroadcasts, setCachedBroadcasts] = useState<Broadcast[]>([]);
+  const { user, mustChangePassword, changePassword } = useAuth();
+  const tr = useTr();
+  const { families, members, followUps, childVaccinations, visitLogs, pendingSyncCount, failedSyncCount } =
+    useOfflineData();
 
-  useEffect(() => {
-    BroadcastApi.cachedInbox().then(setCachedBroadcasts).catch(() => {});
-  }, [lastSyncResult, families.length, visitLogs.length]);
+  const [curTempPwd, setCurTempPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdErr, setPwdErr] = useState<string | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
 
   const [activeTab, setActiveTab] = useState<TabKey>(homeTabFor(user.role));
   const [stack, setStack] = useState<SubScreen[]>([]);
-  const [addOpen, setAddOpen] = useState(false);
   const [familiesIntent, setFamiliesIntent] = useState<{ intent: 'survey' | 'referral' | null; create: boolean }>({
     intent: null,
     create: false,
@@ -96,10 +99,6 @@ const MainAppContent: React.FC = () => {
   // Android hardware back pops the sub-screen stack first.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (addOpen) {
-        setAddOpen(false);
-        return true;
-      }
       // A screen with unsaved work (e.g. a half-filled survey) decides for itself.
       if (runBackGuard()) return true;
       if (stack.length > 0) {
@@ -113,7 +112,7 @@ const MainAppContent: React.FC = () => {
       return false;
     });
     return () => sub.remove();
-  }, [stack, activeTab, addOpen, pop, user.role]);
+  }, [stack, activeTab, pop, user.role]);
 
   const handleTabChange = (tab: TabKey) => {
     setActiveTab(tab);
@@ -137,10 +136,29 @@ const MainAppContent: React.FC = () => {
   const surveyTypeFor = (m: FamilyMember | null): SurveyType =>
     m?.isPregnant ? 'PREGNANCY' : m && (m.isChild || (m.age != null && m.age <= 5)) ? 'CHILD' : 'OTHER';
 
-  const openFromAddSheet = (intent: 'survey' | 'referral' | null, create: boolean) => {
-    setFamiliesIntent({ intent, create });
-    setActiveTab('families');
-    reset();
+  const handleForcedPasswordSave = async () => {
+    setPwdErr(null);
+    if (!curTempPwd.trim() || newPwd.length < 6) {
+      setPwdErr(tr('Enter temporary password and a new password (min 6 characters).', 'तात्पुरता पासवर्ड आणि किमान ६ अक्षरांचा नवीन पासवर्ड लिहा.'));
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdErr(tr('New password and confirmation do not match.', 'नवीन पासवर्ड आणि पुष्टी जुळत नाहीत.'));
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      const res = await changePassword(curTempPwd.trim(), newPwd);
+      if (!res.success) {
+        setPwdErr(res.message || tr('Could not change password.', 'पासवर्ड बदलता आला नाही.'));
+      } else {
+        setCurTempPwd('');
+        setNewPwd('');
+        setConfirmPwd('');
+      }
+    } finally {
+      setPwdSaving(false);
+    }
   };
 
   const renderSubScreen = (screen: SubScreen) => {
@@ -181,7 +199,19 @@ const MainAppContent: React.FC = () => {
       case 'followUps':
         return <FollowUpScreen onBack={pop} />;
       case 'meetings':
-        return <AshaMeetingsScreen onBack={pop} />;
+        return <AshaMeetingsScreen onBack={pop} onOpenSendToAnm={() => push('sendData')} />;
+      case 'nearby':
+        return (
+          <NearbyDiscoveryScreen
+            onBack={pop}
+            onSelectFamily={(houseNo, famName) => {
+              setSelectedHouse({ houseNo, familyName: famName });
+              push('familyDetail');
+            }}
+          />
+        );
+      case 'voiceSettings':
+        return <VoiceSettingsScreen onBack={pop} />;
       case 'sendData':
         return <SendDataScreen onBack={pop} onSuccess={() => push('syncSuccess')} />;
       case 'syncSuccess':
@@ -233,8 +263,8 @@ const MainAppContent: React.FC = () => {
             onSelectMember={openMember}
           />
         );
-      case 'sync':
-        return <SyncScreen onOpenSendToAnm={() => push('sendData')} />;
+      case 'meetings':
+        return <AshaMeetingsScreen onOpenSendToAnm={() => push('sendData')} />;
       case 'anmQueue':
       case 'anmWorkers':
       case 'anmSession':
@@ -254,7 +284,15 @@ const MainAppContent: React.FC = () => {
         return <ChoDashboardScreen view={activeTab === 'choReferrals' ? 'referrals' : 'workers'} />;
       case 'me':
       default:
-        return <ProfileScreen onOpenMeetings={() => push('meetings')} />;
+        return (
+          <ProfileScreen
+            onOpenMeetings={() => {
+              setActiveTab('meetings');
+              reset();
+            }}
+            onOpenVoiceSettings={() => push('voiceSettings')}
+          />
+        );
     }
   };
 
@@ -262,17 +300,17 @@ const MainAppContent: React.FC = () => {
   const isFormFilling = top === 'survey';
   const isSubScreen = stack.length > 0;
 
-  const remainingAssignedTodayCount = countRemainingAssignedToday({
-    families,
-    members,
-    followUps,
-    visitLogs,
-    broadcasts: cachedBroadcasts,
-  });
+  const urgentAndDueCount = React.useMemo(
+    () =>
+      computeMyPriorities({ families, members, followUps, childVaccinations, visitLogs }).filter(
+        (p) => p.priorityLevel === 'Urgent' || p.priorityLevel === 'Due'
+      ).length,
+    [families, members, followUps, childVaccinations, visitLogs]
+  );
 
   const badges: Partial<Record<TabKey, number>> = {
-    today: remainingAssignedTodayCount || undefined,
-    sync: failedSyncCount + pendingSyncCount || undefined,
+    today: urgentAndDueCount || undefined,
+    meetings: failedSyncCount + pendingSyncCount || undefined,
   };
 
   return (
@@ -281,8 +319,8 @@ const MainAppContent: React.FC = () => {
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         {!isSubScreen && <Header />}
         {!isFormFilling && <FailedSyncBar />}
-        {/* Speech-to-text pack for the selected language: ask to download, show progress until ready */}
-        <VoicePackBanner />
+        {/* Voice model banner with live byte/MB/% progress and direct link to Voice Settings */}
+        <VoicePackBanner onOpenVoiceSettings={() => push('voiceSettings')} />
 
         <View style={styles.body}>{top ? renderSubScreen(top) : renderTabRoot()}</View>
 
@@ -291,18 +329,51 @@ const MainAppContent: React.FC = () => {
             role={user.role}
             activeTab={activeTab}
             onTabChange={handleTabChange}
-            onAddPress={() => setAddOpen(true)}
+            onNearbyPress={() => push('nearby')}
             badges={badges}
           />
         )}
 
-        <AddActionSheet
-          visible={addOpen}
-          onClose={() => setAddOpen(false)}
-          onNewFamily={() => openFromAddSheet(null, true)}
-          onStartSurvey={() => openFromAddSheet('survey', false)}
-          onReferral={() => openFromAddSheet('referral', false)}
-        />
+        {/* Forced password update on next login when a temporary password was issued */}
+        <Modal visible={Boolean(mustChangePassword)} transparent animationType="fade">
+          <View style={styles.tempModalOverlay}>
+            <View style={styles.tempModalCard}>
+              <Text style={styles.tempModalTitle}>
+                {tr('Update Temporary Password', 'तात्पुरता पासवर्ड बदला')}
+              </Text>
+              <Text style={styles.tempModalSub}>
+                {tr(
+                  'Your account was reset with a temporary password. Please set your new personal password to continue.',
+                  'तुमच्या खात्यासाठी तात्पुरता पासवर्ड सेट केला आहे. पुढे जाण्यासाठी कृपया तुमचा नवीन पासवर्ड सेट करा.'
+                )}
+              </Text>
+              <Field
+                label={tr('Temporary Password', 'तात्पुरता पासवर्ड')}
+                value={curTempPwd}
+                onChangeText={setCurTempPwd}
+                secureTextEntry
+              />
+              <Field
+                label={tr('New Password (min 6 chars)', 'नवीन पासवर्ड (किमान ६ अक्षरे)')}
+                value={newPwd}
+                onChangeText={setNewPwd}
+                secureTextEntry
+              />
+              <Field
+                label={tr('Confirm New Password', 'नवीन पासवर्डची पुष्टी करा')}
+                value={confirmPwd}
+                onChangeText={setConfirmPwd}
+                secureTextEntry
+              />
+              {pwdErr ? <Text style={styles.tempModalErr}>{pwdErr}</Text> : null}
+              <Button
+                label={tr('Save New Password', 'नवीन पासवर्ड जतन करा')}
+                loading={pwdSaving}
+                onPress={handleForcedPasswordSave}
+              />
+            </View>
+          </View>
+        </Modal>
 
         {/* Routes native speech events to whichever mic is listening (no popup). */}
         <DictationEventBridge />
@@ -397,5 +468,32 @@ const styles = StyleSheet.create({
   body: {
     flex: 1,
     backgroundColor: color.canvas,
+  },
+  tempModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.65)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  tempModalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 20,
+    gap: 12,
+  },
+  tempModalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: color.ink,
+  },
+  tempModalSub: {
+    fontSize: 13,
+    color: color.muted,
+    lineHeight: 19,
+  },
+  tempModalErr: {
+    fontSize: 13,
+    color: color.redText,
+    fontWeight: '600',
   },
 });

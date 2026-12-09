@@ -21,15 +21,21 @@ import {
   UserRound,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
+  KeyRound,
+  CloudOff,
 } from 'lucide-react-native';
 import { useAuth } from '../context/AuthContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { useLanguage } from '../context/LanguageContext';
 import { NhmCoursesCard } from '../components/NhmCoursesCard';
-import { Screen, Card, ListRow, SectionTitle, Button, StatusPill, Segmented, color, space, text, useTr } from '../ui';
+import { Screen, Card, ListRow, SectionTitle, Button, StatusPill, Segmented, Field, Sheet, color, space, text, useTr } from '../ui';
 
-export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpenMeetings }) => {
-  const { user, logout } = useAuth();
+export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void; onOpenVoiceSettings?: () => void }> = ({
+  onOpenMeetings,
+  onOpenVoiceSettings,
+}) => {
+  const { user, isOfflineSession, mustChangePassword, changePassword, logout } = useAuth();
   const { families } = useOfflineData();
   // ASHA: live count of her registered households on this device (includes families added since
   // login and everything merged from the server); other cadres use the server-reported figure.
@@ -38,6 +44,11 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
   const tr = useTr();
   const [coursesOpen, setCoursesOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [pwdOpen, setPwdOpen] = useState(false);
+  const [curPwd, setCurPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [pwdMsg, setPwdMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
 
   // Squircle logo animations (preserved)
   const zoomScale = useRef(new Animated.Value(0.3)).current;
@@ -101,6 +112,14 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
           {user.name || '—'}
         </Text>
         <StatusPill tone="accent" icon={ShieldCheck} label={cadre} />
+        {user.workerId ? (
+          <Text style={[text.caption, styles.center]}>
+            {tr('Worker ID', 'कार्यकर्ता आयडी')}: {user.workerId}
+          </Text>
+        ) : null}
+        {isOfflineSession ? (
+          <StatusPill tone="amber" icon={CloudOff} label={tr('Offline session', 'ऑफलाइन सत्र')} />
+        ) : null}
       </Card>
 
       {/* Server-assigned details (read-only) */}
@@ -150,6 +169,28 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
             />
           }
         />
+        {onOpenVoiceSettings ? (
+          <ListRow
+            icon={Volume2}
+            title={tr('Voice Models & Speech Settings', 'आवाज मॉडेल्स व भाषण सेटिंग्ज')}
+            subtitle={tr('English & Marathi offline packs, sample & speed', 'इंग्रजी व मराठी ऑफलाइन पॅक, नमुना व वेग')}
+            onPress={onOpenVoiceSettings}
+            right={<ChevronRight size={20} color={color.faint} strokeWidth={2} />}
+          />
+        ) : null}
+        <ListRow
+          icon={KeyRound}
+          tone={mustChangePassword ? 'amber' : 'neutral'}
+          title={tr('Change Password', 'पासवर्ड बदला')}
+          subtitle={mustChangePassword ? tr('Temporary password active — please update', 'तात्पुरता पासवर्ड आहे — कृपया बदला') : undefined}
+          onPress={() => {
+            setPwdMsg(null);
+            setCurPwd('');
+            setNewPwd('');
+            setPwdOpen(true);
+          }}
+          right={<ChevronRight size={20} color={color.faint} strokeWidth={2} />}
+        />
         {user.role === 'ASHA' && onOpenMeetings ? (
           <ListRow icon={Users} title={tr('Meetings', 'बैठका')} subtitle={tr('Gram Sabha, VHSNC', 'ग्रामसभा, VHSNC')} onPress={onOpenMeetings} />
         ) : null}
@@ -179,6 +220,50 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void }> = ({ onOpe
       ) : (
         <Button label={tr('Log out', 'लॉगआउट')} icon={LogOut} variant="secondary" onPress={() => setConfirmLogout(true)} />
       )}
+
+      <Sheet
+        visible={pwdOpen}
+        onClose={() => setPwdOpen(false)}
+        title={tr('Change Password', 'पासवर्ड बदला')}
+        closeLabel={tr('Close', 'बंद करा')}
+      >
+        <View style={styles.list}>
+          {pwdMsg ? (
+            <Card tone={pwdMsg.ok ? 'green' : 'red'}>
+              <Text style={[text.body, { color: pwdMsg.ok ? color.greenText : color.redText }]}>{pwdMsg.text}</Text>
+            </Card>
+          ) : null}
+          <Field
+            label={tr('Current Password', 'सध्याचा पासवर्ड')}
+            value={curPwd}
+            onChangeText={setCurPwd}
+            secureTextEntry
+            autoCapitalize="none"
+          />
+          <Field
+            label={tr('New Password (min 8 chars)', 'नवीन पासवर्ड (किमान ८ अक्षरे)')}
+            value={newPwd}
+            onChangeText={setNewPwd}
+            secureTextEntry
+            autoCapitalize="none"
+          />
+          <Button
+            label={tr('Update Password', 'पासवर्ड अपडेट करा')}
+            icon={KeyRound}
+            loading={pwdSaving}
+            onPress={async () => {
+              setPwdSaving(true);
+              const res = await changePassword(curPwd, newPwd);
+              setPwdSaving(false);
+              setPwdMsg({ ok: res.success, text: res.message });
+              if (res.success) {
+                setCurPwd('');
+                setNewPwd('');
+              }
+            }}
+          />
+        </View>
+      </Sheet>
     </Screen>
   );
 };

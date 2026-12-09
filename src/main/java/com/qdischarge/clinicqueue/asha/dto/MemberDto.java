@@ -34,8 +34,13 @@ public class MemberDto {
     private Boolean isPregnant;
     private LocalDate expectedDeliveryDate;
     private LocalDate lmpDate;
+    private LocalDate pregnancyRegistrationDate;
+    private LocalDate deliveryDate;
+    private String deliveryOutcome;
     private Boolean isHrp;
+    private String hrpRecordedBy;
     private Map<String, Object> pregnancyCare;
+    private Map<String, Object> childVaccinations;
     private Boolean hasChronicCondition;
     private String chronicConditionType;
     private LocalDateTime lastSurveyDate;

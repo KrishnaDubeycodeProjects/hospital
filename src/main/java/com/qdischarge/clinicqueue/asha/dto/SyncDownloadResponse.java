@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Delta download response — everything that changed since a given timestamp.
@@ -16,6 +17,7 @@ import java.util.List;
 @AllArgsConstructor
 public class SyncDownloadResponse {
 
+    private List<Map<String, Object>> buildings;
     private List<FamilyDetailDto> families;
     private List<MemberDto> members;
     private List<SurveyTemplateDto> templates;

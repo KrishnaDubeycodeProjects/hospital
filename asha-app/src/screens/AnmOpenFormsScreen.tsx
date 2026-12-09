@@ -29,6 +29,7 @@ import { scanQrFromImageFile } from '../utils/qrScannerHelper';
 import { SyncApi, AnmAshaWorker } from '../api/syncApi';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { RealQrCode } from '../components/RealQrCode';
+import { MetricStrip, MiniColumnChart } from '../components/VisualCharts';
 import { AnmSessionFolder } from '../types/storage';
 import {
   Screen,
@@ -208,14 +209,32 @@ export const AnmOpenFormsScreen: React.FC<AnmOpenFormsScreenProps> = ({ onSelect
     return (
       <Screen>
         <BroadcastInbox />
-        <Card>
-          <View style={styles.statsRow}>
-            <Stat value={totalForms} label={tr('Forms pending', 'प्रलंबित फॉर्म')} tone="amber" />
-            <View style={styles.vr} />
-            <Stat value={queue.length} label={tr('From ASHA', 'आशांकडून')} tone="neutral" />
-          </View>
-        </Card>
-        <SectionTitle label={tr('For review', 'पडताळणीसाठी')} count={queue.length} />
+        <MetricStrip
+          items={[
+            { key: 'forms', value: totalForms, label: tr('Pending', 'प्रलंबित'), icon: ClipboardList, tone: totalForms > 0 ? 'amber' : 'green' },
+            { key: 'ashas', value: queue.length, label: tr('ASHAs', 'आशा'), icon: Users, tone: 'accent' },
+            { key: 'sess', value: anmSessions.length, label: tr('Sessions', 'सत्रे'), icon: QrCode, tone: 'neutral' },
+            { key: 'vax', value: childVaccinations.length, label: tr('Child Vax', 'लसीकरण'), icon: Syringe, tone: 'green' },
+          ]}
+        />
+        {queue.length > 0 ? (
+          <MiniColumnChart
+            title={tr('Forms per ASHA', 'आशा-निहाय फॉर्म')}
+            data={queue.slice(0, 6).map((r) => ({
+              key: r.asha_worker_phone,
+              label: (r.worker?.name || r.asha_worker_phone).split(' ')[0],
+              value: r.count,
+              tone: r.count >= 5 ? 'red' : 'amber',
+              onPress: () =>
+                onSelectAsha?.({
+                  name: r.worker?.name || r.asha_worker_phone,
+                  village: r.worker?.villageName || '',
+                  phone: r.asha_worker_phone,
+                }),
+            }))}
+          />
+        ) : null}
+        <SectionTitle label={tr('Review Queue', 'पडताळणी यादी')} count={queue.length} />
         {loadState === 'ready' && queue.length === 0 ? (
           <EmptyState icon={CircleCheck} title={tr('No forms pending', 'कोणताही फॉर्म बाकी नाही')} />
         ) : loadState === 'ready' ? (

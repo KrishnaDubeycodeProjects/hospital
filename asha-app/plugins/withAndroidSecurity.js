@@ -23,7 +23,20 @@ const RULES = `<?xml version="1.0" encoding="utf-8"?>
 
 module.exports = function withAndroidSecurity(config) {
   config = withAndroidManifest(config, (cfg) => {
-    const app = cfg.modResults.manifest.application?.[0];
+    const manifest = cfg.modResults.manifest;
+    const queries = (manifest.queries = manifest.queries || []);
+    const ensureIntentAction = (actionName) => {
+      const exists = queries.some((q) =>
+        (q.intent || []).some((i) => (i.action || []).some((a) => a.$?.['android:name'] === actionName))
+      );
+      if (!exists) {
+        queries.push({ intent: [{ action: [{ $: { 'android:name': actionName } }] }] });
+      }
+    };
+    ensureIntentAction('android.intent.action.TTS_SERVICE');
+    ensureIntentAction('android.speech.RecognitionService');
+
+    const app = manifest.application?.[0];
     if (app) {
       app.$['android:allowBackup'] = 'false';
       app.$['android:fullBackupContent'] = 'false';

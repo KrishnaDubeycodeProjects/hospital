@@ -7,6 +7,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { Colors } from '../theme/colors';
+import { useTr } from '../ui';
 import {
   ArrowLeft,
   Droplet,
@@ -28,6 +29,7 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
   onBack,
   onApply,
 }) => {
+  const tr = useTr();
   const [category, setCategory] = useState<'Pregnancy' | 'Disease'>(
     initialCategory === 'Disease' ? 'Disease' : 'Pregnancy'
   );
@@ -38,25 +40,25 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
     useState('All Diseases');
 
   const pregnancyOptions = [
-    'All Pregnancy',
-    'First Trimester',
-    'Second Trimester',
-    'Third Trimester',
-    'High Risk Pregnancy',
-    'Antenatal Care (ANC)',
-    'Postnatal Care (PNC)',
-    'Immunization (TT)',
-    'Nutrition & Supplements',
-    'Complications',
+    { key: 'All Pregnancy', label: tr('All Pregnancy', 'सर्व गरोदर माता') },
+    { key: 'First Trimester', label: tr('First Trimester', 'पहिली तिमाही') },
+    { key: 'Second Trimester', label: tr('Second Trimester', 'दुसरी तिमाही') },
+    { key: 'Third Trimester', label: tr('Third Trimester', 'तिसरी तिमाही') },
+    { key: 'High Risk Pregnancy', label: tr('High Risk Pregnancy', 'उच्च जोखमीची गर्भधारणा') },
+    { key: 'Antenatal Care (ANC)', label: tr('Antenatal Care (ANC)', 'प्रसूतीपूर्व काळजी (ANC)') },
+    { key: 'Postnatal Care (PNC)', label: tr('Postnatal Care (PNC)', 'प्रसूतीपश्चात काळजी (PNC)') },
+    { key: 'Immunization (TT)', label: tr('Immunization (Td/TT)', 'लसीकरण (Td/TT)') },
+    { key: 'Nutrition & Supplements', label: tr('Nutrition & Supplements', 'पोषण व पूरक औषधे') },
+    { key: 'Complications', label: tr('Complications', 'गुंतागुंत') },
   ];
 
   const diseaseOptions = [
-    { title: 'All Diseases', icon: Stethoscope },
-    { title: 'Hypertension', icon: Activity },
-    { title: 'Diabetes', icon: Droplet },
-    { title: 'TB', icon: Wind },
-    { title: 'Asthma', icon: Wind },
-    { title: 'Mental Health', icon: Smile },
+    { title: 'All Diseases', label: tr('All Diseases', 'सर्व आजार'), icon: Stethoscope },
+    { title: 'Hypertension', label: tr('Hypertension', 'उच्च रक्तदाब'), icon: Activity },
+    { title: 'Diabetes', label: tr('Diabetes', 'मधुमेह'), icon: Droplet },
+    { title: 'TB', label: tr('TB', 'क्षयरोग'), icon: Wind },
+    { title: 'Asthma', label: tr('Asthma', 'दमा'), icon: Wind },
+    { title: 'Mental Health', label: tr('Mental Health', 'मानसिक आरोग्य'), icon: Smile },
   ];
 
   const handleApply = () => {
@@ -75,7 +77,7 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
           <ArrowLeft size={22} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>
-          {category === 'Pregnancy' ? 'Pregnancy' : 'Select Disease Type'}
+          {category === 'Pregnancy' ? tr('Pregnancy', 'गरोदरपण') : tr('Select Disease Type', 'आजाराचा प्रकार निवडा')}
         </Text>
         <View style={{ width: 30 }} />
       </View>
@@ -84,12 +86,12 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
         {category === 'Pregnancy' ? (
           <View style={styles.listCard}>
             {pregnancyOptions.map((opt) => {
-              const isSelected = selectedPregnancyOption === opt;
+              const isSelected = selectedPregnancyOption === opt.key;
               return (
                 <TouchableOpacity
-                  key={opt}
+                  key={opt.key}
                   style={styles.radioRow}
-                  onPress={() => setSelectedPregnancyOption(opt)}
+                  onPress={() => setSelectedPregnancyOption(opt.key)}
                   activeOpacity={0.7}
                 >
                   <View
@@ -106,7 +108,7 @@ export const SectionFilterScreen: React.FC<SectionFilterScreenProps> = ({
                       isSelected && styles.radioLabelSelected,
                     ]}
                   >
-                    {opt}
+                    {opt.label}
                   </Text>
                 </TouchableOpacity>
               );

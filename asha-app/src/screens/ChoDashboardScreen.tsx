@@ -66,7 +66,7 @@ type WorkerRow = {
 };
 
 export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = ({ view = 'referrals' }) => {
-  const { addWorkerByCho } = useAuth();
+  const { addWorkerByCho, resetWorkerPasswordByCho } = useAuth();
   const { families, members, followUps, surveys, approveReferralByCho } = useOfflineData();
   const tr = useTr();
 
@@ -144,10 +144,12 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
       setAddStatus({ type: 'success', text: result.message });
       await loadAuthorizedWorkers();
       loadSectorWorkers();
-      setTimeout(() => {
-        setShowAdd(false);
-        resetAddForm();
-      }, 1600);
+      if (!result.initialPassword) {
+        setTimeout(() => {
+          setShowAdd(false);
+          resetAddForm();
+        }, 1600);
+      }
     } else {
       setAddStatus({ type: 'error', text: result.message });
     }

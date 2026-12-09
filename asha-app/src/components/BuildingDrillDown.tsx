@@ -18,6 +18,7 @@ import {
 import { BuildingGroupSummary, FlatUnitSummary } from '../services/taskDeduplication';
 import { VisitStatus } from '../types/storage';
 import { Button, Card, Chips, StatusPill, color, radius, space, text, touch, useTr } from '../ui';
+import { formatBuildingLabel } from '../services/locationHeatmap';
 
 const InlineBar: React.FC<{ value: number; max: number; tone?: 'green' | 'accent' }> = ({ value, max, tone = 'accent' }) => {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
@@ -36,6 +37,15 @@ const statusTone = (status?: VisitStatus) =>
     : status
     ? 'amber'
     : 'neutral';
+
+const localizedVisitStatus = (status: VisitStatus, tr: (en: string, mr: string) => string) =>
+  status === 'Completed'
+    ? tr('Completed', 'पूर्ण')
+    : status === 'House Locked'
+    ? tr('House Locked', 'घर बंद')
+    : status === 'Follow-up Needed'
+    ? tr('Follow-up Needed', 'पाठपुरावा आवश्यक')
+    : tr('Not Available', 'उपलब्ध नाही');
 
 export const BuildingDrillDown: React.FC<{
   buildings: BuildingGroupSummary[];
@@ -94,14 +104,16 @@ export const BuildingDrillDown: React.FC<{
               <View style={styles.flex}>
                 <View style={styles.titleLine}>
                   <Text style={[text.heading, styles.flex]} numberOfLines={1}>
-                    {b.buildingName}
+                    {formatBuildingLabel({
+                      buildingName: b.buildingName,
+                      wing: b.wings.length === 1 && b.wings[0] !== '__NO_WING__' ? b.wings[0] : undefined,
+                    })}
                   </Text>
                   {b.isAllottedToday ? (
                     <StatusPill tone="accent" label={tr('Allotted', 'आज वाटप')} />
                   ) : null}
                 </View>
                 <Text style={text.caption} numberOfLines={1}>
-                  {b.allottedTitle ? `${b.allottedTitle} · ` : ''}
                   {b.completedTodayFlats}/{b.totalFlats} {tr('flats done', 'फ्लॅट पूर्ण')} ({b.completionPct}%)
                 </Text>
               </View>
@@ -208,12 +220,21 @@ export const BuildingDrillDown: React.FC<{
                   {flat.family.headName}
                 </Text>
                 <Text style={text.caption} numberOfLines={1}>
-                  {tr('Wing', 'विंग')} {flat.wingLabel} · {tr('Fl', 'मजला')} {flat.floorLabel} · {flat.members.length || flat.family.totalMembers}{' '}
-                  {tr('Members', 'सदस्य')}
+                  {[
+                    flat.wingLabel ? `${tr('Wing', 'विंग')} ${flat.wingLabel}` : null,
+                    flat.floorLabel ? `${tr('Fl', 'मजला')} ${flat.floorLabel}` : null,
+                    `${flat.members.length || flat.family.totalMembers} ${tr('Members', 'सदस्य')}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </Text>
               </View>
               {logStatus ? (
-                <StatusPill tone={statusTone(logStatus)} icon={logStatus === 'Completed' ? CheckCircle2 : undefined} label={logStatus} />
+                <StatusPill
+                  tone={statusTone(logStatus)}
+                  icon={logStatus === 'Completed' ? CheckCircle2 : undefined}
+                  label={localizedVisitStatus(logStatus, tr)}
+                />
               ) : null}
             </View>
 
