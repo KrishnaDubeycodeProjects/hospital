@@ -175,6 +175,41 @@ function mapProfileFromServer(data: any, fallbackWorkerId: string): UserProfile 
   };
 }
 
+export const MIN_WORKER_PASSWORD_LENGTH = 8;
+
+export function validatePasswordChangeInput(
+  currentPassword: string,
+  newPassword: string,
+  lang: 'en' | 'mr' = 'en'
+): { valid: boolean; message?: string } {
+  const L = (en: string, mr: string) => pick(lang, en, mr);
+  if (!currentPassword || !currentPassword.trim()) {
+    return {
+      valid: false,
+      message: L('Enter your current password.', 'कृपया तुमचा सध्याचा पासवर्ड टाका.'),
+    };
+  }
+  if (!newPassword || newPassword.length < MIN_WORKER_PASSWORD_LENGTH) {
+    return {
+      valid: false,
+      message: L(
+        'New password must be at least 8 characters.',
+        'नवीन पासवर्ड किमान ८ अक्षरांचा असावा.'
+      ),
+    };
+  }
+  if (newPassword === currentPassword) {
+    return {
+      valid: false,
+      message: L(
+        'New password must be different from your current password.',
+        'नवीन पासवर्ड सध्याच्या पासवर्डपेक्षा वेगळा असावा.'
+      ),
+    };
+  }
+  return { valid: true };
+}
+
 const AuthContext = createContext<AuthContextType>({
   isAuthenticated: false,
   isLoading: true,
@@ -211,6 +246,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [token]);
 
   const clearSessionStorage = useCallback(async () => {
+    // Logout / token revocation clears ONLY session tokens. Encrypted beneficiary records,
+    // pending outbox items, and the offline data encryption key are preserved on device.
     await deleteSecureItem(SECURE_SESSION_KEY);
     await AsyncStorage.multiRemove(LEGACY_KEYS).catch(() => {});
     setAuthToken(null);
@@ -483,10 +520,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   ): Promise<{ success: boolean; message: string }> => {
     const lang = await getStoredLanguage();
     const L = (en: string, mr: string) => pick(lang, en, mr);
-    if (!newPassword || newPassword.length < 8) {
+    const validation = validatePasswordChangeInput(currentPassword, newPassword, lang);
+    if (!validation.valid) {
       return {
         success: false,
-        message: L('New password must be at least 8 characters.', 'नवीन पासवर्ड किमान ८ अक्षरांचा असावा.'),
+        message: validation.message || L('New password must be at least 8 characters.', 'नवीन पासवर्ड किमान ८ अक्षरांचा असावा.'),
       };
     }
     try {
@@ -502,12 +540,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !isJwtStructurallyValid(data.token)) {
+        if (res.status === 401) {
+          return {
+            success: false,
+            message: L('Current password is incorrect.', 'सध्याचा पासवर्ड चुकीचा आहे.'),
+          };
+        }
+        if (res.status === 400) {
+          return {
+            success: false,
+            message: L(
+              'Please choose a new password of at least 8 characters that differs from your current password.',
+              'कृपया सध्याच्या पासवर्डपेक्षा वेगळा आणि किमान ८ अक्षरांचा नवीन पासवर्ड निवडा.'
+            ),
+          };
+        }
         return {
           success: false,
-          message:
-            res.status === 401
-              ? L('Current password is incorrect.', 'सध्याचा पासवर्ड चुकीचा आहे.')
-              : L('Could not update password. Please try again.', 'पासवर्ड बदलता आला नाही. कृपया पुन्हा प्रयत्न करा.'),
+          message: L('Could not update password. Please try again.', 'पासवर्ड बदलता आला नाही. कृपया पुन्हा प्रयत्न करा.'),
         };
       }
       const profile = mapProfileFromServer(data, currentUser.workerId || '');
@@ -579,11 +629,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const refreshSession = useCallback(async (): Promise<boolean> => {
-    if (!refreshTokenValue) return false;
-    const did = await getOrCreateDeviceId();
-    return performServerRefresh(refreshTokenValue, did, {
+    let effectiveRt = refreshTokenValue;
+    let storedSession: StoredSecureSession | undefined;
+    if (!effectiveRt) {
+      try {
+        const raw = await getSecureItem(SECURE_SESSION_KEY);
+        if (raw) {
+          storedSession = JSON.parse(raw) as StoredSecureSession;
+          effectiveRt = storedSession.refreshToken || null;
+        }
+      } catch {}
+    }
+    if (!effectiveRt) return false;
+    const did = storedSession?.deviceId || (await getOrCreateDeviceId());
+    return performServerRefresh(effectiveRt, did, storedSession || {
       token: token || '',
-      refreshToken: refreshTokenValue,
+      refreshToken: effectiveRt,
       lastOnlineAuthAt: lastOnlineAuthAt || new Date().toISOString(),
       deviceId: did,
       mustChangePassword,

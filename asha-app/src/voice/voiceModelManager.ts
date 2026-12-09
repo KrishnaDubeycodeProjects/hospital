@@ -1,12 +1,17 @@
 /**
- * Independent English (`en`) and Marathi (`mr`) offline voice model downloader,
- * verifier, and voice-settings store.
+ * Independent English (`en`) and Marathi (`mr`) offline phrase & pronunciation lexicon
+ * pack downloader, verifier, and device speech-settings store.
  *
- * - Real byte-level progress (`bytesDownloaded / totalBytes`) throttled cleanly
- * - Temporary `.part` file + integrity verification + atomic install move
- * - Resumable downloads (pause/resume/retry without re-downloading completed models)
- * - Free storage, connectivity, HTTP status, and permission diagnostics
- * - Usable device TTS voice discovery (never hard-codes an unavailable voice id)
+ * Truthful capability model:
+ *  - The downloadable bundle is an **offline phrase & pronunciation lexicon + verification pack**
+ *    (JSON lexicon, clinical abbreviation expansions, sample phrase, and offline corpus).
+ *  - Actual speech output (TTS) and voice typing (STT) run on the **device OS speech engine**
+ *    and installed device TTS/STT voices (`expo-speech` / `expo-speech-recognition`).
+ *  - Real byte-level progress (`bytesDownloaded / totalBytes`) throttled cleanly
+ *  - Temporary `.part` file + file check (`Checking downloaded language files`) + atomic move
+ *  - Resumable downloads (pause/resume/retry without re-downloading completed packs)
+ *  - Free storage, connectivity, HTTP status, and permission diagnostics
+ *  - Usable device TTS voice discovery (EN/MR only — never Hindi, never hard-codes unavailable voices)
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
@@ -46,6 +51,14 @@ export interface VoiceModelState {
   totalBytes: number;
   percent: number;
   version: string;
+  /** Truthful capability descriptor: downloadable pack is a phrase & pronunciation lexicon, not an acoustic ASR model. */
+  packKind: 'offline_phrase_lexicon';
+  packSummaryEn: string;
+  packSummaryMr: string;
+  speechEngineNoteEn: string;
+  speechEngineNoteMr: string;
+  statusDetailEn: string;
+  statusDetailMr: string;
   installedPath?: string;
   installedAt?: string;
   sha256?: string;
@@ -79,6 +92,32 @@ function getFileSystem(): typeof import('expo-file-system') | null {
 const norm = (l: string) => (l || '').replace('_', '-').toLowerCase();
 const baseOf = (l: string) => norm(l).split('-')[0];
 
+export function getVoicePackStatusLabel(status: VoiceModelStatus, uiLang: VoiceModelLang): string {
+  const mr = uiLang === 'mr';
+  switch (status) {
+    case 'ready':
+      return mr
+        ? 'शब्दसंग्रह पॅक तयार (फोनचे आवाज इंजिन वापरते)'
+        : 'Phrase pack ready (uses device speech engine)';
+    case 'installing':
+    case 'downloaded':
+      return mr ? 'डाउनलोड केलेल्या भाषा फाइल्स तपासत आहे' : 'Checking downloaded language files';
+    case 'downloading':
+      return mr ? 'भाषा फाइल्स डाउनलोड होत आहेत' : 'Downloading language files';
+    case 'pending':
+      return mr ? 'डाउनलोड सुरू होत आहे…' : 'Preparing download…';
+    case 'paused':
+      return mr ? 'डाउनलोड थांबवले' : 'Download paused';
+    case 'failed':
+      return mr ? 'डाउनलोड पूर्ण झाले नाही' : 'Download did not finish';
+    case 'unavailable':
+      return mr ? 'या फोनवर समर्थित नाही' : 'Not supported on this device';
+    case 'not_downloaded':
+    default:
+      return mr ? 'डाउनलोड केलेले नाही' : 'Not downloaded';
+  }
+}
+
 function initialModelState(lang: VoiceModelLang): VoiceModelState {
   return {
     lang,
@@ -88,6 +127,13 @@ function initialModelState(lang: VoiceModelLang): VoiceModelState {
     totalBytes: DEFAULT_MODEL_BYTES,
     percent: 0,
     version: '2.0.0',
+    packKind: 'offline_phrase_lexicon',
+    packSummaryEn: 'Offline phrase & pronunciation lexicon + verification pack',
+    packSummaryMr: 'ऑफलाइन शब्दसंग्रह व उच्चार पॅक (तपासणीसह)',
+    speechEngineNoteEn: 'Speech output and voice typing use the device OS speech engine and installed system voices.',
+    speechEngineNoteMr: 'आवाज वाचन आणि बोलून लिहिणे तुमच्या फोनच्या सिस्टीम स्पीच इंजिनद्वारे चालते.',
+    statusDetailEn: getVoicePackStatusLabel('not_downloaded', 'en'),
+    statusDetailMr: getVoicePackStatusLabel('not_downloaded', 'mr'),
     osTtsVoices: [],
     selectedVoiceId: null,
   };
@@ -118,7 +164,13 @@ function emit(force = true, lang?: VoiceModelLang) {
 }
 
 function setModelState(lang: VoiceModelLang, patch: Partial<VoiceModelState>, forceEmit = true) {
-  store[lang] = { ...store[lang], ...patch };
+  const nextStatus = patch.status ?? store[lang].status;
+  store[lang] = {
+    ...store[lang],
+    ...patch,
+    statusDetailEn: patch.statusDetailEn ?? getVoicePackStatusLabel(nextStatus, 'en'),
+    statusDetailMr: patch.statusDetailMr ?? getVoicePackStatusLabel(nextStatus, 'mr'),
+  };
   emit(forceEmit, lang);
 }
 
@@ -183,22 +235,22 @@ export function getVoiceModelErrorDetails(
       return {
         action: 'retry',
         message: mr
-          ? 'डाउनलोड केलेल्या आवाज फाइलची पडताळणी होऊ शकली नाही. कृपया ती पुन्हा डाउनलोड करा.'
-          : 'The downloaded voice file could not be verified. Please download it again.',
+          ? 'डाउनलोड केलेल्या भाषा फाइल्स तपासता आल्या नाहीत. कृपया पुन्हा डाउनलोड करा.'
+          : 'The downloaded language files could not be verified. Please download them again.',
       };
     case 'unsupported':
       return {
         action: 'open_settings',
         message: mr
-          ? 'हे आवाज मॉडेल या डिव्हाइसवर समर्थित नाही.'
-          : 'This voice model is not supported on this device.',
+          ? 'हा भाषा पॅक या डिव्हाइसवर समर्थित नाही.'
+          : 'This language pack is not supported on this device.',
       };
     case 'server_unavailable':
       return {
         action: 'retry',
         message: mr
-          ? 'आवाज डाउनलोड सेवा तात्पुरती उपलब्ध नाही. कृपया थोड्या वेळाने प्रयत्न करा.'
-          : 'The voice download service is temporarily unavailable. Try again later.',
+          ? 'भाषा पॅक डाउनलोड सेवा सध्या उपलब्ध नाही. कृपया थोड्या वेळाने प्रयत्न करा.'
+          : 'Language pack download is temporarily unavailable. Try again later.',
       };
     case 'interrupted':
     default:
@@ -385,6 +437,9 @@ function validateBundleJson(raw: string, expectedLang: VoiceModelLang): any {
 }
 
 export async function downloadVoiceModel(lang: VoiceModelLang, uiLang: VoiceModelLang = lang): Promise<void> {
+  if (lang !== 'en' && lang !== 'mr') {
+    return;
+  }
   const cur = store[lang];
   if (cur.status === 'downloading' || cur.status === 'installing' || cur.status === 'pending') return;
   if (cur.status === 'ready') return;

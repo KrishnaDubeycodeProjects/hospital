@@ -25,7 +25,25 @@ import {
 import { formatBuildingLabel } from './locationHeatmap';
 import { calculateEdd, formatClinicalDate, parseClinicalDate } from './maternalMath';
 
-export type HealthcarePriorityLevel = 'Urgent' | 'Due' | 'Routine';
+export type HealthcarePriorityLevel = 'Urgent' | 'Due' | 'Upcoming' | 'Routine';
+
+export interface UipScheduleMetadata {
+  scheduleVersion: string;
+  source: string;
+  effectiveDate: string;
+  region: string;
+  notes?: string;
+}
+
+export const UIP_SCHEDULE_METADATA: UipScheduleMetadata = {
+  scheduleVersion: '2025.1-IN-MH',
+  source:
+    'National Universal Immunisation Programme (MoHFW, India) & Maharashtra Public Health Schedule',
+  effectiveDate: '2025-01-01',
+  region: 'India / Maharashtra (MBMC — JE configurable local approval)',
+  notes:
+    'Covers birth through 16 years including 9-dose Vitamin A prophylaxis (9 months to 5 years) and Td-10 / Td-16 adolescent boosters. JE-1/JE-2 require local endemicity approval.',
+};
 
 export type PriorityProgramme =
   | 'Pregnancy Care'
@@ -75,6 +93,7 @@ export interface ComputedChildVaccineDose {
 }
 
 export interface ChildImmunisationTimeline {
+  scheduleVersion: string;
   childMemberId: string;
   childName: string;
   dobIso: string | null;
@@ -360,6 +379,7 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    maxAgeDays: 1825,
     officialSchedule: true,
   },
   {
@@ -371,6 +391,7 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    maxAgeDays: 1825,
     officialSchedule: true,
   },
   {
@@ -382,6 +403,20 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    maxAgeDays: 730,
+    officialSchedule: true,
+  },
+  {
+    key: 'Vitamin-A-1',
+    legacyKeys: ['VitA-1', 'Vitamin A-1'],
+    vaccineNameEn: 'Vitamin A Dose 1 (1 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस १ (१ लाख IU)',
+    doseNumber: 'Dose 1',
+    scheduledAgeEn: '9 Months',
+    scheduledAgeMr: '९ महिने',
+    dueAgeDays: 270,
+    windowEndAgeDays: 300,
+    maxAgeDays: 1855,
     officialSchedule: true,
   },
   {
@@ -393,13 +428,15 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    maxAgeDays: 5475,
     officialSchedule: true,
     configurableLocalApproval: true,
-    localProgramNoteEn: 'Awaiting district/MBMC endemicity confirmation before treating as mandatory',
-    localProgramNoteMr: 'स्थानिक एमबीएमसी/जिल्हा मंजुरीच्या अधीन',
+    localProgramNoteEn: 'Regional endemic districts only — awaiting MBMC/district approval before mandatory scheduling',
+    localProgramNoteMr: 'फक्त स्थानिक आजारग्रस्त जिल्ह्यांसाठी — एमबीएमसी/जिल्हा मंजुरीच्या अधीन',
   },
   {
     key: 'MR-2',
+    legacyKeys: ['Measles-2'],
     vaccineNameEn: 'MR-2 (Measles-Rubella)',
     vaccineNameMr: 'एमआर-२ (गोवर-रुबेला)',
     doseNumber: 'Dose 2',
@@ -407,6 +444,7 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६–२४ महिने',
     dueAgeDays: 480,
     windowEndAgeDays: 730,
+    maxAgeDays: 1825,
     officialSchedule: true,
   },
   {
@@ -418,6 +456,7 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६–२४ महिने',
     dueAgeDays: 480,
     windowEndAgeDays: 730,
+    maxAgeDays: 2555,
     officialSchedule: true,
   },
   {
@@ -429,6 +468,126 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६–२४ महिने',
     dueAgeDays: 480,
     windowEndAgeDays: 730,
+    maxAgeDays: 1825,
+    officialSchedule: true,
+  },
+  {
+    key: 'JE-2',
+    vaccineNameEn: 'JE-2 (Endemic Districts)',
+    vaccineNameMr: 'जेई-२ (स्थानिक निर्देशानुसार)',
+    doseNumber: 'Dose 2',
+    scheduledAgeEn: '16–24 Months',
+    scheduledAgeMr: '१६–२४ महिने',
+    dueAgeDays: 480,
+    windowEndAgeDays: 730,
+    maxAgeDays: 5475,
+    officialSchedule: true,
+    configurableLocalApproval: true,
+    localProgramNoteEn: 'Regional endemic districts only — awaiting MBMC/district approval before mandatory scheduling',
+    localProgramNoteMr: 'फक्त स्थानिक आजारग्रस्त जिल्ह्यांसाठी — एमबीएमसी/जिल्हा मंजुरीच्या अधीन',
+  },
+  {
+    key: 'Vitamin-A-2',
+    legacyKeys: ['VitA-2', 'Vitamin A-2'],
+    vaccineNameEn: 'Vitamin A Dose 2 (2 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस २ (२ लाख IU)',
+    doseNumber: 'Dose 2',
+    scheduledAgeEn: '16–18 Months',
+    scheduledAgeMr: '१६–१८ महिने',
+    dueAgeDays: 480,
+    windowEndAgeDays: 570,
+    maxAgeDays: 1855,
+    officialSchedule: true,
+  },
+  {
+    key: 'Vitamin-A-3',
+    legacyKeys: ['VitA-3'],
+    vaccineNameEn: 'Vitamin A Dose 3 (2 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस ३ (२ लाख IU)',
+    doseNumber: 'Dose 3',
+    scheduledAgeEn: '24 Months (2 Years)',
+    scheduledAgeMr: '२४ महिने (२ वर्षे)',
+    dueAgeDays: 730,
+    windowEndAgeDays: 760,
+    maxAgeDays: 1855,
+    officialSchedule: true,
+  },
+  {
+    key: 'Vitamin-A-4',
+    legacyKeys: ['VitA-4'],
+    vaccineNameEn: 'Vitamin A Dose 4 (2 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस ४ (२ लाख IU)',
+    doseNumber: 'Dose 4',
+    scheduledAgeEn: '30 Months (2.5 Years)',
+    scheduledAgeMr: '३० महिने (२.५ वर्षे)',
+    dueAgeDays: 912,
+    windowEndAgeDays: 942,
+    maxAgeDays: 1855,
+    officialSchedule: true,
+  },
+  {
+    key: 'Vitamin-A-5',
+    legacyKeys: ['VitA-5'],
+    vaccineNameEn: 'Vitamin A Dose 5 (2 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस ५ (२ लाख IU)',
+    doseNumber: 'Dose 5',
+    scheduledAgeEn: '36 Months (3 Years)',
+    scheduledAgeMr: '३६ महिने (३ वर्षे)',
+    dueAgeDays: 1095,
+    windowEndAgeDays: 1125,
+    maxAgeDays: 1855,
+    officialSchedule: true,
+  },
+  {
+    key: 'Vitamin-A-6',
+    legacyKeys: ['VitA-6'],
+    vaccineNameEn: 'Vitamin A Dose 6 (2 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस ६ (२ लाख IU)',
+    doseNumber: 'Dose 6',
+    scheduledAgeEn: '42 Months (3.5 Years)',
+    scheduledAgeMr: '४२ महिने (३.५ वर्षे)',
+    dueAgeDays: 1277,
+    windowEndAgeDays: 1307,
+    maxAgeDays: 1855,
+    officialSchedule: true,
+  },
+  {
+    key: 'Vitamin-A-7',
+    legacyKeys: ['VitA-7'],
+    vaccineNameEn: 'Vitamin A Dose 7 (2 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस ७ (२ लाख IU)',
+    doseNumber: 'Dose 7',
+    scheduledAgeEn: '48 Months (4 Years)',
+    scheduledAgeMr: '४८ महिने (४ वर्षे)',
+    dueAgeDays: 1460,
+    windowEndAgeDays: 1490,
+    maxAgeDays: 1855,
+    officialSchedule: true,
+  },
+  {
+    key: 'Vitamin-A-8',
+    legacyKeys: ['VitA-8'],
+    vaccineNameEn: 'Vitamin A Dose 8 (2 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस ८ (२ लाख IU)',
+    doseNumber: 'Dose 8',
+    scheduledAgeEn: '54 Months (4.5 Years)',
+    scheduledAgeMr: '५४ महिने (४.५ वर्षे)',
+    dueAgeDays: 1642,
+    windowEndAgeDays: 1672,
+    maxAgeDays: 1855,
+    officialSchedule: true,
+  },
+  {
+    key: 'Vitamin-A-9',
+    legacyKeys: ['VitA-9'],
+    vaccineNameEn: 'Vitamin A Dose 9 (2 lakh IU)',
+    vaccineNameMr: 'जीवनसत्त्व अ डोस ९ (२ लाख IU)',
+    doseNumber: 'Dose 9',
+    scheduledAgeEn: '60 Months (5 Years)',
+    scheduledAgeMr: '६० महिने (५ वर्षे)',
+    dueAgeDays: 1825,
+    windowEndAgeDays: 1855,
+    maxAgeDays: 1855,
     officialSchedule: true,
   },
   {
@@ -436,10 +595,35 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     vaccineNameEn: 'DPT Booster-2',
     vaccineNameMr: 'डीपीटी बुस्टर-२',
     doseNumber: 'Booster 2',
-    scheduledAgeEn: '5 Years',
-    scheduledAgeMr: '५ वर्षे',
+    scheduledAgeEn: '5–6 Years',
+    scheduledAgeMr: '५–६ वर्षे',
     dueAgeDays: 1825,
-    windowEndAgeDays: 2005,
+    windowEndAgeDays: 2190,
+    maxAgeDays: 2555,
+    officialSchedule: true,
+  },
+  {
+    key: 'Td-10',
+    legacyKeys: ['TT-10', 'Td10'],
+    vaccineNameEn: 'Td-10 (Tetanus & Adult Diphtheria)',
+    vaccineNameMr: 'टीडी-१० (धनुर्वात व घटसर्प लस)',
+    doseNumber: '10 Years',
+    scheduledAgeEn: '10 Years',
+    scheduledAgeMr: '१० वर्षे',
+    dueAgeDays: 3650,
+    windowEndAgeDays: 4015,
+    officialSchedule: true,
+  },
+  {
+    key: 'Td-16',
+    legacyKeys: ['TT-16', 'Td16'],
+    vaccineNameEn: 'Td-16 (Tetanus & Adult Diphtheria)',
+    vaccineNameMr: 'टीडी-१६ (धनुर्वात व घटसर्प लस)',
+    doseNumber: '16 Years',
+    scheduledAgeEn: '16 Years',
+    scheduledAgeMr: '१६ वर्षे',
+    dueAgeDays: 5840,
+    windowEndAgeDays: 6205,
     officialSchedule: true,
   },
 ];
@@ -494,9 +678,11 @@ export function generateChildImmunisationTimeline(
 ): ChildImmunisationTimeline {
   const dobDate = parseClinicalDate(child.dob || vaxRecord?.dob);
   const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const dobInFuture = dobDate != null && diffDays(todayMidnight, dobDate) < 0;
-  const dobTooOld = dobDate != null && diffDays(todayMidnight, dobDate) > 365 * 18;
+  const ageDays = dobDate != null ? diffDays(todayMidnight, dobDate) : null;
+  const dobInFuture = ageDays != null && ageDays < 0;
+  const dobTooOld = ageDays != null && ageDays > 365 * 18;
   const dobReliable = Boolean(dobDate && !dobInFuture && !dobTooOld);
+  const isAdolescentCohort = Boolean(dobReliable && ageDays != null && ageDays > 365 * 7);
 
   const doseRecords = vaxRecord?.doseRecords || child.childVaccinations;
   const legacyVaccines = vaxRecord?.vaccines;
@@ -504,10 +690,10 @@ export function generateChildImmunisationTimeline(
   let verificationIssueEn: string | undefined;
   let verificationIssueMr: string | undefined;
   if (!dobDate) {
-    verificationIssueEn = 'Child date of birth is missing — verify birth record before scheduling.';
+    verificationIssueEn = 'Child date of birth is missing — check birth or immunisation card before scheduling.';
     verificationIssueMr = 'बाळाची जन्मतारीख नोंदवलेली नाही — वेळापत्रकापूर्वी जन्मतारीख तपासा.';
   } else if (dobInFuture) {
-    verificationIssueEn = 'Recorded date of birth is in the future — record verification required.';
+    verificationIssueEn = 'Recorded date of birth is in the future — please check the birth record.';
     verificationIssueMr = 'नोंदवलेली जन्मतारीख भविष्यातील आहे — नोंदीची पडताळणी आवश्यक आहे.';
   }
 
@@ -524,6 +710,7 @@ export function generateChildImmunisationTimeline(
     const inconsistentAdminDate = Boolean(
       actualDateObj && dobDate && diffDays(actualDateObj, dobDate) < 0
     );
+    const outsideAdolescentCohort = isAdolescentCohort && entry.dueAgeDays < 2500 && !existing;
 
     let status: ChildVaccineDoseStatus;
     let daysOverdue = 0;
@@ -535,7 +722,7 @@ export function generateChildImmunisationTimeline(
           : 'Record Verification Required';
       if (inconsistentAdminDate) {
         verificationIssueEn =
-          verificationIssueEn || 'Administration date is earlier than child date of birth.';
+          verificationIssueEn || 'Vaccine date is earlier than child date of birth — please verify.';
         verificationIssueMr =
           verificationIssueMr || 'लस दिल्याची तारीख जन्मतारखेपेक्षा आधीची आहे — पडताळणी करा.';
       }
@@ -548,6 +735,9 @@ export function generateChildImmunisationTimeline(
     } else if (existing?.status === 'Missed') {
       status = 'Missed';
       if (windowEnd) daysOverdue = Math.max(1, diffDays(todayMidnight, windowEnd));
+    } else if (outsideAdolescentCohort) {
+      // Historical infant/early-childhood doses without prior record are not treated as current overdue items for 8–18y adolescents
+      status = 'Not Yet Due';
     } else if (dueDate && windowEnd) {
       const daysSinceDue = diffDays(todayMidnight, dueDate);
       const daysPastWindow = diffDays(todayMidnight, windowEnd);
@@ -580,7 +770,13 @@ export function generateChildImmunisationTimeline(
       actualDateIso: existing?.administeredDate || null,
       status,
       facilityOrProvider: existing?.facilityOrProvider || existing?.facility || existing?.provider,
-      notes: existing?.notes || (awaitingLocalApproval ? entry.localProgramNoteEn : undefined),
+      notes:
+        existing?.notes ||
+        (awaitingLocalApproval
+          ? entry.localProgramNoteEn
+          : outsideAdolescentCohort
+          ? 'Early-childhood dose outside adolescent schedule window'
+          : undefined),
       deferralReason: existing?.deferralReason,
       authorisedRecord: Boolean(existing?.authorisedRecord && status === 'Administered'),
       awaitingLocalApproval,
@@ -602,20 +798,30 @@ export function generateChildImmunisationTimeline(
     total: doses.length,
   };
 
+  const cohortDoses = isAdolescentCohort
+    ? doses.filter((_, i) => OFFICIAL_UIP_SCHEDULE[i].dueAgeDays >= 2500 || doses[i].status !== 'Not Yet Due')
+    : doses;
+
   const nextScheduledDose =
-    doses.find((d) => d.status === 'Overdue' || d.status === 'Missed') ||
-    doses.find((d) => d.status === 'Due' || d.status === 'Record Verification Required') ||
-    doses.find((d) => !d.awaitingLocalApproval && (d.status === 'Not Yet Due' || d.status === 'Deferred')) ||
+    cohortDoses.find((d) => d.status === 'Overdue' || d.status === 'Missed') ||
+    cohortDoses.find((d) => d.status === 'Due' || d.status === 'Record Verification Required') ||
+    cohortDoses.find((d) => !d.awaitingLocalApproval && (d.status === 'Not Yet Due' || d.status === 'Deferred')) ||
     null;
+
+  const nextDueObj = nextScheduledDose?.dueDateIso ? parseClinicalDate(nextScheduledDose.dueDateIso) : null;
+  const daysUntilNext = nextDueObj ? diffDays(nextDueObj, todayMidnight) : null;
 
   const priorityLevel: HealthcarePriorityLevel =
     counts.overdue > 0 || counts.missed > 0 || counts.verificationRequired > 0
       ? 'Urgent'
       : counts.due > 0 || counts.deferred > 0
       ? 'Due'
+      : nextScheduledDose && daysUntilNext != null && daysUntilNext >= 0 && daysUntilNext <= 30
+      ? 'Upcoming'
       : 'Routine';
 
   return {
+    scheduleVersion: UIP_SCHEDULE_METADATA.scheduleVersion,
     childMemberId: child.id,
     childName: child.name,
     dobIso: dobDate ? formatClinicalDate(dobDate) : null,
@@ -815,11 +1021,16 @@ export function generatePregnancyTimeline(
     milestones.find((m) => m.status === 'Upcoming') ||
     null;
 
+  const nextMsDue = nextActionMilestone?.dueDateIso ? parseClinicalDate(nextActionMilestone.dueDateIso) : null;
+  const daysToNextMs = nextMsDue ? diffDays(nextMsDue, todayMidnight) : null;
+
   const priorityLevel: HealthcarePriorityLevel =
     formallyHighRisk || overdueCount > 0 || screeningAlerts.length > 0
       ? 'Urgent'
       : dueCount > 0
       ? 'Due'
+      : nextActionMilestone?.status === 'Upcoming' && daysToNextMs != null && daysToNextMs >= 0 && daysToNextMs <= 30
+      ? 'Upcoming'
       : 'Routine';
 
   return {
@@ -843,6 +1054,20 @@ export function generatePregnancyTimeline(
     nextActionMilestone,
     priorityLevel,
   };
+}
+
+function bandForPriority(level: HealthcarePriorityLevel): number {
+  switch (level) {
+    case 'Urgent':
+      return 0;
+    case 'Due':
+      return 1000;
+    case 'Upcoming':
+      return 2000;
+    case 'Routine':
+    default:
+      return 3000;
+  }
 }
 
 export function computeMyPriorities(input: {
@@ -873,7 +1098,13 @@ export function computeMyPriorities(input: {
     const delta = dueObj ? diffDays(todayMidnight, dueObj) : 0;
     const isOverdue = isHospitalMissed || delta > 0 || task.dueDate.toLowerCase().includes('overdue');
     const level: HealthcarePriorityLevel =
-      isOverdue || isChoPending ? 'Urgent' : delta >= -7 ? 'Due' : 'Routine';
+      isOverdue || isChoPending
+        ? 'Urgent'
+        : dueObj && delta >= -7
+        ? 'Due'
+        : dueObj && delta >= -30
+        ? 'Upcoming'
+        : 'Routine';
 
     items.push({
       id: `flw:${task.id}`,
@@ -894,24 +1125,24 @@ export function computeMyPriorities(input: {
       buildingLabel: bldgOf(fam),
       areaLabel: areaOf(fam),
       reasonEn: isHospitalMissed
-        ? `Missed hospital referral (${task.referralReason || task.taskType})`
+        ? `Missed hospital visit (${task.referralReason || task.taskType})`
         : isChoPending
-        ? `Pending CHO referral follow-up (${task.referralReason || task.taskType})`
+        ? `Waiting for supervisor review (${task.referralReason || task.taskType})`
         : task.taskType,
       reasonMr: isHospitalMissed
-        ? `चुकलेला रुग्णालय संदर्भ (${task.referralReason || task.taskType})`
+        ? `चुकलेली रुग्णालय भेट (${task.referralReason || task.taskType})`
         : isChoPending
-        ? `सीएचओ संदर्भ पाठपुरावा प्रलंबित (${task.referralReason || task.taskType})`
+        ? `सीएचओ तपासणी बाकी (${task.referralReason || task.taskType})`
         : task.taskType,
       requiredActionEn: isOverdue
-        ? 'Contact beneficiary and complete referral follow-up'
-        : 'Conduct scheduled follow-up visit',
+        ? 'Call or visit family and complete follow-up'
+        : 'Complete scheduled follow-up visit',
       requiredActionMr: isOverdue
-        ? 'लाभार्थीशी संपर्क साधून संदर्भ पाठपुरावा पूर्ण करा'
+        ? 'कुटुंबाशी संपर्क साधून पाठपुरावा पूर्ण करा'
         : 'नियोजित पाठपुरावा भेट पूर्ण करा',
       dueDateIso: dueObj ? formatClinicalDate(dueObj) : null,
       daysDelta: delta,
-      sortScore: (level === 'Urgent' ? 0 : level === 'Due' ? 1000 : 2000) - Math.min(365, Math.max(-365, delta)),
+      sortScore: bandForPriority(level) - Math.min(365, Math.max(-365, delta)),
       openTarget: 'followup',
     });
   }
@@ -933,25 +1164,32 @@ export function computeMyPriorities(input: {
     const reasonEnParts: string[] = [];
     const reasonMrParts: string[] = [];
     if (tl.formallyHighRisk) {
-      reasonEnParts.push('Recorded High-Risk Pregnancy (HRP)');
-      reasonMrParts.push('नोंदवलेली उच्च-जोखीम गर्भधारणा (HRP)');
+      reasonEnParts.push(
+        tl.hrpRecordedBy
+          ? `Recorded High-Risk Pregnancy (${tl.hrpRecordedBy})`
+          : 'Recorded High-Risk Pregnancy'
+      );
+      reasonMrParts.push('नोंदवलेली उच्च-जोखीम गर्भधारणा');
     }
     if (tl.screeningAlerts.length > 0) {
-      reasonEnParts.push(tl.screeningAlerts[0].en);
-      reasonMrParts.push(tl.screeningAlerts[0].mr);
+      reasonEnParts.push(`Screening alert (refer for review): ${tl.screeningAlerts[0].en}`);
+      reasonMrParts.push(`तपासणी इशारा (डॉक्टरांना दाखवा): ${tl.screeningAlerts[0].mr}`);
     }
     if (nextMs && nextMs.status === 'Overdue') {
-      reasonEnParts.push(`${nextMs.titleEn} overdue by ${daysOverdue}d`);
+      reasonEnParts.push(`${nextMs.titleEn} overdue by ${daysOverdue} days`);
       reasonMrParts.push(`${nextMs.titleMr} (${daysOverdue} दिवस थकीत)`);
     } else if (nextMs && nextMs.status === 'Due') {
-      reasonEnParts.push(`${nextMs.titleEn} is due (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} completed)`);
+      reasonEnParts.push(`${nextMs.titleEn} is due (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} done)`);
       reasonMrParts.push(`${nextMs.titleMr} देय आहे (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} टप्पे पूर्ण)`);
+    } else if (nextMs && nextMs.status === 'Upcoming') {
+      reasonEnParts.push(`Upcoming: ${nextMs.titleEn} (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} done)`);
+      reasonMrParts.push(`लवकरच: ${nextMs.titleMr} (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} टप्पे पूर्ण)`);
     } else if (tl.eddIso) {
-      reasonEnParts.push(`Active maternal care (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} milestones)`);
-      reasonMrParts.push(`मातृत्व काळजी (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} टप्पे पूर्ण)`);
+      reasonEnParts.push(`Routine pregnancy check (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} done)`);
+      reasonMrParts.push(`नियमित मातृत्व काळजी (${tl.completedMilestonesCount}/${tl.requiredMilestonesCount} टप्पे पूर्ण)`);
     }
 
-    const baseBand = tl.priorityLevel === 'Urgent' ? 0 : tl.priorityLevel === 'Due' ? 1000 : 2000;
+    const baseBand = bandForPriority(tl.priorityLevel);
     items.push({
       id: `preg:${m.id}`,
       priorityLevel: tl.priorityLevel,
@@ -964,10 +1202,20 @@ export function computeMyPriorities(input: {
       houseNumber: String(fam?.houseNumber || '—'),
       buildingLabel: bldgOf(fam),
       areaLabel: areaOf(fam),
-      reasonEn: reasonEnParts.join(' • ') || 'Maternal follow-up scheduled',
-      reasonMr: reasonMrParts.join(' • ') || 'मातृत्व पाठपुरावा नियोजित',
-      requiredActionEn: nextMs ? nextMs.titleEn : 'Update maternal care milestones',
-      requiredActionMr: nextMs ? nextMs.titleMr : 'मातृत्व तपासणी नोंद अद्ययावत करा',
+      reasonEn: reasonEnParts.join(' • ') || 'Maternal check-up scheduled',
+      reasonMr: reasonMrParts.join(' • ') || 'मातृत्व तपासणी नियोजित',
+      requiredActionEn:
+        tl.screeningAlerts.length > 0 && !tl.formallyHighRisk
+          ? 'Refer to ANM/doctor and update pregnancy card'
+          : nextMs
+          ? `Open card: ${nextMs.titleEn}`
+          : 'Open pregnancy care card',
+      requiredActionMr:
+        tl.screeningAlerts.length > 0 && !tl.formallyHighRisk
+          ? 'ANM/डॉक्टरांकडे पाठवा आणि कार्ड अद्ययावत करा'
+          : nextMs
+          ? `कार्ड उघडा: ${nextMs.titleMr}`
+          : 'मातृत्व तपासणी कार्ड उघडा',
       dueDateIso: nextMs?.dueDateIso || tl.eddIso,
       daysDelta: delta,
       sortScore: baseBand - (tl.formallyHighRisk ? 250 : 0) - Math.min(300, Math.max(-300, delta)),
@@ -975,11 +1223,14 @@ export function computeMyPriorities(input: {
     });
   }
 
-  // 3. Child Immunisation timelines
+  // 3. Child & Adolescent Immunisation timelines
   for (const m of input.members) {
-    const isUnderSix = Boolean(m.isChild || (m.age != null && m.age <= 6));
+    const isUnderSeven = Boolean(m.isChild || (m.age != null && m.age <= 7));
+    const hasReliableDobForAdolescent = Boolean(
+      m.age != null && m.age <= 17 && parseClinicalDate(m.dob)
+    );
     const vaxRec = vaxByChildId.get(m.id);
-    if (!isUnderSix && !vaxRec) continue;
+    if (!isUnderSeven && !vaxRec && !hasReliableDobForAdolescent) continue;
 
     const fam = famById.get(m.familyUnitId);
     const tl = generateChildImmunisationTimeline(m, vaxRec, today);
@@ -993,23 +1244,26 @@ export function computeMyPriorities(input: {
     let reasonEn: string;
     let reasonMr: string;
     if (!tl.dobReliable) {
-      reasonEn = tl.verificationIssueEn || 'Child DOB verification required before scheduling UIP doses';
-      reasonMr = tl.verificationIssueMr || 'लसीकरणापूर्वी बाळाची जन्मतारीख पडताळणी आवश्यक';
+      reasonEn = tl.verificationIssueEn || 'Birth date missing — check immunisation card';
+      reasonMr = tl.verificationIssueMr || 'जन्मतारीख नोंद नाही — लसीकरण कार्ड तपासा';
     } else if (tl.counts.overdue > 0) {
-      reasonEn = `${nextDose.vaccineNameEn} overdue (${nextDose.daysOverdue}d past window)`;
+      reasonEn = `${nextDose.vaccineNameEn} is overdue (${nextDose.daysOverdue} days late)`;
       reasonMr = `${nextDose.vaccineNameMr} थकीत (${nextDose.daysOverdue} दिवस उशीर)`;
     } else if (tl.counts.missed > 0) {
-      reasonEn = `Missed dose ${nextDose.vaccineNameEn} — catch-up follow-up required`;
-      reasonMr = `चुकलेला डोस ${nextDose.vaccineNameMr} — तातडीचा पाठपुरावा आवश्यक`;
+      reasonEn = `${nextDose.vaccineNameEn} was missed — plan catch-up`;
+      reasonMr = `${nextDose.vaccineNameMr} चुकली — लस देण्याचे नियोजन करा`;
     } else if (tl.counts.due > 0) {
-      reasonEn = `${nextDose.vaccineNameEn} due (${nextDose.scheduledAgeEn})`;
+      reasonEn = `${nextDose.vaccineNameEn} is due (${nextDose.scheduledAgeEn})`;
       reasonMr = `${nextDose.vaccineNameMr} देय आहे (${nextDose.scheduledAgeMr})`;
+    } else if (tl.priorityLevel === 'Upcoming') {
+      reasonEn = `Coming up soon: ${nextDose.vaccineNameEn} (${nextDose.scheduledAgeEn})`;
+      reasonMr = `लवकरच देय: ${nextDose.vaccineNameMr} (${nextDose.scheduledAgeMr})`;
     } else {
-      reasonEn = `Next UIP dose: ${nextDose.vaccineNameEn} (${nextDose.scheduledAgeEn})`;
+      reasonEn = `Next scheduled dose: ${nextDose.vaccineNameEn} (${nextDose.scheduledAgeEn})`;
       reasonMr = `पुढील लस: ${nextDose.vaccineNameMr} (${nextDose.scheduledAgeMr})`;
     }
 
-    const baseBand = tl.priorityLevel === 'Urgent' ? 0 : tl.priorityLevel === 'Due' ? 1000 : 2000;
+    const baseBand = bandForPriority(tl.priorityLevel);
     items.push({
       id: `vax:${m.id}`,
       priorityLevel: tl.priorityLevel,
@@ -1026,12 +1280,12 @@ export function computeMyPriorities(input: {
       reasonMr,
       requiredActionEn:
         !tl.dobReliable
-          ? 'Verify DOB & immunisation card'
-          : `Check / update ${nextDose.vaccineNameEn} status`,
+          ? 'Check birth date & vaccination card'
+          : `Check or update ${nextDose.vaccineNameEn}`,
       requiredActionMr:
         !tl.dobReliable
           ? 'जन्मतारीख व लसीकरण कार्ड तपासा'
-          : `${nextDose.vaccineNameMr} स्थिती तपासा / नोंदवा`,
+          : `${nextDose.vaccineNameMr} स्थिती तपासा किंवा नोंदवा`,
       dueDateIso: nextDose.dueDateIso,
       daysDelta: delta,
       sortScore: baseBand - Math.min(300, Math.max(-300, delta)),
@@ -1039,7 +1293,7 @@ export function computeMyPriorities(input: {
     });
   }
 
-  // 4. Chronic / NCD members needing follow-up
+  // 4. Chronic / long-term condition members needing follow-up
   for (const m of input.members) {
     if (!m.hasChronicCondition && !m.isNcdPatient) continue;
     if (coveredMemberIds.has(m.id)) continue;
@@ -1047,8 +1301,14 @@ export function computeMyPriorities(input: {
     const dueObj = parseClinicalDate(m.followUpDueDate);
     const delta = dueObj ? diffDays(todayMidnight, dueObj) : 0;
     const isOverdue = delta > 0;
-    const level: HealthcarePriorityLevel = isOverdue ? 'Urgent' : dueObj && delta >= -7 ? 'Due' : 'Routine';
-    const cond = m.chronicConditionType || m.ncdDiagnosis || 'Chronic condition';
+    const level: HealthcarePriorityLevel = isOverdue
+      ? 'Urgent'
+      : dueObj && delta >= -7
+      ? 'Due'
+      : dueObj && delta >= -30
+      ? 'Upcoming'
+      : 'Routine';
+    const cond = m.chronicConditionType || m.ncdDiagnosis || 'Long-term health condition';
 
     items.push({
       id: `ncd:${m.id}`,
@@ -1063,27 +1323,32 @@ export function computeMyPriorities(input: {
       buildingLabel: bldgOf(fam),
       areaLabel: areaOf(fam),
       reasonEn: isOverdue
-        ? `${cond} follow-up overdue (${delta}d)`
-        : `${cond} routine follow-up`,
+        ? `${cond} check-up overdue (${delta} days late)`
+        : level === 'Due'
+        ? `${cond} check-up due soon`
+        : `${cond} routine check-up`,
       reasonMr: isOverdue
-        ? `${cond} पाठपुरावा थकीत (${delta} दिवस)`
+        ? `${cond} तपासणी थकीत (${delta} दिवस उशीर)`
+        : level === 'Due'
+        ? `${cond} तपासणी लवकरच देय`
         : `${cond} नियमित तपासणी पाठपुरावा`,
-      requiredActionEn: 'Check vitals, medicine adherence & referral if uncontrolled',
+      requiredActionEn: 'Check BP/sugar, medicines, and refer if unwell',
       requiredActionMr: 'रक्तदाब/साखर व औषधांची नियमितता तपासा',
       dueDateIso: dueObj ? formatClinicalDate(dueObj) : null,
       daysDelta: delta,
-      sortScore: (level === 'Urgent' ? 0 : level === 'Due' ? 1000 : 2000) - Math.min(300, Math.max(-300, delta)),
+      sortScore: bandForPriority(level) - Math.min(300, Math.max(-300, delta)),
       openTarget: 'family',
     });
   }
 
-  // 5. Households without recent completed clinical/follow-up entries (Routine coverage)
+  // 5. Households without clinical items — routine visit intervals (7/15/30 days) NEVER override clinical urgency
   const familiesWithItems = new Set(items.map((it) => it.familyUnitId));
   for (const fam of input.families) {
     if (familiesWithItems.has(fam.id)) continue;
     const dueObj = parseClinicalDate(fam.nextVisitDate);
     const delta = dueObj ? diffDays(todayMidnight, dueObj) : 0;
-    const level: HealthcarePriorityLevel = delta > 0 ? 'Due' : 'Routine';
+    const level: HealthcarePriorityLevel =
+      delta > 0 ? 'Due' : dueObj && delta >= -14 ? 'Upcoming' : 'Routine';
     items.push({
       id: `fam:${fam.id}`,
       priorityLevel: level,
@@ -1097,17 +1362,21 @@ export function computeMyPriorities(input: {
       areaLabel: areaOf(fam),
       reasonEn:
         delta > 0
-          ? `Scheduled household visit due (${delta}d overdue)`
-          : 'Routine household health check',
+          ? `Routine household visit due (${delta} days past date)`
+          : level === 'Upcoming'
+          ? 'Upcoming household visit'
+          : 'Routine household health visit',
       reasonMr:
         delta > 0
-          ? `नियोजित घरभेट देय (${delta} दिवस)`
+          ? `नियमित घरभेट देय (${delta} दिवस)`
+          : level === 'Upcoming'
+          ? 'लवकरच घरभेट नियोजित'
           : 'नियमित कुटुंब आरोग्य भेट',
-      requiredActionEn: 'Visit household and verify member health records',
-      requiredActionMr: 'कुटुंबाला भेट देऊन सदस्यांच्या नोंदी तपासा',
+      requiredActionEn: 'Visit household and check family health status',
+      requiredActionMr: 'कुटुंबाला भेट देऊन सदस्यांची माहिती तपासा',
       dueDateIso: dueObj ? formatClinicalDate(dueObj) : null,
       daysDelta: delta,
-      sortScore: (level === 'Due' ? 1500 : 2500) - Math.min(200, Math.max(-200, delta)),
+      sortScore: bandForPriority(level) + 500 - Math.min(200, Math.max(-200, delta)),
       openTarget: 'family',
     });
   }

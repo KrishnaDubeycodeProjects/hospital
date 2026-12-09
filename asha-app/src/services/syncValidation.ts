@@ -321,41 +321,46 @@ export function validateAnmIdentifier(raw: string, tr: Tr = defaultTr): string |
 export function formatSyncFailureReason(code?: string, tr: Tr = defaultTr): string {
   switch (code) {
     case 'FAMILY_NOT_FOUND':
-      return tr('Parent family is missing on server', 'कुटुंबाची नोंद सर्व्हरवर सापडली नाही');
+      return tr('Parent family record was not found on server', 'कुटुंबाची नोंद सर्व्हरवर सापडली नाही');
     case 'MEMBER_NOT_FOUND':
-      return tr('Family member is missing on server', 'सदस्याची नोंद सर्व्हरवर सापडली नाही');
+      return tr('Family member record was not found on server', 'सदस्याची नोंद सर्व्हरवर सापडली नाही');
     case 'ANM_NOT_FOUND':
-      return tr('ANM code not matched — scan correct QR', 'एएनएम कोड जुळला नाही — योग्य QR स्कॅन करा');
+      return tr('ANM code did not match — scan the correct QR code', 'एएनएम कोड जुळला नाही — योग्य QR स्कॅन करा');
     case 'PHONE_IN_USE':
-      return tr('Mobile number already linked to another record', 'हा मोबाईल नंबर दुसऱ्या नोंदीशी जोडलेला आहे');
+      return tr('This mobile number is already used by another record', 'हा मोबाईल नंबर दुसऱ्या नोंदीशी जोडलेला आहे');
     case 'OWNED_BY_OTHER_WORKER':
-      return tr('Record belongs to another worker', 'ही नोंद दुसऱ्या कार्यकर्त्याची आहे');
+      return tr('This record belongs to another worker', 'ही नोंद दुसऱ्या कार्यकर्त्याची आहे');
     case 'SESSION_EXPIRED':
-      return tr('Session expired — log in again', 'सत्र संपले — पुन्हा लॉगिन करा');
+      return tr('Please sign in again', 'कृपया पुन्हा साइन इन करा');
     case 'LOCATION_OUT_OF_RANGE':
       return tr(
-        'Submitted location is outside the 50m family boundary',
-        'नोंदवलेले ठिकाण कुटुंबाच्या ५० मीटर मर्यादेबाहेर आहे'
+        'You are too far from this house (must be within 50 m)',
+        'तुम्ही या घरापासून खूप दूर आहात (५० मीटरच्या आत असावे)'
       );
     case 'LOCATION_EVIDENCE_MISSING':
       return tr(
-        'Verified GPS location evidence is required for family updates',
-        'कुटुंब नोंदीतील बदलांसाठी GPS ठिकाण पुरावा आवश्यक आहे'
+        'Turn on Location near the family house before saving changes',
+        'बदल जतन करण्यासाठी कुटुंबाच्या घराजवळ लोकेशन सुरू ठेवा'
       );
     case 'LOCATION_ACCURACY_POOR':
       return tr(
-        'GPS accuracy was too low — capture location outdoors and retry',
-        'GPS अचूकता खूप कमी होती — मोकळ्या जागेत ठिकाण घेऊन पुन्हा प्रयत्न करा'
+        'Location signal is not accurate enough — step outdoors and try again',
+        'लोकेशन सिग्नल पुरेसा अचूक नाही — मोकळ्या जागेत जाऊन पुन्हा प्रयत्न करा'
+      );
+    case 'LOCATION_EVIDENCE_STALE':
+      return tr(
+        'Location reading is too old — capture a fresh location and try again',
+        'लोकेशन खूप जुने आहे — नवीन लोकेशन घेऊन पुन्हा प्रयत्न करा'
       );
     case 'INVALID_DATA':
     case 'INVALID_VISIT_STATUS':
     case 'MISSING_HEAD_NAME':
     case 'MISSING_NAME':
     case 'MISSING_RELATIONSHIP':
-      return tr('Incomplete or invalid record fields', 'नोंदीतील माहिती अपूर्ण किंवा अवैध आहे');
+      return tr('Some required details are missing or invalid', 'नोंदीतील काही आवश्यक माहिती अपूर्ण किंवा चुकीची आहे');
     case 'UNSUPPORTED_ACTION':
-      return tr('Unsupported offline action', 'ही ऑफलाइन कृती समर्थित नाही');
+      return tr('This saved change cannot be uploaded automatically', 'ही नोंद स्वयंचलित पाठवता येत नाही');
     default:
-      return tr('Could not sync — tap Resend to try again', 'सिंक होऊ शकले नाही — पुन्हा पाठवण्यासाठी टॅप करा');
+      return tr('Could not upload — tap Retry to send again', 'पाठवता आले नाही — पुन्हा प्रयत्न करण्यासाठी टॅप करा');
   }
 }
