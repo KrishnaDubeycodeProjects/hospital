@@ -380,7 +380,11 @@ export class SyncApi {
       return {
         success: false,
         mode: 'OFFLINE_QUEUED',
-        message: msg(lang, `${pending.length} records safe, retrying soon`, `${pending.length} नोंदी सुरक्षित, लवकरच पुन्हा प्रयत्न`),
+        message: msg(
+          lang,
+          `${pending.length} records saved on this device. Will try uploading again soon.`,
+          `${pending.length} नोंदी फोनमध्ये सुरक्षित आहेत. लवकरच पुन्हा पाठवण्याचा प्रयत्न होईल.`
+        ),
         syncedCount: 0,
       };
     }
@@ -441,8 +445,8 @@ export class SyncApi {
         mode: 'OFFLINE_QUEUED',
         message: msg(
           lang,
-          `Offline: ${pendingItems.length} records saved. They will sync automatically when network is available.`,
-          `ऑफलाइन: ${pendingItems.length} नोंदी सुरक्षित. नेटवर्क मिळताच आपोआप सिंक होतील.`
+          `No internet right now. ${pendingItems.length} records are saved safely on this phone and will upload when connected.`,
+          `सध्या इंटरनेट नाही. ${pendingItems.length} नोंदी फोनमध्ये सुरक्षित आहेत आणि नेटवर्क मिळताच आपोआप पाठवल्या जातील.`
         ),
         syncedCount: pendingItems.length,
         qrPayload,
@@ -540,8 +544,8 @@ export class SyncApi {
             requiresLogin: true,
             message: msg(
               lang,
-              `Session expired — please log in again. ${retryCount} records are safe on the phone.`,
-              `सत्र संपले — पुन्हा लॉगिन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
+              `Please sign in again. ${retryCount} records are safe on this phone.`,
+              `कृपया पुन्हा साइन इन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
             ),
             syncedCount: uploadedOk,
           };
@@ -554,8 +558,8 @@ export class SyncApi {
             mode: 'OFFLINE_QUEUED',
             message: msg(
               lang,
-              `Server did not accept the upload. ${retryCount} records are safe and will be retried.`,
-              `सर्व्हरने अपलोड स्वीकारला नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`
+              `Could not upload right now. ${retryCount} records are safe and will be retried.`,
+              `सध्या माहिती पाठवता आली नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`
             ),
             syncedCount: uploadedOk,
           };
@@ -656,8 +660,8 @@ export class SyncApi {
             requiresLogin: true,
             message: msg(
               lang,
-              `Session expired — please log in again. ${retryCount} records are safe on the phone.`,
-              `सत्र संपले — पुन्हा लॉगिन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
+              `Please sign in again. ${retryCount} records are safe on this phone.`,
+              `कृपया पुन्हा साइन इन करा. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
             ),
             syncedCount: uploadedOk,
           };
@@ -670,8 +674,8 @@ export class SyncApi {
             mode: 'OFFLINE_QUEUED',
             message: msg(
               lang,
-              `Server did not accept the upload. ${retryCount} records are safe and will be retried.`,
-              `सर्व्हरने अपलोड स्वीकारला नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`
+              `Could not upload right now. ${retryCount} records are safe and will be retried.`,
+              `सध्या माहिती पाठवता आली नाही. ${retryCount} नोंदी सुरक्षित आहेत, पुन्हा प्रयत्न होईल.`
             ),
             syncedCount: 0,
           };
@@ -767,8 +771,8 @@ export class SyncApi {
           requiresLogin: true,
           message: msg(
             lang,
-            'Session expired — please log in again. Data is safe on the phone.',
-            'सत्र संपले — पुन्हा लॉगिन करा. डेटा फोनमध्ये सुरक्षित आहे.'
+            'Please sign in again. Your records are safe on this phone.',
+            'कृपया पुन्हा साइन इन करा. तुमच्या नोंदी फोनमध्ये सुरक्षित आहेत.'
           ),
           syncedCount: uploadedOk,
         };
@@ -795,19 +799,19 @@ export class SyncApi {
 
       if (retryCount > 0 || downloadFailed) registerFailure();
       else registerSuccess();
-      const partsMr = [`सिंक यशस्वी: ${uploadedOk} बदल पाठवले.`];
-      const partsEn = [`Sync successful: ${uploadedOk} changes sent.`];
+      const partsMr = [`${uploadedOk} बदल पाठवले.`];
+      const partsEn = [`Uploaded ${uploadedOk} changes.`];
       if (downloadFailed) {
-        partsMr.push('सर्व्हरवरून नवीन डेटा डाउनलोड होऊ शकला नाही.');
-        partsEn.push('Could not download latest updates from server.');
+        partsMr.push('नवीन अपडेट्स मिळू शकले नाहीत.');
+        partsEn.push('Could not fetch latest updates.');
       }
       if (retryCount > 0) {
-        partsMr.push(`${retryCount} पुन्हा प्रयत्नात.`);
-        partsEn.push(`${retryCount} pending retry.`);
+        partsMr.push(`${retryCount} पाठवणे बाकी.`);
+        partsEn.push(`${retryCount} waiting to upload.`);
       }
       if (failedCount > 0) {
-        partsMr.push(`${failedCount} नाकारल्या — तपासणी आवश्यक.`);
-        partsEn.push(`${failedCount} rejected — needs review.`);
+        partsMr.push(`${failedCount} नोंदी तपासणे आवश्यक आहे.`);
+        partsEn.push(`${failedCount} need review before uploading.`);
       }
       if (newReferralsCount > 0) {
         partsMr.push(`${newReferralsCount} नवीन संदर्भ मिळाले.`);
@@ -821,12 +825,16 @@ export class SyncApi {
         downloadedTasksCount: newReferralsCount,
       };
     } catch (err: any) {
-      console.warn('Sync interrupted:', err?.message);
+      console.warn('Upload paused:', err?.message);
       registerFailure();
       return {
         success: false,
         mode: 'OFFLINE_QUEUED',
-        message: msg(lang, 'Sync interrupted. Data is safe on the phone.', 'सिंक खंडित. डेटा फोनमध्ये सुरक्षित आहे.'),
+        message: msg(
+          lang,
+          'Could not upload right now. Your records are safe on this phone.',
+          'सध्या माहिती पाठवता आली नाही. तुमच्या नोंदी फोनमध्ये सुरक्षित आहेत.'
+        ),
         syncedCount: 0,
       };
     }
@@ -913,7 +921,7 @@ export class SyncApi {
         return {
           success: true,
           mode: 'OFFLINE_QUEUED',
-          message: `Queued: ${stillPending.length} records still uploading.`,
+          message: `Queued to send to ANM (${stillPending.length} records still uploading).`,
           syncedCount: count,
           qrPayload: await OfflineStorageService.exportClusterDataJson(sectionFilter),
         };
@@ -976,7 +984,7 @@ export class SyncApi {
     return {
       success: true,
       mode: 'QR_PREPARED',
-      message: `Offline Sync: ${count} survey forms marked sent to ANM ${anmPhoneOrCode}.`,
+      message: `Saved offline: ${count} survey forms ready for ANM ${anmPhoneOrCode}.`,
       syncedCount: count,
       qrPayload,
     };

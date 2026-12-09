@@ -33,6 +33,12 @@ import {
   validateVisitLogInput,
 } from '../services/syncValidation';
 import { cachedLanguage } from '../utils/storedLanguage';
+import {
+  getEncryptedJson,
+  setEncryptedJson,
+  migratePlaintextKeys,
+  rotateEncryptionKey,
+} from './secureDataStore';
 
 const storageMsg = (en: string, mr: string) => (cachedLanguage() === 'mr' ? mr : en);
 
@@ -80,8 +86,25 @@ const STORAGE_KEYS = {
   get OUTBOX() { return `@asha_${currentWorkerPhone}_outbox_v6`; },
   get LAST_SYNC() { return `@asha_${currentWorkerPhone}_last_sync_v6`; },
   get INITIALIZED() { return `@asha_${currentWorkerPhone}_initialized_v6`; },
+  get ENC_MIGRATED() { return `@asha_${currentWorkerPhone}_enc_migrated_v1`; },
   get DELETED_TOMBSTONES() { return `@asha_${currentWorkerPhone}_deleted_tombstones_v6`; },
 };
+
+function getSensitiveKeysForCurrentWorker(): string[] {
+  return [
+    STORAGE_KEYS.BUILDINGS,
+    STORAGE_KEYS.FAMILIES,
+    STORAGE_KEYS.MEMBERS,
+    STORAGE_KEYS.SURVEYS,
+    STORAGE_KEYS.FOLLOWUPS,
+    STORAGE_KEYS.VACCINATIONS,
+    STORAGE_KEYS.MEETINGS,
+    STORAGE_KEYS.VISIT_LOGS,
+    STORAGE_KEYS.ANM_SESSIONS,
+    STORAGE_KEYS.OUTBOX,
+    STORAGE_KEYS.DELETED_TOMBSTONES,
+  ];
+}
 
 const LOCAL_TOMBSTONE_TTL_MS = 10 * 60 * 1000;
 
@@ -113,26 +136,50 @@ class OfflineStorageServiceImpl {
    * Initializes local storage scoped to the active worker phone with complete 24-household grid and official registers.
    */
   async initialize(): Promise<void> {
+    if (this.isInitialized) return;
     try {
       const initialized = await AsyncStorage.getItem(STORAGE_KEYS.INITIALIZED);
       this.isInitialized = true;
       if (!initialized) {
         await Promise.all([
-          AsyncStorage.setItem(STORAGE_KEYS.BUILDINGS, JSON.stringify([])),
-          AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify([])),
-          AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify([])),
-          AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify([])),
-          AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify([])),
-          AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify([])),
-          AsyncStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify([])),
-          AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify([])),
-          AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify([])),
+          setEncryptedJson(STORAGE_KEYS.BUILDINGS, []),
+          setEncryptedJson(STORAGE_KEYS.FAMILIES, []),
+          setEncryptedJson(STORAGE_KEYS.MEMBERS, []),
+          setEncryptedJson(STORAGE_KEYS.SURVEYS, []),
+          setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, []),
+          setEncryptedJson(STORAGE_KEYS.VACCINATIONS, []),
+          setEncryptedJson(STORAGE_KEYS.MEETINGS, []),
+          setEncryptedJson(STORAGE_KEYS.VISIT_LOGS, []),
+          setEncryptedJson(STORAGE_KEYS.ANM_SESSIONS, []),
+          setEncryptedJson(STORAGE_KEYS.OUTBOX, []),
           AsyncStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true'),
+          AsyncStorage.setItem(STORAGE_KEYS.ENC_MIGRATED, 'true'),
         ]);
+      } else {
+        const migrated = await AsyncStorage.getItem(STORAGE_KEYS.ENC_MIGRATED);
+        if (!migrated) {
+          const res = await migratePlaintextKeys(getSensitiveKeysForCurrentWorker());
+          if (res.failedKeys.length === 0) {
+            await AsyncStorage.setItem(STORAGE_KEYS.ENC_MIGRATED, 'true');
+          }
+        }
       }
     } catch (error) {
       console.error('Failed to initialize local offline storage:', error);
     }
+  }
+
+  async migrateLegacyPlaintextStorage(): Promise<{
+    migratedCount: number;
+    alreadyEncryptedCount: number;
+    failedKeys: string[];
+  }> {
+    return migratePlaintextKeys(getSensitiveKeysForCurrentWorker());
+  }
+
+  async rotateStorageEncryptionKey(): Promise<{ newVersion: string; reencryptedCount: number }> {
+    await this.initialize();
+    return rotateEncryptionKey(getSensitiveKeysForCurrentWorker());
   }
 
   // ----------------------------------------------------
@@ -142,8 +189,7 @@ class OfflineStorageServiceImpl {
   async getBuildings(): Promise<BuildingRecord[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.BUILDINGS);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<BuildingRecord[]>(STORAGE_KEYS.BUILDINGS)) ?? [];
     } catch (e) {
       console.error('Error reading buildings from storage:', e);
       return [];
@@ -194,7 +240,7 @@ class OfflineStorageServiceImpl {
     if (idx >= 0) buildings[idx] = saved;
     else buildings.unshift(saved);
 
-    await AsyncStorage.setItem(STORAGE_KEYS.BUILDINGS, JSON.stringify(buildings));
+    await setEncryptedJson(STORAGE_KEYS.BUILDINGS, buildings);
     await this.addToOutbox('CREATE_BUILDING', saved);
     return saved;
   }
@@ -206,8 +252,7 @@ class OfflineStorageServiceImpl {
   async getFamilies(): Promise<FamilyUnit[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.FAMILIES);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<FamilyUnit[]>(STORAGE_KEYS.FAMILIES)) ?? [];
     } catch (e) {
       console.error('Error reading families from storage:', e);
       return [];
@@ -292,10 +337,13 @@ class OfflineStorageServiceImpl {
       );
     } else {
       families.push(newFamily);
-      await this.addToOutbox('CREATE_FAMILY', newFamily);
+      await this.addToOutbox(
+        'CREATE_FAMILY',
+        locationEvidence ? { ...newFamily, locationEvidence } : newFamily
+      );
     }
 
-    await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
+    await setEncryptedJson(STORAGE_KEYS.FAMILIES, families);
     return newFamily;
   }
 
@@ -311,9 +359,10 @@ class OfflineStorageServiceImpl {
 
   private async readLocalTombstones(): Promise<{ families: string[]; members: string[] }> {
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.DELETED_TOMBSTONES);
-      if (!raw) return { families: [], members: [] };
-      const parsed = JSON.parse(raw);
+      const parsed = await getEncryptedJson<{ families?: any[]; members?: any[] }>(
+        STORAGE_KEYS.DELETED_TOMBSTONES
+      );
+      if (!parsed) return { families: [], members: [] };
       const now = Date.now();
       const filterLive = (arr: any) =>
         Array.isArray(arr)
@@ -325,10 +374,10 @@ class OfflineStorageServiceImpl {
         famEntries.length !== (parsed?.families?.length || 0) ||
         memEntries.length !== (parsed?.members?.length || 0)
       ) {
-        await AsyncStorage.setItem(
-          STORAGE_KEYS.DELETED_TOMBSTONES,
-          JSON.stringify({ families: famEntries, members: memEntries })
-        );
+        await setEncryptedJson(STORAGE_KEYS.DELETED_TOMBSTONES, {
+          families: famEntries,
+          members: memEntries,
+        });
       }
       return {
         families: famEntries.map((e: any) => String(e.key)),
@@ -341,8 +390,10 @@ class OfflineStorageServiceImpl {
 
   private async recordLocalTombstones(famKeys: (string | number | undefined)[], memKeys: (string | number | undefined)[]): Promise<void> {
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.DELETED_TOMBSTONES);
-      const parsed = raw ? JSON.parse(raw) : {};
+      const parsed =
+        (await getEncryptedJson<{ families?: any[]; members?: any[] }>(
+          STORAGE_KEYS.DELETED_TOMBSTONES
+        )) || {};
       const now = Date.now();
       const mergeEntries = (existing: any[], additions: (string | number | undefined)[]) => {
         const byKey = new Map<string, number>();
@@ -358,13 +409,10 @@ class OfflineStorageServiceImpl {
         }
         return Array.from(byKey.entries()).map(([key, at]) => ({ key, at }));
       };
-      await AsyncStorage.setItem(
-        STORAGE_KEYS.DELETED_TOMBSTONES,
-        JSON.stringify({
-          families: mergeEntries(parsed?.families, famKeys),
-          members: mergeEntries(parsed?.members, memKeys),
-        })
-      );
+      await setEncryptedJson(STORAGE_KEYS.DELETED_TOMBSTONES, {
+        families: mergeEntries(parsed?.families || [], famKeys),
+        members: mergeEntries(parsed?.members || [], memKeys),
+      });
     } catch {}
   }
 
@@ -375,7 +423,7 @@ class OfflineStorageServiceImpl {
     if (!target) return;
 
     const remainingFamilies = families.filter((f) => f.id !== id);
-    await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(remainingFamilies));
+    await setEncryptedJson(STORAGE_KEYS.FAMILIES, remainingFamilies);
 
     // Also remove local members and child records belonging to this family
     const [members, surveys, followUps, visitLogs, vaccinations] = await Promise.all([
@@ -388,11 +436,11 @@ class OfflineStorageServiceImpl {
     const removedMembers = members.filter((m) => m.familyUnitId === id);
     const removedMemberIds = new Set(removedMembers.map((m) => String(m.id)));
     await Promise.all([
-      AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members.filter((m) => m.familyUnitId !== id))),
-      AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(surveys.filter((s) => s.familyUnitId !== id && !removedMemberIds.has(String(s.familyMemberId || ''))))),
-      AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(followUps.filter((t) => t.familyUnitId !== id && !removedMemberIds.has(String(t.familyMemberId || ''))))),
-      AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(visitLogs.filter((v) => v.familyUnitId !== id))),
-      AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(vaccinations.filter((v) => v.familyUnitId !== id && !removedMemberIds.has(String(v.childMemberId || ''))))),
+      setEncryptedJson(STORAGE_KEYS.MEMBERS, members.filter((m) => m.familyUnitId !== id)),
+      setEncryptedJson(STORAGE_KEYS.SURVEYS, surveys.filter((s) => s.familyUnitId !== id && !removedMemberIds.has(String(s.familyMemberId || '')))),
+      setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, followUps.filter((t) => t.familyUnitId !== id && !removedMemberIds.has(String(t.familyMemberId || '')))),
+      setEncryptedJson(STORAGE_KEYS.VISIT_LOGS, visitLogs.filter((v) => v.familyUnitId !== id)),
+      setEncryptedJson(STORAGE_KEYS.VACCINATIONS, vaccinations.filter((v) => v.familyUnitId !== id && !removedMemberIds.has(String(v.childMemberId || '')))),
     ]);
 
     await this.recordLocalTombstones(
@@ -416,8 +464,7 @@ class OfflineStorageServiceImpl {
   async getMembers(familyUnitId?: string): Promise<FamilyMember[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.MEMBERS);
-      const members: FamilyMember[] = raw ? JSON.parse(raw) : [];
+      const members = (await getEncryptedJson<FamilyMember[]>(STORAGE_KEYS.MEMBERS)) ?? [];
       if (familyUnitId) {
         return members.filter((m) => m.familyUnitId === familyUnitId);
       }
@@ -455,7 +502,7 @@ class OfflineStorageServiceImpl {
       members.push(newMember);
     }
 
-    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
+    await setEncryptedJson(STORAGE_KEYS.MEMBERS, members);
 
     // Update family totalMembers count
     const famIndex = families.findIndex((f) => f.id === member.familyUnitId);
@@ -465,7 +512,7 @@ class OfflineStorageServiceImpl {
       if (newMember.isPregnant) families[famIndex].hasPregnancy = true;
       if (newMember.hasChronicCondition) families[famIndex].hasDisease = true;
       families[famIndex].hasChild = famMembers.some((m) => m.isChild || (m.age != null && m.age <= 5));
-      await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
+      await setEncryptedJson(STORAGE_KEYS.FAMILIES, families);
     }
 
     await this.ensureFamilyAndMemberQueued(member.familyUnitId);
@@ -501,11 +548,11 @@ class OfflineStorageServiceImpl {
     }
 
     await Promise.all([
-      AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(remainingMembers)),
-      AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(surveys.filter((s) => s.familyMemberId !== memberId))),
-      AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(followUps.filter((t) => t.familyMemberId !== memberId))),
-      AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(vaccinations.filter((v) => v.childMemberId !== memberId))),
-      ...(famIndex >= 0 ? [AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families))] : []),
+      setEncryptedJson(STORAGE_KEYS.MEMBERS, remainingMembers),
+      setEncryptedJson(STORAGE_KEYS.SURVEYS, surveys.filter((s) => s.familyMemberId !== memberId)),
+      setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, followUps.filter((t) => t.familyMemberId !== memberId)),
+      setEncryptedJson(STORAGE_KEYS.VACCINATIONS, vaccinations.filter((v) => v.childMemberId !== memberId)),
+      ...(famIndex >= 0 ? [setEncryptedJson(STORAGE_KEYS.FAMILIES, families)] : []),
     ]);
 
     await this.recordLocalTombstones([], [target.id, target.serverId]);
@@ -559,7 +606,7 @@ class OfflineStorageServiceImpl {
       updatedAt: nowIso,
     };
     members[idx] = updated;
-    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
+    await setEncryptedJson(STORAGE_KEYS.MEMBERS, members);
     if (updated.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(updated.familyUnitId);
     }
@@ -577,8 +624,7 @@ class OfflineStorageServiceImpl {
   async getSurveys(): Promise<SurveyResponse[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.SURVEYS);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<SurveyResponse[]>(STORAGE_KEYS.SURVEYS)) ?? [];
     } catch (e) {
       console.error('Error reading surveys from storage:', e);
       return [];
@@ -622,7 +668,7 @@ class OfflineStorageServiceImpl {
     };
 
     surveys.unshift(newSurvey);
-    await AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(surveys));
+    await setEncryptedJson(STORAGE_KEYS.SURVEYS, surveys);
 
     // Update member's last survey date
     members[mIndex].lastSurveyDate = formatClinicalDate(new Date());
@@ -636,7 +682,7 @@ class OfflineStorageServiceImpl {
       }
     }
     members[mIndex].updatedAt = new Date().toISOString();
-    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
+    await setEncryptedJson(STORAGE_KEYS.MEMBERS, members);
 
     // Ensure parent family & member are queued before the survey
     await this.ensureFamilyAndMemberQueued(survey.familyUnitId, survey.familyMemberId);
@@ -654,8 +700,7 @@ class OfflineStorageServiceImpl {
   async getFollowUps(): Promise<FollowUpTask[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.FOLLOWUPS);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<FollowUpTask[]>(STORAGE_KEYS.FOLLOWUPS)) ?? [];
     } catch (e) {
       console.error('Error reading followups from storage:', e);
       return [];
@@ -673,7 +718,7 @@ class OfflineStorageServiceImpl {
     task.isCompleted = willBeCompleted;
     task.completedAt = willBeCompleted ? new Date().toISOString() : undefined;
 
-    await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+    await setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, tasks);
     if (task.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(task.familyUnitId, task.familyMemberId || undefined);
     }
@@ -774,7 +819,7 @@ class OfflineStorageServiceImpl {
         families[famIndex].hasDisease = true;
       }
       families[famIndex].updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
+      await setEncryptedJson(STORAGE_KEYS.FAMILIES, families);
     }
 
     // 5. Create new high-priority FollowUpTask
@@ -800,7 +845,7 @@ class OfflineStorageServiceImpl {
     };
 
     tasks.unshift(newTask);
-    await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+    await setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, tasks);
 
     return {
       task: newTask,
@@ -878,7 +923,7 @@ class OfflineStorageServiceImpl {
     };
 
     tasks.unshift(newReferralTask);
-    await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+    await setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, tasks);
     await this.ensureFamilyAndMemberQueued(params.familyUnitId, params.familyMemberId);
     await this.addToOutbox('CREATE_REFERRAL', newReferralTask);
     return newReferralTask;
@@ -898,7 +943,7 @@ class OfflineStorageServiceImpl {
       if (advice) {
         tasks[taskIndex].choAdvice = advice;
       }
-      await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+      await setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, tasks);
       if (taskId.startsWith(CHO_SECTOR_PREFIX)) {
         await this.addToOutbox('CHO_APPROVE_REFERRAL', {
           serverTaskId: Number(taskId.slice(CHO_SECTOR_PREFIX.length)),
@@ -955,7 +1000,7 @@ class OfflineStorageServiceImpl {
         return task;
       });
 
-    await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify([...mapped, ...own]));
+    await setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, [...mapped, ...own]);
     return mapped.length;
   }
 
@@ -977,7 +1022,7 @@ class OfflineStorageServiceImpl {
         changed = true;
       }
     }
-    if (changed) await AsyncStorage.setItem(STORAGE_KEYS.FOLLOWUPS, JSON.stringify(tasks));
+    if (changed) await setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, tasks);
   }
 
   // ----------------------------------------------------
@@ -987,8 +1032,7 @@ class OfflineStorageServiceImpl {
   async getOutbox(): Promise<OutboxItem[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.OUTBOX);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<OutboxItem[]>(STORAGE_KEYS.OUTBOX)) ?? [];
     } catch (e) {
       console.error('Error reading outbox from storage:', e);
       return [];
@@ -1016,7 +1060,7 @@ class OfflineStorageServiceImpl {
         retryCount: 0,
       };
       outbox.push(newItem);
-      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(outbox));
+      await setEncryptedJson(STORAGE_KEYS.OUTBOX, outbox);
       return newItem;
     });
   }
@@ -1037,7 +1081,7 @@ class OfflineStorageServiceImpl {
         }
         return item;
       });
-      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(compactOutbox(updated)));
+      await setEncryptedJson(STORAGE_KEYS.OUTBOX, compactOutbox(updated));
     });
   }
 
@@ -1063,7 +1107,7 @@ class OfflineStorageServiceImpl {
           return { ...item, status: 'FAILED' as const, retryCount: (item.retryCount || 0) + 1, lastError: o.error };
         return { ...item, retryCount: (item.retryCount || 0) + 1, lastError: o.error };
       });
-      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(compactOutbox(updated)));
+      await setEncryptedJson(STORAGE_KEYS.OUTBOX, compactOutbox(updated));
     });
   }
 
@@ -1078,7 +1122,7 @@ class OfflineStorageServiceImpl {
         count++;
         return { ...item, status: 'PENDING' as const, retryCount: 0, lastError: undefined };
       });
-      if (count > 0) await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(updated));
+      if (count > 0) await setEncryptedJson(STORAGE_KEYS.OUTBOX, updated);
       return count;
     });
   }
@@ -1093,7 +1137,7 @@ class OfflineStorageServiceImpl {
         const sid = ids.families[f.id];
         if (sid != null && f.serverId !== sid) { f.serverId = sid; changed = true; }
       }
-      if (changed) await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
+      if (changed) await setEncryptedJson(STORAGE_KEYS.FAMILIES, families);
     }
     if (Object.keys(ids.members).length > 0) {
       const members = await this.getMembers();
@@ -1102,7 +1146,7 @@ class OfflineStorageServiceImpl {
         const sid = ids.members[m.id];
         if (sid != null && m.serverId !== sid) { m.serverId = sid; changed = true; }
       }
-      if (changed) await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
+      if (changed) await setEncryptedJson(STORAGE_KEYS.MEMBERS, members);
     }
   }
 
@@ -1115,7 +1159,7 @@ class OfflineStorageServiceImpl {
       const updated = outbox.map((item) =>
         idSet.has(item.id) ? { ...item, retryCount: (item.retryCount || 0) + 1 } : item
       );
-      await AsyncStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(updated));
+      await setEncryptedJson(STORAGE_KEYS.OUTBOX, updated);
     });
   }
 
@@ -1142,7 +1186,7 @@ class OfflineStorageServiceImpl {
       }
       return s;
     });
-    await AsyncStorage.setItem(STORAGE_KEYS.SURVEYS, JSON.stringify(updated));
+    await setEncryptedJson(STORAGE_KEYS.SURVEYS, updated);
 
     if (sectionFilter === 'CHILD_VAX' || sectionFilter === 'ALL') {
       const vax = await this.getChildVaccinations();
@@ -1167,8 +1211,7 @@ class OfflineStorageServiceImpl {
   async getChildVaccinations(): Promise<ChildVaccinationRecord[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.VACCINATIONS);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<ChildVaccinationRecord[]>(STORAGE_KEYS.VACCINATIONS)) ?? [];
     } catch (e) {
       console.error('Error reading vaccinations:', e);
       return [];
@@ -1239,7 +1282,7 @@ class OfflineStorageServiceImpl {
       list.push(targetRecord);
     }
 
-    await AsyncStorage.setItem(STORAGE_KEYS.VACCINATIONS, JSON.stringify(list));
+    await setEncryptedJson(STORAGE_KEYS.VACCINATIONS, list);
     if (childIdx >= 0 && childContext?.doseRecord) {
       members[childIdx] = {
         ...members[childIdx],
@@ -1249,7 +1292,7 @@ class OfflineStorageServiceImpl {
         },
         updatedAt: now,
       };
-      await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(members));
+      await setEncryptedJson(STORAGE_KEYS.MEMBERS, members);
     }
     if (targetRecord.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(targetRecord.familyUnitId, childMemberId);
@@ -1281,8 +1324,7 @@ class OfflineStorageServiceImpl {
   async getMeetings(): Promise<AshaMeetingRecord[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.MEETINGS);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<AshaMeetingRecord[]>(STORAGE_KEYS.MEETINGS)) ?? [];
     } catch (e) {
       console.error('Error reading meetings:', e);
       return [];
@@ -1305,7 +1347,7 @@ class OfflineStorageServiceImpl {
     };
 
     meetings.unshift(newMeeting);
-    await AsyncStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(meetings));
+    await setEncryptedJson(STORAGE_KEYS.MEETINGS, meetings);
     await this.addToOutbox('SAVE_MEETING', newMeeting);
     return newMeeting;
   }
@@ -1317,8 +1359,7 @@ class OfflineStorageServiceImpl {
   async getVisitLogs(): Promise<VisitLog[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.VISIT_LOGS);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<VisitLog[]>(STORAGE_KEYS.VISIT_LOGS)) ?? [];
     } catch (e) {
       console.error('Error reading visit logs:', e);
       return [];
@@ -1388,7 +1429,7 @@ class OfflineStorageServiceImpl {
 
     const existing = await this.getVisitLogs();
     existing.unshift(entry);
-    await AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(existing));
+    await setEncryptedJson(STORAGE_KEYS.VISIT_LOGS, existing);
     if (input.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(input.familyUnitId, input.familyMemberId);
     }
@@ -1413,7 +1454,7 @@ class OfflineStorageServiceImpl {
           lastVisitedAt: endIso,
           updatedAt: nowIso,
         };
-        await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(families));
+        await setEncryptedJson(STORAGE_KEYS.FAMILIES, families);
       }
     }
 
@@ -1462,6 +1503,7 @@ class OfflineStorageServiceImpl {
       AsyncStorage.removeItem(STORAGE_KEYS.OUTBOX),
       AsyncStorage.removeItem(STORAGE_KEYS.LAST_SYNC),
       AsyncStorage.removeItem(STORAGE_KEYS.INITIALIZED),
+      AsyncStorage.removeItem(STORAGE_KEYS.ENC_MIGRATED),
       AsyncStorage.removeItem(STORAGE_KEYS.DELETED_TOMBSTONES),
     ]);
     this.isInitialized = false;
@@ -1532,8 +1574,7 @@ class OfflineStorageServiceImpl {
   async getAnmSessions(): Promise<AnmSessionFolder[]> {
     await this.initialize();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEYS.ANM_SESSIONS);
-      return raw ? JSON.parse(raw) : [];
+      return (await getEncryptedJson<AnmSessionFolder[]>(STORAGE_KEYS.ANM_SESSIONS)) ?? [];
     } catch (e) {
       console.error('Error reading ANM sessions from storage:', e);
       return [];
@@ -1559,7 +1600,7 @@ class OfflineStorageServiceImpl {
       sessions.unshift(newSession); // Add at the front
     }
 
-    await AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify(sessions));
+    await setEncryptedJson(STORAGE_KEYS.ANM_SESSIONS, sessions);
     return newSession;
   }
 
@@ -1572,14 +1613,14 @@ class OfflineStorageServiceImpl {
       }
       return s;
     });
-    await AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify(updated));
+    await setEncryptedJson(STORAGE_KEYS.ANM_SESSIONS, updated);
   }
 
   async deleteAnmSession(id: string): Promise<void> {
     await this.initialize();
     const sessions = await this.getAnmSessions();
     const filtered = sessions.filter((s) => s.id !== id);
-    await AsyncStorage.setItem(STORAGE_KEYS.ANM_SESSIONS, JSON.stringify(filtered));
+    await setEncryptedJson(STORAGE_KEYS.ANM_SESSIONS, filtered);
   }
 
   /**
@@ -1669,7 +1710,7 @@ class OfflineStorageServiceImpl {
           updatedAt: new Date().toISOString(),
         });
       }
-      await AsyncStorage.setItem(STORAGE_KEYS.BUILDINGS, JSON.stringify(Array.from(bByUuid.values())));
+      await setEncryptedJson(STORAGE_KEYS.BUILDINGS, Array.from(bByUuid.values()));
     }
 
     // 1. Merge Families
@@ -1880,7 +1921,7 @@ class OfflineStorageServiceImpl {
         mergedFamCount++;
       }
     }
-    await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(activeFamilies));
+    await setEncryptedJson(STORAGE_KEYS.FAMILIES, activeFamilies);
 
     // 2. Merge Members
     const localMembers = await this.getMembers();
@@ -1990,7 +2031,7 @@ class OfflineStorageServiceImpl {
         mergedMemCount++;
       }
     }
-    await AsyncStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(activeMembers));
+    await setEncryptedJson(STORAGE_KEYS.MEMBERS, activeMembers);
 
     // Update family totalMembers counts and clinical flags
     for (let i = 0; i < activeFamilies.length; i++) {
@@ -2001,7 +2042,7 @@ class OfflineStorageServiceImpl {
       activeFamilies[i].hasDisease = famMems.some(m => m.hasChronicCondition);
       activeFamilies[i].hasChild = famMems.some(m => m.isChild || (m.age && m.age <= 5));
     }
-    await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(activeFamilies));
+    await setEncryptedJson(STORAGE_KEYS.FAMILIES, activeFamilies);
 
     let mergedVisitLogs = await this.getVisitLogs();
     if (Array.isArray(remoteVisitLogs) && remoteVisitLogs.length > 0) {
@@ -2066,7 +2107,7 @@ class OfflineStorageServiceImpl {
       mergedVisitLogs = Array.from(byId.values()).sort((a, b) =>
         String(b.endTime).localeCompare(String(a.endTime))
       );
-      await AsyncStorage.setItem(STORAGE_KEYS.VISIT_LOGS, JSON.stringify(mergedVisitLogs));
+      await setEncryptedJson(STORAGE_KEYS.VISIT_LOGS, mergedVisitLogs);
     }
 
     // Reconcile household status when a Completed visit log exists for today
@@ -2102,7 +2143,7 @@ class OfflineStorageServiceImpl {
         }
       }
       if (famStatusChanged) {
-        await AsyncStorage.setItem(STORAGE_KEYS.FAMILIES, JSON.stringify(activeFamilies));
+        await setEncryptedJson(STORAGE_KEYS.FAMILIES, activeFamilies);
       }
     }
 
