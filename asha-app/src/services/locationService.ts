@@ -1,6 +1,6 @@
 /**
  * Geodesic location capture, Haversine distance calculation, 50m family edit validation,
- * and 500m nearby discovery helpers.
+ * baseline capture for legacy households, and 500m nearby discovery helpers.
  */
 import { Linking, Platform } from 'react-native';
 import { GeoPointRecord, LocationEvidence } from '../types/storage';
@@ -8,26 +8,39 @@ import { cachedLanguage } from '../utils/storedLanguage';
 
 export const FAMILY_EDIT_RADIUS_METERS = 50;
 export const NEARBY_DISCOVERY_RADIUS_METERS = 500;
-export const MAX_ACCEPTABLE_ACCURACY_METERS = 100;
+export const MAX_ACCEPTABLE_ACCURACY_METERS = 35;
 
 export type LocationPermissionStatus = 'granted' | 'denied' | 'blocked_permanent';
+
+export interface VerifiedLocationEvidence extends LocationEvidence {
+  evidenceNonce: string;
+  operationTimestamp: string;
+  captureType?: 'PROXIMITY_VERIFIED' | 'BASELINE_CAPTURE';
+}
 
 export interface LocationAcquisitionResult {
   ok: boolean;
   point?: GeoPointRecord;
   permissionStatus: LocationPermissionStatus;
   gpsEnabled: boolean;
-  errorCode?: 'permission_denied' | 'permission_blocked' | 'gps_disabled' | 'accuracy_poor' | 'unavailable';
+  errorCode?:
+    | 'permission_denied'
+    | 'permission_blocked'
+    | 'gps_disabled'
+    | 'accuracy_poor'
+    | 'mock_location'
+    | 'unavailable';
   message?: string;
 }
 
 export interface FamilyProximityResult {
   valid: boolean;
   requiresOverride?: boolean;
+  requiresBaselineCapture?: boolean;
   distanceMeters?: number;
   accuracy?: number;
   currentPoint?: GeoPointRecord;
-  evidence?: LocationEvidence;
+  evidence?: VerifiedLocationEvidence;
   mockDetected?: boolean;
   permissionStatus: LocationPermissionStatus;
   gpsEnabled: boolean;
@@ -36,12 +49,85 @@ export interface FamilyProximityResult {
     | 'permission_blocked'
     | 'gps_disabled'
     | 'accuracy_poor'
+    | 'mock_location'
+    | 'baseline_required'
     | 'out_of_range'
     | 'unavailable';
   message: string;
 }
 
 const msg = (en: string, mr: string) => (cachedLanguage() === 'mr' ? mr : en);
+
+function generateEvidenceNonce(): string {
+  const bytes = new Uint8Array(16);
+  const gCrypto = typeof globalThis !== 'undefined' ? (globalThis as any).crypto : undefined;
+  if (gCrypto && typeof gCrypto.getRandomValues === 'function') {
+    gCrypto.getRandomValues(bytes);
+  } else {
+    let loaded = false;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const expoCrypto = require('expo-crypto');
+      if (expoCrypto && typeof expoCrypto.getRandomBytes === 'function') {
+        const rand = expoCrypto.getRandomBytes(16);
+        if (rand instanceof Uint8Array && rand.length === 16) {
+          bytes.set(rand);
+          loaded = true;
+        }
+      }
+    } catch {
+      // Fall through to fail-closed error
+    }
+    if (!loaded && typeof process !== 'undefined' && process.versions?.node) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const nodeCrypto = require('crypto');
+        if (nodeCrypto && typeof nodeCrypto.randomBytes === 'function') {
+          const buf = nodeCrypto.randomBytes(16);
+          if (buf && buf.length === 16) {
+            bytes.set(buf);
+            loaded = true;
+          }
+        }
+      } catch {
+        // Fall through to fail-closed error
+      }
+    }
+    if (!loaded) {
+      throw new Error('CSPRNG_UNAVAILABLE: Cannot generate GPS evidence nonce without secure random source.');
+    }
+  }
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function isAccuracyAcceptable(accuracy: unknown): accuracy is number {
+  return (
+    typeof accuracy === 'number' &&
+    Number.isFinite(accuracy) &&
+    accuracy > 0 &&
+    accuracy <= MAX_ACCEPTABLE_ACCURACY_METERS
+  );
+}
+
+function hasValidCoordinates(point: { latitude?: unknown; longitude?: unknown } | null | undefined): boolean {
+  if (!point) return false;
+  const lat = point.latitude;
+  const lon = point.longitude;
+  return (
+    typeof lat === 'number' &&
+    typeof lon === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180
+  );
+}
 
 /** Reliable geodesic Haversine distance in metres between two WGS84 coordinates. */
 export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -91,23 +177,54 @@ export async function acquireCurrentLocation(options?: {
     return new Promise<LocationAcquisitionResult>((resolve) => {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const acc = pos.coords.accuracy;
-          if (requireAcc && Number.isFinite(acc) && acc > MAX_ACCEPTABLE_ACCURACY_METERS) {
+          const rawAcc = pos.coords.accuracy;
+          const acc = typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? rawAcc : undefined;
+          const point: GeoPointRecord = {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: acc,
+            capturedAt: new Date().toISOString(),
+            provider: 'browser_geolocation',
+            mocked: Boolean((pos as any).mocked),
+          };
+          if (!hasValidCoordinates(point)) {
+            resolve({
+              ok: false,
+              permissionStatus: 'granted',
+              gpsEnabled: true,
+              errorCode: 'unavailable',
+              message: msg(
+                'Could not detect valid coordinates. Please retry.',
+                'वैध लोकेशन निर्देशांक मिळाले नाहीत. कृपया पुन्हा प्रयत्न करा.'
+              ),
+            });
+            return;
+          }
+          if (point.mocked) {
+            resolve({
+              ok: false,
+              permissionStatus: 'granted',
+              gpsEnabled: true,
+              errorCode: 'mock_location',
+              point,
+              message: msg(
+                'Mock or fake GPS location detected. Disable mock location apps and try again.',
+                'बनावट (मॉक) GPS लोकेशन आढळले आहे. कृपया बनावट लोकेशन बंद करून पुन्हा प्रयत्न करा.'
+              ),
+            });
+            return;
+          }
+          if (requireAcc && !isAccuracyAcceptable(acc)) {
+            const accLabel = acc != null ? `±${Math.round(acc)} m` : msg('unavailable', 'उपलब्ध नाही');
             resolve({
               ok: false,
               permissionStatus: 'granted',
               gpsEnabled: true,
               errorCode: 'accuracy_poor',
-              point: {
-                latitude: pos.coords.latitude,
-                longitude: pos.coords.longitude,
-                accuracy: acc,
-                capturedAt: new Date().toISOString(),
-                provider: 'browser_geolocation',
-              },
+              point,
               message: msg(
-                `Location accuracy is too low (${Math.round(acc)} m). Move to an open spot and try again.`,
-                `लोकेशन अचूकता खूप कमी आहे (${Math.round(acc)} मी). मोकळ्या जागेत जाऊन पुन्हा प्रयत्न करा.`
+                `Location accuracy (${accLabel}) is not accurate enough (needs ≤ ${MAX_ACCEPTABLE_ACCURACY_METERS} m). Move to an open spot and try again.`,
+                `लोकेशन अचूकता (${accLabel}) पुरेशी नाही (${MAX_ACCEPTABLE_ACCURACY_METERS} मी किंवा कमी हवी). मोकळ्या जागेत जाऊन पुन्हा प्रयत्न करा.`
               ),
             });
             return;
@@ -116,13 +233,7 @@ export async function acquireCurrentLocation(options?: {
             ok: true,
             permissionStatus: 'granted',
             gpsEnabled: true,
-            point: {
-              latitude: pos.coords.latitude,
-              longitude: pos.coords.longitude,
-              accuracy: Number.isFinite(acc) ? acc : undefined,
-              capturedAt: new Date().toISOString(),
-              provider: 'browser_geolocation',
-            },
+            point,
           });
         },
         (err) => {
@@ -216,17 +327,47 @@ export async function acquireCurrentLocation(options?: {
     const pos = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.High,
     });
-    const acc = pos.coords.accuracy ?? undefined;
+    const rawAcc = pos?.coords?.accuracy;
+    const acc = typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? rawAcc : undefined;
+    const isMocked = Boolean((pos as any)?.mocked || (pos as any)?.coords?.mocked);
     const point: GeoPointRecord = {
       latitude: pos.coords.latitude,
       longitude: pos.coords.longitude,
       accuracy: acc,
       capturedAt: new Date().toISOString(),
       provider: 'gps',
-      mocked: Boolean((pos as any).mocked),
+      mocked: isMocked,
     };
 
-    if (requireAcc && acc != null && acc > MAX_ACCEPTABLE_ACCURACY_METERS) {
+    if (!hasValidCoordinates(point)) {
+      return {
+        ok: false,
+        permissionStatus: 'granted',
+        gpsEnabled: true,
+        errorCode: 'unavailable',
+        message: msg(
+          'Could not obtain valid GPS coordinates. Ensure clear sky view and retry.',
+          'वैध GPS स्थान मिळू शकले नाही. कृपया पुन्हा प्रयत्न करा.'
+        ),
+      };
+    }
+
+    if (isMocked) {
+      return {
+        ok: false,
+        permissionStatus: 'granted',
+        gpsEnabled: true,
+        errorCode: 'mock_location',
+        point,
+        message: msg(
+          'Mock or fake GPS location detected. Disable mock location apps and try again.',
+          'बनावट (मॉक) GPS लोकेशन आढळले आहे. कृपया बनावट लोकेशन अॅप बंद करून पुन्हा प्रयत्न करा.'
+        ),
+      };
+    }
+
+    if (requireAcc && !isAccuracyAcceptable(acc)) {
+      const accLabel = acc != null ? `±${Math.round(acc)} m` : msg('missing', 'उपलब्ध नाही');
       return {
         ok: false,
         permissionStatus: 'granted',
@@ -234,8 +375,8 @@ export async function acquireCurrentLocation(options?: {
         errorCode: 'accuracy_poor',
         point,
         message: msg(
-          `GPS accuracy is currently ±${Math.round(acc)} m (needs ≤ ${MAX_ACCEPTABLE_ACCURACY_METERS} m). Step outside or wait a few seconds and retry.`,
-          `सध्या GPS अचूकता ±${Math.round(acc)} मी आहे (${MAX_ACCEPTABLE_ACCURACY_METERS} मी पेक्षा कमी हवी). थोडा वेळ थांबून पुन्हा प्रयत्न करा.`
+          `GPS accuracy is currently ${accLabel} (needs > 0 and ≤ ${MAX_ACCEPTABLE_ACCURACY_METERS} m). Step outside or wait a few seconds and retry.`,
+          `सध्या GPS अचूकता ${accLabel} आहे (${MAX_ACCEPTABLE_ACCURACY_METERS} मी किंवा कमी हवी). थोडा वेळ थांबून पुन्हा प्रयत्न करा.`
         ),
       };
     }
@@ -246,7 +387,7 @@ export async function acquireCurrentLocation(options?: {
       gpsEnabled: true,
       point,
     };
-  } catch (e: any) {
+  } catch {
     return {
       ok: false,
       permissionStatus: 'granted',
@@ -260,81 +401,153 @@ export async function acquireCurrentLocation(options?: {
   }
 }
 
+function failFromAcquisition(
+  acquired: LocationAcquisitionResult,
+  extra?: Partial<FamilyProximityResult>
+): FamilyProximityResult {
+  const isMock = acquired.errorCode === 'mock_location' || acquired.point?.mocked === true;
+  return {
+    valid: false,
+    currentPoint: acquired.point,
+    accuracy: acquired.point?.accuracy,
+    mockDetected: isMock,
+    permissionStatus: acquired.permissionStatus,
+    gpsEnabled: acquired.gpsEnabled,
+    errorCode: isMock ? 'mock_location' : acquired.errorCode || 'unavailable',
+    message:
+      acquired.message ||
+      msg(
+        'Location verification failed. Enable GPS and retry.',
+        'लोकेशन पडताळणी अयशस्वी झाली. कृपया GPS सुरू करून पुन्हा प्रयत्न करा.'
+      ),
+    ...extra,
+  };
+}
+
+/**
+ * Explicitly captures baseline coordinates for a legacy household that has no saved GPS location yet.
+ * Enforces high accuracy (<= 35m), non-mocked coordinates, and attaches a fresh CSPRNG nonce.
+ */
+export async function captureFamilyBaselineLocation(): Promise<FamilyProximityResult> {
+  const acquired = await acquireCurrentLocation({ requireHighAccuracy: true });
+  if (!acquired.ok || !acquired.point) {
+    return failFromAcquisition(acquired, { requiresBaselineCapture: true });
+  }
+  if (acquired.point.mocked === true) {
+    return failFromAcquisition({
+      ...acquired,
+      ok: false,
+      errorCode: 'mock_location',
+      message: msg(
+        'Mock or fake GPS location detected. Disable mock location apps and try again.',
+        'बनावट (मॉक) GPS लोकेशन आढळले आहे. कृपया बनावट लोकेशन अॅप बंद करून पुन्हा प्रयत्न करा.'
+      ),
+    }, { requiresBaselineCapture: true });
+  }
+  if (!isAccuracyAcceptable(acquired.point.accuracy)) {
+    return failFromAcquisition({
+      ...acquired,
+      ok: false,
+      errorCode: 'accuracy_poor',
+      message: msg(
+        `GPS accuracy must be ≤ ${MAX_ACCEPTABLE_ACCURACY_METERS} m to capture baseline location.`,
+        `मूळ लोकेशन नोंदवण्यासाठी GPS अचूकता ${MAX_ACCEPTABLE_ACCURACY_METERS} मी किंवा कमी हवी.`
+      ),
+    }, { requiresBaselineCapture: true });
+  }
+
+  const evidence: VerifiedLocationEvidence = {
+    ...acquired.point,
+    distanceMeters: 0,
+    withinRadius: true,
+    captureType: 'BASELINE_CAPTURE',
+    evidenceNonce: generateEvidenceNonce(),
+    operationTimestamp: new Date().toISOString(),
+  };
+
+  return {
+    valid: true,
+    distanceMeters: 0,
+    accuracy: acquired.point.accuracy,
+    currentPoint: acquired.point,
+    evidence,
+    mockDetected: false,
+    permissionStatus: acquired.permissionStatus,
+    gpsEnabled: acquired.gpsEnabled,
+    message: msg(
+      `House baseline location captured (±${Math.round(acquired.point.accuracy)} m accuracy).`,
+      `घराचे मूळ लोकेशन नोंदवले (±${Math.round(acquired.point.accuracy)} मी अचूकता).`
+    ),
+  };
+}
+
 /**
  * Validates that the worker is physically within 50 metres of the family's saved location
- * with sufficient GPS accuracy. Never silently allows submission when location fails.
+ * with sufficient GPS accuracy (<= 35m) and non-mocked coordinates.
+ * Legacy families without saved GPS fail closed with `requiresBaselineCapture: true`.
  */
 export async function validateProximityToFamily(
   familyLocation?: GeoPointRecord | null
 ): Promise<FamilyProximityResult> {
-  if (!familyLocation || !Number.isFinite(familyLocation.latitude) || !Number.isFinite(familyLocation.longitude)) {
-    // Legacy record without saved GPS: capture current location as evidence so worker can proceed safely
-    const acquired = await acquireCurrentLocation({ requireHighAccuracy: true });
-    if (!acquired.ok || !acquired.point) {
-      return {
-        valid: false,
-        permissionStatus: acquired.permissionStatus,
-        gpsEnabled: acquired.gpsEnabled,
-        errorCode: acquired.errorCode || 'unavailable',
-        message:
-          acquired.message ||
-          msg(
-            'Current GPS location is required to submit family changes.',
-            'कुटुंबातील बदल सबमिट करण्यासाठी सध्याचे GPS लोकेशन आवश्यक आहे.'
-          ),
-      };
-    }
+  if (!hasValidCoordinates(familyLocation)) {
     return {
-      valid: true,
-      distanceMeters: 0,
-      accuracy: acquired.point.accuracy,
-      currentPoint: acquired.point,
-      mockDetected: acquired.point.mocked,
-      evidence: {
-        ...acquired.point,
-        distanceMeters: 0,
-        withinRadius: true,
-      },
-      permissionStatus: acquired.permissionStatus,
-      gpsEnabled: acquired.gpsEnabled,
+      valid: false,
+      requiresBaselineCapture: true,
+      permissionStatus: 'granted',
+      gpsEnabled: true,
+      errorCode: 'baseline_required',
       message: msg(
-        'Location verified and captured for this family record.',
-        'या कुटुंबासाठी लोकेशन पडताळले आणि नोंदवले आहे.'
+        'This house does not have a saved location yet. Capture the baseline house location before submitting.',
+        'या घराचे पूर्वीचे लोकेशन नोंदवलेले नाही. सबमिट करण्यापूर्वी कृपया घराचे मूळ लोकेशन नोंदवा.'
       ),
     };
   }
 
   const acquired = await acquireCurrentLocation({ requireHighAccuracy: true });
   if (!acquired.ok || !acquired.point) {
-    return {
-      valid: false,
-      currentPoint: acquired.point,
-      accuracy: acquired.point?.accuracy,
-      permissionStatus: acquired.permissionStatus,
-      gpsEnabled: acquired.gpsEnabled,
-      errorCode: acquired.errorCode || 'unavailable',
-      message:
-        acquired.message ||
-        msg(
-          'Location verification failed. Enable GPS and retry.',
-          'लोकेशन पडताळणी अयशस्वी झाली. कृपया GPS सुरू करून पुन्हा प्रयत्न करा.'
-        ),
-    };
+    return failFromAcquisition(acquired);
+  }
+
+  if (acquired.point.mocked === true) {
+    return failFromAcquisition({
+      ...acquired,
+      ok: false,
+      errorCode: 'mock_location',
+      message: msg(
+        'Mock or fake GPS location detected. Disable mock location apps and try again.',
+        'बनावट (मॉक) GPS लोकेशन आढळले आहे. कृपया बनावट लोकेशन अॅप बंद करून पुन्हा प्रयत्न करा.'
+      ),
+    });
+  }
+
+  if (!isAccuracyAcceptable(acquired.point.accuracy)) {
+    return failFromAcquisition({
+      ...acquired,
+      ok: false,
+      errorCode: 'accuracy_poor',
+      message: msg(
+        `GPS accuracy must be > 0 and ≤ ${MAX_ACCEPTABLE_ACCURACY_METERS} m.`,
+        `GPS अचूकता ${MAX_ACCEPTABLE_ACCURACY_METERS} मी किंवा कमी असणे आवश्यक आहे.`
+      ),
+    });
   }
 
   const dist = haversineMeters(
-    familyLocation.latitude,
-    familyLocation.longitude,
+    familyLocation!.latitude,
+    familyLocation!.longitude,
     acquired.point.latitude,
     acquired.point.longitude
   );
   const roundedDist = Math.round(dist * 10) / 10;
   const within = dist <= FAMILY_EDIT_RADIUS_METERS;
 
-  const evidence: LocationEvidence = {
+  const evidence: VerifiedLocationEvidence = {
     ...acquired.point,
     distanceMeters: roundedDist,
     withinRadius: within,
+    captureType: 'PROXIMITY_VERIFIED',
+    evidenceNonce: generateEvidenceNonce(),
+    operationTimestamp: new Date().toISOString(),
   };
 
   if (!within) {
@@ -344,7 +557,7 @@ export async function validateProximityToFamily(
       accuracy: acquired.point.accuracy,
       currentPoint: acquired.point,
       evidence,
-      mockDetected: acquired.point.mocked,
+      mockDetected: false,
       permissionStatus: acquired.permissionStatus,
       gpsEnabled: acquired.gpsEnabled,
       errorCode: 'out_of_range',
@@ -361,12 +574,12 @@ export async function validateProximityToFamily(
     accuracy: acquired.point.accuracy,
     currentPoint: acquired.point,
     evidence,
-    mockDetected: acquired.point.mocked,
+    mockDetected: false,
     permissionStatus: acquired.permissionStatus,
     gpsEnabled: acquired.gpsEnabled,
     message: msg(
-      `Location verified (${Math.round(dist)} m away, ±${Math.round(acquired.point.accuracy || 0)} m accuracy).`,
-      `लोकेशन पडताळले (${Math.round(dist)} मी अंतर, ±${Math.round(acquired.point.accuracy || 0)} मी अचूकता).`
+      `Location verified (${Math.round(dist)} m away, ±${Math.round(acquired.point.accuracy)} m accuracy).`,
+      `लोकेशन पडताळले (${Math.round(dist)} मी अंतर, ±${Math.round(acquired.point.accuracy)} मी अचूकता).`
     ),
   };
 }

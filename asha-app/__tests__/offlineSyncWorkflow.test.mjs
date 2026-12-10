@@ -35,6 +35,18 @@ function createAsyncStorageMock(backingStore) {
 
 function loadAppRuntime(backingStore, extraMocks = {}) {
   const asyncStorage = createAsyncStorageMock(backingStore);
+  const keystoreBacking = backingStore.__testKeystore || (backingStore.__testKeystore = new Map());
+  const testKeystore = {
+    async getItemAsync(k) {
+      return keystoreBacking.has(k) ? keystoreBacking.get(k) : null;
+    },
+    async setItemAsync(k, v) {
+      keystoreBacking.set(k, String(v));
+    },
+    async deleteItemAsync(k) {
+      keystoreBacking.delete(k);
+    },
+  };
   const cache = new Map();
 
   function loadTsModule(relPath) {
@@ -66,6 +78,9 @@ function loadAppRuntime(backingStore, extraMocks = {}) {
       if (spec === 'expo-file-system') {
         return extraMocks.expoFs || {};
       }
+      if (spec.startsWith('@noble/')) {
+        return require(spec);
+      }
       if (spec.startsWith('.')) {
         const base = path.resolve(dir, spec);
         for (const ext of ['.ts', '.tsx', '.js']) {
@@ -79,11 +94,14 @@ function loadAppRuntime(backingStore, extraMocks = {}) {
 
     const fn = new vm.Script(`(function(exports, require, module) {\n${transpiled}\n})`, { filename: fullPath });
     fn.runInThisContext()(mod.exports, localRequire, mod);
+    if (relPath === 'src/storage/secureDataStore.ts' && typeof mod.exports.configureTestKeystore === 'function') {
+      mod.exports.configureTestKeystore(testKeystore);
+    }
     cache.set(relPath, mod.exports);
     return mod.exports;
   }
 
-  return { loadTsModule, asyncStorage };
+  return { loadTsModule, asyncStorage, testKeystore };
 }
 
 test('Scenarios 1, 2 & 5: Offline family/visit creation persists across simulated app restart and counts only Completed flats', async () => {

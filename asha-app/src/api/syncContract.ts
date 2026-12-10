@@ -19,11 +19,17 @@ import {
 } from '../types/storage';
 import { parseAffirmative, toIsoDate } from '../services/maternalMath';
 
+export interface NormalizedLocationEvidence extends LocationEvidence {
+  evidenceNonce?: string;
+  operationTimestamp?: string;
+  captureType?: string;
+}
+
 export function normalizeLocationEvidence(
   ev: any,
   fallbackGeo?: any,
   fallbackCapturedAt?: string
-): LocationEvidence | undefined {
+): NormalizedLocationEvidence | undefined {
   const src = ev && typeof ev === 'object' ? ev : fallbackGeo && typeof fallbackGeo === 'object' ? fallbackGeo : null;
   if (!src) return undefined;
   const lat = Number(src.latitude);
@@ -49,6 +55,15 @@ export function normalizeLocationEvidence(
       ? { distanceMeters: Number(src.distanceMeters) }
       : {}),
     ...(src.withinRadius != null ? { withinRadius: Boolean(src.withinRadius) } : {}),
+    ...(typeof src.evidenceNonce === 'string' && src.evidenceNonce.trim()
+      ? { evidenceNonce: src.evidenceNonce.trim() }
+      : {}),
+    ...(typeof src.operationTimestamp === 'string' && src.operationTimestamp.trim()
+      ? { operationTimestamp: src.operationTimestamp.trim() }
+      : {}),
+    ...(typeof src.captureType === 'string' && src.captureType.trim()
+      ? { captureType: src.captureType.trim() }
+      : {}),
   };
 }
 
@@ -66,6 +81,7 @@ export interface UploadBody {
   visitLogs: Record<string, any>[];
   deletedFamilies: Record<string, any>[];
   deletedMembers: Record<string, any>[];
+  deletionEvidences: Record<string, any>[];
 }
 
 export interface BuiltUpload {
@@ -134,6 +150,7 @@ function getCoalesceKey(item: OutboxItem): string | null {
     case 'DELETE_FAMILY':
       return p.id != null ? `delete-family:${p.id}` : null;
     case 'ADD_MEMBER':
+    case 'UPDATE_PREGNANCY_CARE' as any:
       return p.id != null ? `member:${p.id}` : null;
     case 'DELETE_MEMBER':
       return p.id != null ? `delete-member:${p.id}` : null;
@@ -202,6 +219,7 @@ function dependencyRank(action: OutboxItem['action']): number {
     case 'UPDATE_FAMILY':
       return 0;
     case 'ADD_MEMBER':
+    case 'UPDATE_PREGNANCY_CARE' as any:
       return 1;
     case 'SUBMIT_SURVEY':
     case 'UPDATE_CHILD_VACCINE':
@@ -242,6 +260,7 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
     visitLogs: [],
     deletedFamilies: [],
     deletedMembers: [],
+    deletionEvidences: [],
   };
   const uploadedIds: string[] = [];
   const anmSends: OutboxItem[] = [];
@@ -337,7 +356,8 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
         uploadedIds.push(item.id);
         break;
       }
-      case 'ADD_MEMBER': {
+      case 'ADD_MEMBER':
+      case 'UPDATE_PREGNANCY_CARE' as any: {
         const memEv = normalizeLocationEvidence(p.locationEvidence, undefined, item.createdAt);
         body.members.push({
           ...base,
@@ -369,25 +389,53 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
         break;
       }
       case 'DELETE_FAMILY': {
+        const delFamEv = normalizeLocationEvidence(p.locationEvidence, undefined, item.createdAt);
         body.deletedFamilies.push({
           ...base,
           clientUuid: p.id,
           serverId: p.serverId ?? null,
           sequentialNumber: p.sequentialNumber ?? null,
+          ...(delFamEv ? { locationEvidence: delFamEv } : {}),
         });
+        if (delFamEv) {
+          body.deletionEvidences.push({
+            outboxId: item.id,
+            entity: 'DELETE_FAMILY',
+            clientUuid: p.id,
+            serverId: p.serverId ?? null,
+            sequentialNumber: p.sequentialNumber ?? null,
+            locationEvidence: delFamEv,
+          });
+        }
         uploadedIds.push(item.id);
         break;
       }
       case 'DELETE_MEMBER': {
+        const delMemEv = normalizeLocationEvidence(p.locationEvidence, undefined, item.createdAt);
+        const famSrvId = p.familyServerId ?? famServerId(p.familyUnitId) ?? null;
+        const famSeqNum = p.familySequentialNumber ?? famSeq(p.familyUnitId) ?? null;
         body.deletedMembers.push({
           ...base,
           clientUuid: p.id,
           serverId: p.serverId ?? null,
           familyClientUuid: p.familyUnitId ?? null,
-          familyServerId: p.familyServerId ?? famServerId(p.familyUnitId) ?? null,
-          familySequentialNumber: p.familySequentialNumber ?? famSeq(p.familyUnitId) ?? null,
+          familyServerId: famSrvId,
+          familySequentialNumber: famSeqNum,
           name: p.name ?? null,
+          ...(delMemEv ? { locationEvidence: delMemEv } : {}),
         });
+        if (delMemEv) {
+          body.deletionEvidences.push({
+            outboxId: item.id,
+            entity: 'DELETE_MEMBER',
+            clientUuid: p.id,
+            serverId: p.serverId ?? null,
+            familyClientUuid: p.familyUnitId ?? null,
+            familyServerId: famSrvId,
+            familySequentialNumber: famSeqNum,
+            locationEvidence: delMemEv,
+          });
+        }
         uploadedIds.push(item.id);
         break;
       }
