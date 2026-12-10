@@ -627,22 +627,21 @@ public class MbmcFinanceAndReportsController {
         Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
         MapSqlParameterSource fp = scopedFac != null ? new MapSqlParameterSource("fid", scopedFac) : new MapSqlParameterSource();
 
-        String visitsPendingCond =
-                "(re.review_status = 'PENDING_VERIFICATION' " +
-                "OR (re.id IS NULL AND NOT ((v.offline_id IS NOT NULL OR f.latitude IS NOT NULL OR f.building_latitude IS NOT NULL) AND v.visit_status = 'Completed')))";
+        String famDueCond = "((f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL))";
 
         List<Map<String, Object>> byFacility = jdbc.queryForList(
                 "SELECT fac.id, fac.name, COALESCE(NULLIF(fac.officer_in_charge,''), fac.facility_type) AS \"secondaryLabel\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE w.facility_id = fac.id AND (w.is_active IS NULL OR w.is_active = TRUE) AND UPPER(COALESCE(w.role,'ASHA')) = 'ASHA') AS \"ashaCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE w.facility_id = fac.id AND (w.is_active IS NULL OR w.is_active = TRUE)) AS \"ashaCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE sa.facility_id = fac.id AND sa.status = 'ACTIVE') AS \"areaCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND f.asha_worker_phone IS NOT NULL) AS \"familyCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"familyCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + famDueCond + ") AS \"housesDue\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.visit_logs v JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " WHERE w.facility_id = fac.id AND v.visit_status = 'Completed') AS \"visitsCompleted\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id LEFT JOIN clinicqueue.family_units f ON f.id = v.family_unit_id WHERE w.facility_id = fac.id AND " + visitsPendingCond + ") AS \"visitsPendingConfirm\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE w.facility_id = fac.id AND COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION') AS \"visitsPendingConfirm\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED')) AS \"activitiesPending\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS \"activitiesPending\", " +
                 "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE c.facility_id = fac.id AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE c.facility_id = fac.id AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\" " +
                 "FROM clinicqueue.mbmc_facilities fac " +
@@ -651,22 +650,23 @@ public class MbmcFinanceAndReportsController {
 
         String w10 = d10("w.phone");
         List<Map<String, Object>> byAsha = jdbc.queryForList(
-                "SELECT w.phone AS id, w.name, COALESCE(NULLIF(w.village_name,''), fac.name, 'Mira-Bhayandar') AS \"secondaryLabel\", " +
+                "SELECT w.phone AS id, w.name, COALESCE(NULLIF(w.village_name,''), fac.name, 'Mira-Bhayandar') || ' · ' || UPPER(COALESCE(w.role,'ASHA')) AS \"secondaryLabel\", " +
                 "1 AS \"ashaCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE " + d10("sa.assigned_asha_phone") + " = " + w10 + " AND sa.status = 'ACTIVE') AS \"areaCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"familyCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + famDueCond + ") AS \"housesDue\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND v.visit_status = 'Completed') AS \"visitsCompleted\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id LEFT JOIN clinicqueue.family_units f ON f.id = v.family_unit_id WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND " + visitsPendingCond + ") AS \"visitsPendingConfirm\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION') AS \"visitsPendingConfirm\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED')) AS \"activitiesPending\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS \"activitiesPending\", " +
                 "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE " + d10("c.asha_worker_phone") + " = " + w10 + " AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE " + d10("c.asha_worker_phone") + " = " + w10 + " AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\" " +
                 "FROM clinicqueue.asha_workers w " +
                 "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id " +
-                "WHERE (w.is_active IS NULL OR w.is_active = TRUE) AND UPPER(COALESCE(w.role,'ASHA')) = 'ASHA' " +
+                "WHERE (w.is_active IS NULL OR w.is_active = TRUE) " +
                 (scopedFac != null ? "AND w.facility_id = :fid " : "") +
                 "ORDER BY w.name", fp);
 
@@ -839,9 +839,9 @@ public class MbmcFinanceAndReportsController {
                         "CASE " +
                         "  WHEN re.review_status = 'VERIFIED' THEN 'Confirmed' " +
                         "  WHEN re.review_status = 'RETURNED' THEN 'Sent Back' " +
-                        "  WHEN re.review_status = 'REJECTED' THEN 'Rejected' " +
-                        "  WHEN re.review_status IS NULL AND (v.offline_id IS NOT NULL OR f.latitude IS NOT NULL OR f.building_latitude IS NOT NULL) AND v.visit_status = 'Completed' THEN 'Location Verified (50m GPS)' " +
-                        "  ELSE 'Waiting Review' " +
+                        "  WHEN re.review_status = 'REJECTED' THEN 'Declined' " +
+                        "  WHEN v.visit_status = 'Completed' THEN 'Completed' " +
+                        "  ELSE 'Pending' " +
                         "END AS \"confirmationStatus\", " +
                         "COALESCE(NULLIF(v.notes,''), NULLIF(v.outcome,''), '—') AS notes " +
                         "FROM clinicqueue.visit_logs v " +

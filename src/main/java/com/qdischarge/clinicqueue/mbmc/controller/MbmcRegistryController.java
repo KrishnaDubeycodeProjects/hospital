@@ -78,7 +78,10 @@ public class MbmcRegistryController {
                 "w.block_name AS \"blockName\", w.district_name AS \"districtName\", w.anm_phone AS \"anmPhone\", " +
                 "w.supervisor_phone AS \"supervisorPhone\", w.facility_id AS \"facilityId\", f.name AS \"facilityName\", " +
                 "UPPER(COALESCE(w.role, 'ASHA')) AS role, COALESCE(w.is_active, TRUE) AS \"isActive\", " +
-                "COALESCE(w.availability_status, 'ACTIVE') AS \"availabilityStatus\", w.joining_date AS \"joiningDate\", " +
+                "COALESCE(w.availability_status, 'ACTIVE') AS \"availabilityStatus\", " +
+                "COALESCE((SELECT wa.status FROM clinicqueue.worker_attendance wa WHERE " + d10("wa.asha_worker_phone") + " = " + w10 +
+                "  AND wa.attendance_date = CURRENT_DATE ORDER BY wa.marked_at DESC LIMIT 1), 'NOT_MARKED') AS \"todayAttendance\", " +
+                "w.joining_date AS \"joiningDate\", " +
                 "w.coverage_area AS \"coverageArea\", w.preferred_language AS \"preferredLanguage\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_units fu WHERE " + d10("fu.asha_worker_phone") + " = " + w10 +
                 "  AND (fu.is_deleted IS NULL OR fu.is_deleted = FALSE)) AS \"householdCount\", " +
@@ -317,7 +320,7 @@ public class MbmcRegistryController {
                 "FROM clinicqueue.family_units f " +
                 "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("f.asha_worker_phone") + " " +
                 "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = f.facility_id " +
-                "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND f.asha_worker_phone IS NOT NULL");
+                "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE)");
         MapSqlParameterSource params = new MapSqlParameterSource();
         Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
         if (scopedFac != null) {
@@ -337,7 +340,7 @@ public class MbmcRegistryController {
                        "OR LOWER(COALESCE(f.flat_unit_number,'')) LIKE LOWER(:q))");
             params.addValue("q", "%" + search.trim() + "%");
         }
-        sql.append(" ORDER BY f.building_name NULLS LAST, f.wing NULLS LAST, f.floor NULLS LAST, f.flat_unit_number NULLS LAST, f.house_number LIMIT 300");
+        sql.append(" ORDER BY f.building_name NULLS LAST, f.wing NULLS LAST, f.floor NULLS LAST, f.flat_unit_number NULLS LAST, f.house_number LIMIT 1000");
 
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), params);
         boolean canUnmask = p.can(MbmcPermission.BENEFICIARY_SENSITIVE_UNMASK);
@@ -364,10 +367,10 @@ public class MbmcRegistryController {
                 "COALESCE(NULLIF(f.floor, ''), '-') AS \"floor\", " +
                 "COUNT(*) AS \"householdCount\", " +
                 "COUNT(*) FILTER (WHERE f.last_visited_at >= NOW() - INTERVAL '30 days') AS \"visited30d\", " +
-                "COUNT(*) FILTER (WHERE f.next_visit_date < CURRENT_DATE) AS \"overdueCount\" " +
+                "COUNT(*) FILTER (WHERE (f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL)) AS \"overdueCount\" " +
                 "FROM clinicqueue.family_units f " +
                 "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = f.facility_id " +
-                "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND f.asha_worker_phone IS NOT NULL");
+                "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE)");
         MapSqlParameterSource params = new MapSqlParameterSource();
         if (scopedFac != null) {
             sql.append(" AND f.facility_id = :fid");

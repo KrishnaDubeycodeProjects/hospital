@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { mbmcApi } from '../../api/mbmcClient';
 import { useToast } from '../../context/ToastContext';
+import { downloadFormattedMbmcPdf } from './mbmcPdf';
 import {
   DataTable,
   LoadingBlock,
@@ -858,6 +859,7 @@ export function MbmcReportsPage() {
     return masterRows.reduce(
       (acc, r) => ({
         families: acc.families + Number(r.familyCount || 0),
+        housesDue: acc.housesDue + Number(r.housesDue || 0),
         pregnant: acc.pregnant + Number(r.pregnantCount || 0),
         highRisk: acc.highRisk + Number(r.highRiskPregCount || 0),
         children: acc.children + Number(r.childUnder5Count || 0),
@@ -865,7 +867,7 @@ export function MbmcReportsPage() {
         pending: acc.pending + Number(r.visitsPendingConfirm || 0) + Number(r.activitiesPending || 0),
         incentives: acc.incentives + Number(r.incentiveTotalInr || 0),
       }),
-      { families: 0, pregnant: 0, highRisk: 0, children: 0, confirmed: 0, pending: 0, incentives: 0 },
+      { families: 0, housesDue: 0, pregnant: 0, highRisk: 0, children: 0, confirmed: 0, pending: 0, incentives: 0 },
     );
   }, [masterRows]);
 
@@ -911,6 +913,71 @@ export function MbmcReportsPage() {
     } finally {
       setDrillLoading(false);
     }
+  }
+
+  function handleDownloadMasterPdf() {
+    if (reportKey === 'master_summary') {
+      downloadFormattedMbmcPdf({
+        title: `Master Summary Report (${dimension === 'asha' ? 'By ASHA Worker' : 'By Health Centre'})`,
+        subtitle: 'Consolidated Coverage, Maternal & Child Care, Work Confirmation & Incentives',
+        scopeLabel: master?.scope || 'All MBMC Health Centres',
+        generatedAt: fmtDateTime(master?.generatedAt || new Date().toISOString()),
+        summaryPairs: [
+          { label: 'Total Families', value: masterTotals.families },
+          { label: 'Due Visits', value: masterTotals.housesDue },
+          { label: 'Pregnant Mothers', value: `${masterTotals.pregnant} (${masterTotals.highRisk} HR)` },
+          { label: 'Incentive Due', value: `INR ${masterTotals.incentives.toLocaleString('en-IN')}` },
+        ],
+        columns: [
+          { key: 'name', label: dimension === 'asha' ? 'ASHA Worker' : 'Health Centre', pdfRender: (r) => `${r.name}${r.secondaryLabel ? ` (${r.secondaryLabel})` : ''}` },
+          { key: 'ashaCount', label: 'ASHAs', align: 'right' },
+          { key: 'familyCount', label: 'Families', align: 'right' },
+          { key: 'housesDue', label: 'Due Visits', align: 'right' },
+          { key: 'pregnantCount', label: 'Pregnant (HR)', align: 'right', pdfRender: (r) => `${r.pregnantCount ?? 0} (${r.highRiskPregCount ?? 0} HR)` },
+          { key: 'childUnder5Count', label: 'Children (<5)', align: 'right' },
+          { key: 'visitsCompleted', label: 'Confirmed', align: 'right', pdfRender: (r) => Number(r.visitsCompleted || 0) + Number(r.activitiesCompleted || 0) },
+          { key: 'visitsPendingConfirm', label: 'Pending Work', align: 'right', pdfRender: (r) => Number(r.visitsPendingConfirm || 0) + Number(r.activitiesPending || 0) },
+          { key: 'incentiveTotalInr', label: 'Incentives (INR)', align: 'right', pdfRender: (r) => Number(r.incentiveTotalInr || 0).toLocaleString('en-IN') },
+        ],
+        rows: masterRows,
+        filename: `mbmc_master_summary_${dimension}_${new Date().toISOString().slice(0, 10)}.pdf`,
+      });
+      toast.success('Formatted PDF downloaded');
+      return;
+    }
+    const secRows = report?.rows || [];
+    const secCols = secRows.length > 0 ? Object.keys(secRows[0]).map((k) => ({ key: k, label: k })) : [];
+    downloadFormattedMbmcPdf({
+      title: report?.metadata?.title || 'Operational Health Report',
+      scopeLabel: report?.metadata?.scope || 'All MBMC Centres',
+      generatedAt: fmtDateTime(report?.metadata?.generatedAt || new Date().toISOString()),
+      summaryPairs: [{ label: 'Total Rows', value: secRows.length }],
+      columns: secCols,
+      rows: secRows,
+      filename: `mbmc_${reportKey}_${new Date().toISOString().slice(0, 10)}.pdf`,
+    });
+    toast.success('Formatted PDF downloaded');
+  }
+
+  function handleDownloadDrilldownPdf() {
+    if (!drillContext) return;
+    const rows = drillData?.rows || [];
+    const summaryPairs = Object.entries(drillData?.summary || {}).map(([k, v]) => ({
+      label: formatSettingFieldLabel(k),
+      value: typeof v === 'number' && k.toLowerCase().includes('inr') ? `INR ${v.toLocaleString('en-IN')}` : String(v ?? 0),
+    }));
+    const safeName = String(drillContext.rowTitle || 'report').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    downloadFormattedMbmcPdf({
+      title: drillData?.title || `${drillContext.rowTitle} — Detailed Report`,
+      subtitle: drillData?.subtitle || '',
+      scopeLabel: drillContext.rowTitle,
+      generatedAt: fmtDateTime(new Date().toISOString()),
+      summaryPairs,
+      columns: drillColumns,
+      rows,
+      filename: `mbmc_${safeName}_${drillContext.metric || 'all'}_${new Date().toISOString().slice(0, 10)}.pdf`,
+    });
+    toast.success('Formatted PDF downloaded');
   }
 
   function handleExportMasterCsv() {
@@ -1026,8 +1093,8 @@ export function MbmcReportsPage() {
                 <button type="button" onClick={load} style={touchBtn('secondary')}>
                   <RefreshCw size={15} /> Refresh
                 </button>
-                <button type="button" onClick={() => window.print()} style={touchBtn('primary')}>
-                  <Printer size={15} /> Print / Save PDF
+                <button type="button" onClick={handleDownloadMasterPdf} style={touchBtn('primary')}>
+                  <Download size={15} /> Download PDF
                 </button>
                 <button
                   type="button"
@@ -1106,7 +1173,7 @@ export function MbmcReportsPage() {
                 marginBottom: '16px',
               }}
             >
-              <StatCard label="Total Families" value={masterTotals.families} tone="teal" />
+              <StatCard label="Total Families" value={masterTotals.families} hint={`${masterTotals.housesDue} due for visit`} tone="teal" />
               <StatCard
                 label="Pregnant Mothers"
                 value={masterTotals.pregnant}
@@ -1124,7 +1191,7 @@ export function MbmcReportsPage() {
 
             <Panel
               title={dimension === 'asha' ? 'ASHA-wise Complete Health Summary' : 'Health Centre-wise Complete Summary'}
-              subtitle="Click any row or number cell to open its detailed printable PDF report"
+              subtitle="Click any row or number cell to inspect & download its formatted PDF report"
               noPadding
             >
               {loading ? (
@@ -1167,6 +1234,29 @@ export function MbmcReportsPage() {
                           title="Open Families PDF Report"
                         >
                           {r.familyCount ?? 0}
+                        </button>
+                      ),
+                    },
+                    {
+                      key: 'housesDue',
+                      label: 'Due Visits',
+                      align: 'right',
+                      render: (r) => (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openDrilldown(r, 'families');
+                          }}
+                          style={{
+                            ...metricBtnStyle,
+                            backgroundColor: Number(r.housesDue || 0) > 0 ? '#FEF2F2' : '#F8FAFC',
+                            borderColor: Number(r.housesDue || 0) > 0 ? '#FECACA' : '#E2E8F0',
+                            color: Number(r.housesDue || 0) > 0 ? '#B91C1C' : '#475569',
+                          }}
+                          title="Open Due Families PDF Report"
+                        >
+                          {r.housesDue ?? 0}
                         </button>
                       ),
                     },
@@ -1357,8 +1447,8 @@ export function MbmcReportsPage() {
             >
               <strong style={{ fontSize: '14px', color: '#0F172A' }}>Detailed PDF Report Preview</strong>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                <button type="button" onClick={() => window.print()} style={touchBtn('primary')}>
-                  <Printer size={15} /> Print / Save PDF
+                <button type="button" onClick={handleDownloadDrilldownPdf} disabled={drillLoading} style={touchBtn('primary')}>
+                  <Download size={15} /> Download PDF
                 </button>
                 <button
                   type="button"

@@ -152,6 +152,8 @@ export const mbmcApi = {
   reassignAssignment: (id, body) => post(`/api/mbmc/assignments/${id}/reassign`, body),
   verifyAssignment: (id, reason) => post(`/api/mbmc/assignments/${id}/verify`, reason ? { reason } : {}),
   confirmAllAssignments: (body = {}) => post('/api/mbmc/assignments/confirm-all', body),
+  pendingWorkByAsha: (facilityId) => get('/api/mbmc/work/pending-by-asha', facilityId ? { facilityId } : undefined),
+  confirmWorkByAsha: (body = {}) => post('/api/mbmc/work/confirm-by-asha', body),
   listVisits: (params) => get('/api/mbmc/visits', params),
   reviewVisit: (id, decision, reason) => post(`/api/mbmc/visits/${id}/review`, { decision, reason }),
   confirmAllVisits: (body = {}) => post('/api/mbmc/visits/confirm-all', body),

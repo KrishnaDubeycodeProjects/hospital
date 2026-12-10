@@ -41,16 +41,17 @@ const ATTENDANCE_OPTIONS = [
   { key: 'INACTIVE', label: 'Inactive', tone: 'red', dot: '#DC2626', bg: '#FEF2F2', border: '#FECACA', text: '#991B1B' },
 ];
 
-function normalizeAttendanceKey(status) {
+function normalizeAttendanceKey(status, todayAttendance) {
+  const att = String(todayAttendance || '').toUpperCase();
   const s = String(status || 'ACTIVE').toUpperCase();
-  if (s === 'TRAINING' || s === 'ON_DUTY' || s === 'OD') return 'TRAINING';
-  if (s === 'ON_LEAVE') return 'ON_LEAVE';
-  if (s === 'INACTIVE') return 'INACTIVE';
+  if (s === 'INACTIVE' || s === 'OFF_DUTY') return 'INACTIVE';
+  if (s === 'ON_LEAVE' || att === 'ABSENT') return 'ON_LEAVE';
+  if (s === 'TRAINING' || s === 'ON_DUTY' || s === 'OD' || att === 'OD') return 'TRAINING';
   return 'ACTIVE';
 }
 
-function getAttendanceMeta(status) {
-  const key = normalizeAttendanceKey(status);
+function getAttendanceMeta(status, todayAttendance) {
+  const key = normalizeAttendanceKey(status, todayAttendance);
   return ATTENDANCE_OPTIONS.find((o) => o.key === key) || ATTENDANCE_OPTIONS[0];
 }
 
@@ -137,7 +138,7 @@ export function MbmcAshaManagementPage() {
   const attendanceCounts = useMemo(() => {
     const counts = { ACTIVE: 0, TRAINING: 0, ON_LEAVE: 0, INACTIVE: 0 };
     workers.forEach((w) => {
-      counts[normalizeAttendanceKey(w.availabilityStatus)] += 1;
+      counts[normalizeAttendanceKey(w.availabilityStatus, w.todayAttendance)] += 1;
     });
     return counts;
   }, [workers]);
@@ -145,7 +146,7 @@ export function MbmcAshaManagementPage() {
   const visibleWorkers = useMemo(() => {
     if (!statusFilter) return workers;
     const target = normalizeAttendanceKey(statusFilter);
-    return workers.filter((w) => normalizeAttendanceKey(w.availabilityStatus) === target);
+    return workers.filter((w) => normalizeAttendanceKey(w.availabilityStatus, w.todayAttendance) === target);
   }, [workers, statusFilter]);
 
   async function openProfile(row) {
@@ -380,7 +381,7 @@ export function MbmcAshaManagementPage() {
               key: 'availabilityStatus',
               label: 'Availability',
               render: (r) => {
-                const meta = getAttendanceMeta(r.availabilityStatus);
+                const meta = getAttendanceMeta(r.availabilityStatus, r.todayAttendance);
                 return <StatusBadge label={meta.label} tone={meta.tone} />;
               },
             },
@@ -769,14 +770,20 @@ export function MbmcHouseholdManagementPage() {
     const distinctBuildings = new Set(
       filteredHierarchy.map((r) => `${r.locality || ''}::${r.buildingName || 'Independent Houses'}`),
     );
-    const dueCount = filteredHouseholds.filter(isHouseholdVisitDue).length;
+    const useHierarchyTotals = !search.trim() && !incompleteOnly && filteredHierarchy.length > 0;
+    const familiesCount = useHierarchyTotals
+      ? filteredHierarchy.reduce((sum, r) => sum + Number(r.householdCount || 0), 0)
+      : filteredHouseholds.length;
+    const dueCount = useHierarchyTotals
+      ? filteredHierarchy.reduce((sum, r) => sum + Number(r.overdueCount || 0), 0)
+      : filteredHouseholds.filter(isHouseholdVisitDue).length;
     return {
       areas: areaSummary.length,
       buildings: distinctBuildings.size,
-      families: filteredHouseholds.length,
+      families: familiesCount,
       dueForVisit: dueCount,
     };
-  }, [areaSummary.length, filteredHierarchy, filteredHouseholds]);
+  }, [areaSummary.length, filteredHierarchy, filteredHouseholds, search, incompleteOnly]);
 
   async function openHouseholdDetail(row) {
     setSelectedHousehold(row);

@@ -6,7 +6,6 @@ import {
   BarChart3,
   Bell,
   Building2,
-  CheckSquare,
   ClipboardList,
   FileText,
   HeartPulse,
@@ -36,8 +35,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/mbmc', end: true, label: 'Overview', icon: LayoutDashboard, perm: 'OVERVIEW_VIEW' },
       { to: '/mbmc/reports', label: 'All-in-One PDF Reports', icon: BarChart3, perm: 'REPORT_VIEW' },
-      { to: '/mbmc/visits', label: 'Confirm Field Work', icon: CheckSquare, perm: 'VISIT_MONITOR_VIEW' },
-      { to: '/mbmc/assignments', label: 'ASHA Healthcare Work', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/assignments', label: 'ASHA Work & Confirmation', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
     ],
   },
   {

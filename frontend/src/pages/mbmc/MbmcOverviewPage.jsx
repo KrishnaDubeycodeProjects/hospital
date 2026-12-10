@@ -27,18 +27,6 @@ import {
   useMbmc,
 } from './mbmcUi';
 
-function isTodayIso(val) {
-  if (!val) return false;
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return false;
-  const now = new Date();
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  );
-}
-
 export default function MbmcOverviewPage() {
   const { selectedFacilityId, hasPerm } = useMbmc();
   const navigate = useNavigate();
@@ -84,11 +72,11 @@ export default function MbmcOverviewPage() {
     e.stopPropagation();
     setConfirmingAll(true);
     try {
-      const res = await mbmcApi.confirmAllVisits({
+      const res = await mbmcApi.confirmWorkByAsha({
         facilityId: selectedFacilityId || undefined,
       });
-      const count = res?.confirmedCount ?? res?.updated ?? '';
-      toast.success(count ? `Confirmed ${count} pending visits` : 'All pending field work confirmed');
+      const count = res?.confirmedCount ?? 0;
+      toast.success(count > 0 ? `Confirmed ${count} work items across ASHA workers` : 'All ASHA work is already confirmed');
       await load();
     } catch (err) {
       toast.error(err.message || 'Could not confirm pending work');
@@ -106,15 +94,16 @@ export default function MbmcOverviewPage() {
       let onLeave = 0;
       let offDuty = 0;
       for (const w of workers) {
+        const att = String(w.todayAttendance || '').toUpperCase();
         const st = String(w.availabilityStatus || 'ACTIVE').toUpperCase();
         if (w.isActive === false || st === 'INACTIVE' || st === 'OFF_DUTY') {
           offDuty += 1;
-        } else if (st === 'ON_LEAVE' || st === 'TRAINING' || st === 'ABSENT') {
+        } else if (st === 'ON_LEAVE' || att === 'ABSENT') {
           onLeave += 1;
-        } else if (st === 'PRESENT' || isTodayIso(w.lastSyncAt)) {
-          present += 1;
-        } else {
+        } else if (st === 'TRAINING' || st === 'ON_DUTY' || st === 'OD' || att === 'OD') {
           onDuty += 1;
+        } else {
+          present += 1;
         }
       }
       return { present, onDuty, onLeave, offDuty };
@@ -122,8 +111,8 @@ export default function MbmcOverviewPage() {
     const active = Number(kpis.activeAshas || 0);
     const total = Number(kpis.totalAshas || 0);
     return {
-      present: 0,
-      onDuty: active,
+      present: active,
+      onDuty: 0,
       onLeave: 0,
       offDuty: Math.max(0, total - active),
     };
@@ -133,15 +122,17 @@ export default function MbmcOverviewPage() {
 
   const trend = data?.dailyTrend || [];
   const maxTrend = Math.max(1, ...trend.map((d) => Number(d.completed || 0) + Number(d.followUpOrLocked || 0)));
-  const dueOrOverdue = Number(kpis.assignmentsDueToday || 0) + Number(kpis.overdueAssignments || 0);
+  const dueOrOverdue = Number(kpis.householdsDue || 0);
+  const openTasks = Number(kpis.openAssignments || 0);
   const pendingReviews = Number(kpis.pendingReviews || 0);
+  const pendingWorkCount = pendingReviews + openTasks;
   const priorityActions = data?.actionQueue || [];
 
   const attendancePills = [
-    { label: 'Present', count: attendance.present, dot: '#15803D', bg: '#ECFDF5', border: '#A7F3D0', text: '#065F46', status: 'ACTIVE' },
-    { label: 'On Duty', count: attendance.onDuty, dot: '#0F766E', bg: '#F0FDFA', border: '#99F6E4', text: '#115E59', status: 'ACTIVE' },
+    { label: 'Present', count: attendance.present, dot: '#16A34A', bg: '#ECFDF5', border: '#A7F3D0', text: '#065F46', status: 'ACTIVE' },
+    { label: 'On Duty', count: attendance.onDuty, dot: '#2563EB', bg: '#EFF6FF', border: '#BFDBFE', text: '#1E40AF', status: 'TRAINING' },
     { label: 'On Leave', count: attendance.onLeave, dot: '#D97706', bg: '#FFFBEB', border: '#FDE68A', text: '#92400E', status: 'ON_LEAVE' },
-    { label: 'Off Duty', count: attendance.offDuty, dot: '#64748B', bg: '#F1F5F9', border: '#CBD5E1', text: '#334155', status: 'INACTIVE' },
+    { label: 'Inactive', count: attendance.offDuty, dot: '#DC2626', bg: '#FEF2F2', border: '#FECACA', text: '#991B1B', status: 'INACTIVE' },
   ];
 
   return (
@@ -178,7 +169,7 @@ export default function MbmcOverviewPage() {
           border: '1px solid #E2E8F0',
           borderRadius: '12px',
           padding: '10px 14px',
-          marginBottom: '14px',
+          marginBottom: '16px',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
@@ -222,25 +213,16 @@ export default function MbmcOverviewPage() {
         </div>
       </div>
 
-      {/* 50m GPS Auto-Confirm Reassurance Banner */}
-      <NoticeBanner
-        tone="success"
-        title="Auto-Confirmed by 50m Location Lock"
-        action={<StatusBadge label="Location Verified" tone="green" />}
-      >
-        Manual confirmation is not required for GPS-bound visits.
-      </NoticeBanner>
-
       {/* Primary Actionable Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))', gap: '12px', marginBottom: '20px' }}>
-        {/* Pending Work to Confirm with quick Confirm All */}
+        {/* Unified ASHA Work & Confirmation */}
         <div
-          onClick={() => hasPerm('VISIT_MONITOR_VIEW') && navigate('/mbmc/visits')}
-          role={hasPerm('VISIT_MONITOR_VIEW') ? 'button' : undefined}
-          tabIndex={hasPerm('VISIT_MONITOR_VIEW') ? 0 : undefined}
+          onClick={() => hasPerm('ASSIGNMENT_VIEW') && navigate('/mbmc/assignments')}
+          role={hasPerm('ASSIGNMENT_VIEW') ? 'button' : undefined}
+          tabIndex={hasPerm('ASSIGNMENT_VIEW') ? 0 : undefined}
           onKeyDown={
-            hasPerm('VISIT_MONITOR_VIEW')
-              ? (e) => (e.key === 'Enter' || e.key === ' ') && navigate('/mbmc/visits')
+            hasPerm('ASSIGNMENT_VIEW')
+              ? (e) => (e.key === 'Enter' || e.key === ' ') && navigate('/mbmc/assignments')
               : undefined
           }
           style={{
@@ -251,21 +233,21 @@ export default function MbmcOverviewPage() {
             display: 'flex',
             flexDirection: 'column',
             gap: '6px',
-            cursor: hasPerm('VISIT_MONITOR_VIEW') ? 'pointer' : 'default',
+            cursor: hasPerm('ASSIGNMENT_VIEW') ? 'pointer' : 'default',
             boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
             <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-              Pending Work to Confirm
+              Pending ASHA Work
             </span>
-            <Clock size={16} color={pendingReviews > 0 ? '#B45309' : '#15803D'} />
+            <Clock size={16} color={pendingWorkCount > 0 ? '#B45309' : '#15803D'} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-            <div style={{ fontSize: '25px', fontWeight: 800, color: pendingReviews > 0 ? '#B45309' : '#15803D', lineHeight: 1.15 }}>
-              {pendingReviews}
+            <div style={{ fontSize: '25px', fontWeight: 800, color: pendingWorkCount > 0 ? '#B45309' : '#15803D', lineHeight: 1.15 }}>
+              {pendingWorkCount}
             </div>
-            {hasPerm('ASSIGNMENT_VERIFY') && pendingReviews > 0 && (
+            {hasPerm('ASSIGNMENT_VERIFY') && pendingWorkCount > 0 && (
               <button
                 type="button"
                 onClick={handleConfirmAll}
@@ -283,17 +265,17 @@ export default function MbmcOverviewPage() {
             )}
           </div>
           <div style={{ fontSize: '12px', color: '#64748B' }}>
-            {pendingReviews === 0 ? 'All field work confirmed' : 'Tap to review or confirm all'}
+            {pendingWorkCount === 0 ? 'All work confirmed' : `${pendingReviews} visits · ${openTasks} open tasks`}
           </div>
         </div>
 
         <StatCard
-          label="Healthcare Activities"
+          label="Houses Due for Visit"
           value={dueOrOverdue}
-          hint={`${kpis.overdueAssignments ?? 0} overdue · ${kpis.assignmentsDueToday ?? 0} due today`}
+          hint="Matches Families & PDF Reports"
           icon={ClipboardList}
-          tone={Number(kpis.overdueAssignments) > 0 ? 'red' : 'blue'}
-          onClick={() => hasPerm('ASSIGNMENT_VIEW') && navigate('/mbmc/assignments')}
+          tone={dueOrOverdue > 0 ? 'red' : 'blue'}
+          onClick={() => hasPerm('HOUSEHOLD_VIEW') && navigate('/mbmc/households')}
         />
 
         <StatCard
@@ -362,28 +344,51 @@ export default function MbmcOverviewPage() {
 
       {/* Activity Chart & Priority Officer Actions */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px', marginBottom: '20px' }}>
-        <Panel title="Daily Field Visits (Last 14 Days)" subtitle="Completed visits and follow-ups recorded by ASHA workers">
+        <Panel title="Daily Field Visits (Last 14 Days)" subtitle="Visits recorded by ASHA workers each day">
           {trend.length === 0 ? (
             <div style={{ fontSize: '13px', color: '#64748B', padding: '16px 0' }}>
               No field visits recorded in the last 14 days.
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px', height: '148px', paddingTop: '12px' }}>
-              {trend.map((d) => {
-                const c = Number(d.completed || 0);
-                const f = Number(d.followUpOrLocked || 0);
-                const total = c + f;
-                const hPct = Math.max(8, Math.round((total / maxTrend) * 100));
-                return (
-                  <div key={d.date} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+            <div style={{ overflowX: 'auto', paddingBottom: '4px' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px', height: '168px', minWidth: '320px', paddingTop: '20px' }}>
+                {trend.map((d) => {
+                  const c = Number(d.completed || 0);
+                  const f = Number(d.followUpOrLocked || d.followuporlocked || 0);
+                  const total = c + f;
+                  const hPx = total > 0 ? Math.max(14, Math.round((total / maxTrend) * 112)) : 4;
+                  return (
                     <div
-                      title={`${d.date}: ${c} completed, ${f} follow-up`}
-                      style={{ width: '100%', maxWidth: '28px', height: `${hPct}%`, backgroundColor: '#0F766E', borderRadius: '4px 4px 0 0' }}
-                    />
-                    <span style={{ fontSize: '10px', color: '#64748B' }}>{String(d.date).slice(5)}</span>
-                  </div>
-                );
-              })}
+                      key={d.date}
+                      style={{
+                        flex: 1,
+                        height: '100%',
+                        minWidth: '18px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'flex-end',
+                        gap: '4px',
+                      }}
+                    >
+                      <span style={{ fontSize: '10px', fontWeight: 700, color: total > 0 ? '#0F172A' : '#94A3B8', lineHeight: 1 }}>
+                        {total > 0 ? total : ''}
+                      </span>
+                      <div
+                        title={`${d.date}: ${c} completed, ${f} follow-up`}
+                        style={{
+                          width: '100%',
+                          maxWidth: '24px',
+                          height: `${hPx}px`,
+                          backgroundColor: total > 0 ? '#0F766E' : '#E2E8F0',
+                          borderRadius: '4px 4px 0 0',
+                        }}
+                      />
+                      <span style={{ fontSize: '9.5px', color: '#64748B', whiteSpace: 'nowrap' }}>{String(d.date).slice(5)}</span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </Panel>
@@ -430,7 +435,7 @@ export default function MbmcOverviewPage() {
       </div>
 
       {/* Health Centre Coverage */}
-      <Panel title="Health Centre Coverage" subtitle="ASHA workers, families, and overdue work by centre" noPadding>
+      <Panel title="Health Centre Coverage" subtitle="ASHA workers, families, and due visits by centre" noPadding>
         <DataTable
           paginate={false}
           columns={[
@@ -439,12 +444,12 @@ export default function MbmcOverviewPage() {
             { key: 'ashaCount', label: 'ASHAs', align: 'right' },
             { key: 'householdCount', label: 'Families', align: 'right' },
             {
-              key: 'overdueAssignments',
-              label: 'Overdue',
+              key: 'householdsDue',
+              label: 'Due Visits',
               align: 'right',
               render: (r) =>
-                Number(r.overdueAssignments) > 0 ? (
-                  <StatusBadge label={r.overdueAssignments} tone="red" raw />
+                Number(r.householdsDue || 0) > 0 ? (
+                  <StatusBadge label={r.householdsDue} tone="red" raw />
                 ) : (
                   <span style={{ color: '#64748B' }}>0</span>
                 ),
