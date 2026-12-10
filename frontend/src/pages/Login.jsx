@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
-import { doctorApi, otpApi, queueApi } from '../api/client';
+import { doctorApi, otpApi, queueApi, workerAuthApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -25,7 +25,7 @@ const ROLES = [
   { key: 'patient', label: 'Patient', icon: UserCheck },
   { key: 'doctor', label: 'Doctor', icon: Stethoscope },
   { key: 'admin', label: 'Hospital Admin', icon: Building2 },
-  // Community Health Officer & ASHA field worker OTP logins (purpose=WORKER)
+  // Community Health Officer & ASHA field worker logins (Worker ID + Password)
   { key: 'cho', label: 'CHO', icon: ShieldCheck },
   { key: 'asha', label: 'ASHA Worker', icon: Users },
 ];
@@ -97,8 +97,8 @@ export default function Login() {
             {role === 'patient' && <OtpAuthForm kind="patient" redirectTarget={redirectTarget} />}
             {role === 'doctor' && <OtpAuthForm kind="doctor" redirectTarget={redirectTarget} />}
             {role === 'admin' && <AdminAuthForm redirectTarget={redirectTarget} />}
-            {role === 'cho' && <OtpAuthForm kind="cho" redirectTarget={redirectTarget} />}
-            {role === 'asha' && <OtpAuthForm kind="asha" redirectTarget={redirectTarget} />}
+            {role === 'cho' && <WorkerPasswordAuthForm kind="cho" redirectTarget={redirectTarget} />}
+            {role === 'asha' && <WorkerPasswordAuthForm kind="asha" redirectTarget={redirectTarget} />}
             
           </div>
 
@@ -254,32 +254,7 @@ function OtpAuthForm({ kind, redirectTarget }) {
     setVerifying(true);
     setErrorMsg('');
     try {
-      const res = kind === 'cho' || kind === 'asha'
-        ? await otpApi.verifyWorker(fullPhone, fullCode)
-        : await otpApi.verify(fullPhone, fullCode);
-
-      if (kind === 'cho') {
-        // Only a server-verified CHO token opens the sector dashboard.
-        if (res.role !== 'CHO' || !res.token) {
-          setErrorMsg('यह नंबर पंजीकृत सीएचओ के रूप में सत्यापित नहीं है।');
-          return;
-        }
-        login('CHO', res.token);
-        toast.success('सीएचओ सत्यापन सफल।');
-        navigate(effectiveRedirect || '/asha-dashboard');
-        return;
-      }
-
-      if (kind === 'asha') {
-        if (!['ASHA', 'ANM', 'CHO'].includes(res.role) || !res.token) {
-          setErrorMsg('यह नंबर पंजीकृत आशा / स्वास्थ्य कार्यकर्ता के रूप में सत्यापित नहीं है।');
-          return;
-        }
-        login(res.role, res.token);
-        toast.success('ASHA कार्यकर्ता सत्यापन सफल।');
-        navigate(effectiveRedirect || (res.role === 'CHO' ? '/asha-dashboard' : '/asha-dashboard?role=asha'));
-        return;
-      }
+      const res = await otpApi.verify(fullPhone, fullCode);
 
       if (kind === 'patient') {
         login('PATIENT', res.token);
@@ -699,69 +674,337 @@ function AdminAuthForm({ redirectTarget }) {
   );
 }
 
+function getOrCreateWorkerWebDeviceId() {
+  const key = 'worker_web_device_id';
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? `web-${crypto.randomUUID()}`
+      : `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
 /**
- * ASHA Worker & Community Healthcare Officer Workspace Component
+ * Worker ID + Password authentication for CHO, ANM, and ASHA field workers
+ * (replaces disabled routine mobile OTP login for workers).
  */
-function AshaAuthForm() {
+function WorkerPasswordAuthForm({ kind, redirectTarget }) {
+  const [searchParams] = useSearchParams();
+  const effectiveRedirect = redirectTarget || (searchParams.get('redirect') ? decodeURIComponent(searchParams.get('redirect')) : null);
+  const [workerId, setWorkerId] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [mode, setMode] = useState('login'); // 'login' | 'forgot' | 'change_password'
+  const [resetReason, setResetReason] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pendingAuth, setPendingAuth] = useState(null);
+  const { login } = useAuth();
+  const toast = useToast();
   const navigate = useNavigate();
+
+  const isChoTab = kind === 'cho';
+
+  function completeWorkerRedirect(role, token) {
+    login(role, token);
+    if (isChoTab) {
+      toast.success('CHO sign-in successful.');
+      navigate(effectiveRedirect || '/asha-dashboard');
+    } else {
+      toast.success(`${role} worker sign-in successful.`);
+      navigate(effectiveRedirect || (role === 'CHO' ? '/asha-dashboard' : '/asha-dashboard?role=asha'));
+    }
+  }
+
+  async function handleLoginSubmit(e) {
+    e.preventDefault();
+    if (!workerId.trim() || !password) {
+      setErrorMsg('Worker ID and password are required.');
+      return;
+    }
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const deviceId = getOrCreateWorkerWebDeviceId();
+      const res = await workerAuthApi.login(workerId.trim(), password, deviceId);
+      if (isChoTab && res.role !== 'CHO') {
+        setErrorMsg('This account does not have CHO access. Please sign in with a CHO Worker ID.');
+        return;
+      }
+      if (!['ASHA', 'ANM', 'CHO'].includes(res.role) || !res.token) {
+        setErrorMsg('Invalid worker authentication response.');
+        return;
+      }
+      if (res.mustChangePassword) {
+        login(res.role, res.token);
+        setPendingAuth({ role: res.role, currentPassword: password, deviceId });
+        setMode('change_password');
+        toast.info('Temporary password active. Please set a new password to continue.');
+        return;
+      }
+      completeWorkerRedirect(res.role, res.token);
+    } catch (err) {
+      setErrorMsg(err.message || 'Invalid Worker ID or password.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleChangePasswordSubmit(e) {
+    e.preventDefault();
+    if (!newPassword || newPassword.length < 8) {
+      setErrorMsg('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg('New password and confirmation do not match.');
+      return;
+    }
+    if (!pendingAuth) return;
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const res = await workerAuthApi.changePassword(
+        pendingAuth.currentPassword,
+        newPassword,
+        pendingAuth.deviceId,
+        pendingAuth.role
+      );
+      const finalRole = res.role || pendingAuth.role;
+      completeWorkerRedirect(finalRole, res.token);
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to update password.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleForgotSubmit(e) {
+    e.preventDefault();
+    if (!workerId.trim()) {
+      setErrorMsg('Please enter your Worker ID.');
+      return;
+    }
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const res = await workerAuthApi.forgotPassword(workerId.trim(), resetReason.trim() || 'Password reset requested from web portal');
+      toast.success(res.message || 'Password reset request recorded. Contact your CHO or supervisor.');
+      setMode('login');
+      setResetReason('');
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not submit password reset request.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
     <div>
-      <div className="pro-card-header" style={{ textAlign: 'center', padding: '10px 0' }}>
-        <div
-          style={{
-            width: '52px',
-            height: '52px',
-            borderRadius: '14px',
-            backgroundColor: '#DCFCE7',
-            color: '#15803D',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginBottom: '12px',
-            boxShadow: '0 4px 12px rgba(21, 128, 61, 0.15)',
-          }}
-        >
-          <Users size={28} />
-        </div>
-        <h2 className="pro-card-title" style={{ color: '#15803D' }}>
-          ASHA &amp; CHO Community Care Portal
+      <div className="pro-card-header">
+        <h2 className="pro-card-title">
+          {mode === 'change_password'
+            ? 'Set New Worker Password'
+            : mode === 'forgot'
+            ? 'Request Password Reset'
+            : isChoTab
+            ? 'CHO Sector Sign In'
+            : 'ASHA & ANM Worker Sign In'}
         </h2>
         <p className="pro-card-subtitle">
-          Household village censuses, maternal ANC/PNC monitoring, offline sync, and CHO referral validation and triage.
+          {mode === 'change_password'
+            ? 'Your account has a temporary password. Set a permanent password (8+ characters) before accessing portal data.'
+            : mode === 'forgot'
+            ? 'Submit your Worker ID so your CHO or supervisor can issue a temporary password.'
+            : 'Sign in with your assigned Worker ID and password (mobile OTP login for workers is disabled).'}
         </p>
       </div>
 
-      <div
-        style={{
-          backgroundColor: '#F0FDF4',
-          border: '1.5px solid #86EFAC',
-          borderRadius: '12px',
-          padding: '16px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '8px',
-          marginBottom: '20px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#166534', fontWeight: 700, fontSize: '13.5px' }}>
-          <ShieldCheck size={16} />
-          <span>Accredited Healthcare Worker Console</span>
+      {errorMsg && (
+        <div className="pro-auth-alert">
+          <AlertCircle size={16} style={{ flexShrink: 0 }} />
+          <span>{errorMsg}</span>
         </div>
-        <div style={{ fontSize: '12.5px', color: '#15803D', lineHeight: 1.5 }}>
-          Authorized for ASHA Workers, Auxiliary Nurse Midwives (ANMs), and Community Health Officers (CHOs). Full offline capability with direct database synchronization upon network recovery.
-        </div>
-      </div>
+      )}
 
-      <button
-        type="button"
-        onClick={() => window.location.href = '/asha'}
-        className="pro-primary-btn emerald"
-        style={{ padding: '14px 18px' }}
-      >
-        <Sparkles size={16} />
-        <span>Open ASHA &amp; CHO Mobile Workspace &rarr;</span>
-      </button>
+      {mode === 'login' && (
+        <form onSubmit={handleLoginSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+              Worker ID *
+            </label>
+            <input
+              type="text"
+              value={workerId}
+              onChange={(e) => { setWorkerId(e.target.value); setErrorMsg(''); }}
+              placeholder={isChoTab ? 'e.g. CHO-2222' : 'e.g. ASHA-3210 or ANM-3211'}
+              required
+              autoFocus
+              className="pro-phone-input"
+              style={{
+                width: '100%',
+                border: '1.5px solid #cbd5e1',
+                borderRadius: '12px',
+                padding: '12px 14px',
+              }}
+            />
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+              Password *
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => { setPassword(e.target.value); setErrorMsg(''); }}
+                placeholder="••••••••"
+                required
+                className="pro-phone-input"
+                style={{
+                  width: '100%',
+                  border: '1.5px solid #cbd5e1',
+                  borderRadius: '12px',
+                  padding: '12px 42px 12px 14px',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                style={{
+                  position: 'absolute',
+                  right: '12px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  color: '#64748B',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                }}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="pro-primary-btn emerald"
+          >
+            <Lock size={16} />
+            <span>{loading ? 'Signing in…' : isChoTab ? 'Sign In as CHO' : 'Sign In as Worker'}</span>
+            <ArrowRight size={16} />
+          </button>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px', flexWrap: 'wrap', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => { setMode('forgot'); setErrorMsg(''); }}
+              style={{ background: 'none', border: 'none', color: '#0F4C3A', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+            >
+              Forgot password?
+            </button>
+            {!isChoTab && (
+              <button
+                type="button"
+                onClick={() => { window.location.href = '/asha'; }}
+                style={{ background: 'none', border: 'none', color: '#15803D', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+              >
+                Open Mobile Workspace &rarr;
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+
+      {mode === 'change_password' && (
+        <form onSubmit={handleChangePasswordSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+              New Password (min 8 chars) *
+            </label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => { setNewPassword(e.target.value); setErrorMsg(''); }}
+              placeholder="Enter new password"
+              required
+              autoFocus
+              className="pro-phone-input"
+              style={{ width: '100%', border: '1.5px solid #cbd5e1', borderRadius: '12px', padding: '12px 14px' }}
+            />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+              Confirm New Password *
+            </label>
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => { setConfirmPassword(e.target.value); setErrorMsg(''); }}
+              placeholder="Re-enter new password"
+              required
+              className="pro-phone-input"
+              style={{ width: '100%', border: '1.5px solid #cbd5e1', borderRadius: '12px', padding: '12px 14px' }}
+            />
+          </div>
+          <button type="submit" disabled={loading} className="pro-primary-btn emerald">
+            <CheckCircle2 size={16} />
+            <span>{loading ? 'Updating Password…' : 'Update Password & Continue'}</span>
+          </button>
+        </form>
+      )}
+
+      {mode === 'forgot' && (
+        <form onSubmit={handleForgotSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+              Worker ID *
+            </label>
+            <input
+              type="text"
+              value={workerId}
+              onChange={(e) => { setWorkerId(e.target.value); setErrorMsg(''); }}
+              placeholder={isChoTab ? 'e.g. CHO-2222' : 'e.g. ASHA-3210'}
+              required
+              autoFocus
+              className="pro-phone-input"
+              style={{ width: '100%', border: '1.5px solid #cbd5e1', borderRadius: '12px', padding: '12px 14px' }}
+            />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+              Reason (optional)
+            </label>
+            <input
+              type="text"
+              value={resetReason}
+              onChange={(e) => setResetReason(e.target.value)}
+              placeholder="e.g. Forgot password / new phone"
+              className="pro-phone-input"
+              style={{ width: '100%', border: '1.5px solid #cbd5e1', borderRadius: '12px', padding: '12px 14px' }}
+            />
+          </div>
+          <button type="submit" disabled={loading} className="pro-primary-btn emerald">
+            <span>{loading ? 'Submitting…' : 'Request Password Reset'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode('login'); setErrorMsg(''); }}
+            style={{ background: 'none', border: 'none', color: '#64748B', fontWeight: 700, fontSize: '12.5px', cursor: 'pointer', textAlign: 'left', padding: 0 }}
+          >
+            &larr; Back to Sign In
+          </button>
+        </form>
+      )}
     </div>
   );
 }

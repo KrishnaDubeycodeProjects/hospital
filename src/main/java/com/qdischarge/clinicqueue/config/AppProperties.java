@@ -46,12 +46,24 @@ public class AppProperties {
     /** HMAC signing key for admin JWTs. Must be set explicitly in production. */
     private String jwtSecret;
     private int jwtExpiryMinutes;
-    /** Lifetime of OTP-issued ASHA / ANM / CHO tokens (offline-first field work). */
-    private int workerJwtExpiryDays = 30;
+    /** Lifetime in minutes of worker (ASHA / ANM / CHO) access JWTs; long-lived offline sessions rotate via refresh tokens. */
+    private int workerAccessJwtExpiryMinutes = 30;
     /** Local-dev only: accept X-ASHA-Phone / X-ANM-Phone as identity without a verified JWT. */
     private boolean allowHeaderIdentity = false;
     /** Comma-separated CHO phone numbers recognised at OTP verification. */
     private String choPhones = "";
+
+    /** @deprecated Use {@link #getWorkerAccessJwtExpiryMinutes()} (short-lived access JWTs). */
+    @Deprecated
+    public int getWorkerJwtExpiryDays() {
+        return Math.max(1, workerAccessJwtExpiryMinutes / (24 * 60));
+    }
+
+    /** @deprecated Retained for legacy test source compatibility only; worker access JWTs remain short-lived. */
+    @Deprecated
+    public void setWorkerJwtExpiryDays(int ignoredDays) {
+        // Intentionally does not override workerAccessJwtExpiryMinutes so 30-day access JWTs are never re-enabled.
+    }
 
     /** Static secret Meta calls back with during webhook subscription verification (unrelated to admin JWT auth). */
     private String webhookVerifyToken;

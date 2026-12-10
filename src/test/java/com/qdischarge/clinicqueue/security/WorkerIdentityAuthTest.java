@@ -33,7 +33,7 @@ class WorkerIdentityAuthTest {
         props = new AppProperties();
         props.setJwtSecret("unit-test-secret-unit-test-secret-0123456789");
         props.setJwtExpiryMinutes(60);
-        props.setWorkerJwtExpiryDays(30);
+        props.setWorkerAccessJwtExpiryMinutes(30);
         jwt = new JwtService(props);
         jwt.init();
         filter = new JwtAuthFilter(jwt, props);
@@ -53,13 +53,40 @@ class WorkerIdentityAuthTest {
     }
 
     @Test
-    void workerTokenRoundTripsRoleAndPhone() {
-        String token = jwt.generateWorkerToken("+919876522222", JwtService.CHO_ROLE);
+    void workerTokenRoundTripsRolePhoneAndSessionClaims() {
+        String token = jwt.generateWorkerToken("+919876522222", JwtService.CHO_ROLE, 3, 42L, true);
         JwtService.DecodedToken d = jwt.decode(token);
         assertNotNull(d);
         assertEquals("CHO", d.role());
         assertEquals("+919876522222", d.subject());
-        assertThrows(IllegalArgumentException.class, () -> jwt.generateWorkerToken("+919876522222", "PATIENT"));
+        assertEquals(3, d.tokenVersion());
+        assertEquals(42L, d.sessionId());
+        assertEquals(Boolean.TRUE, d.mustChangePassword());
+        assertThrows(IllegalArgumentException.class, () -> jwt.generateWorkerToken("+919876522222", "PATIENT", 1, 1L, false));
+    }
+
+    @Test
+    void mustChangePasswordClaimBlocksApplicationRoutesWithoutDbBean() throws Exception {
+        String tempToken = jwt.generateWorkerToken("+919876543210", JwtService.ASHA_ROLE, 1, 10L, true);
+        MockHttpServletRequest blockedReq = new MockHttpServletRequest("GET", "/api/asha/families");
+        blockedReq.addHeader("Authorization", "Bearer " + tempToken);
+        MockHttpServletResponse blockedRes = new MockHttpServletResponse();
+        SecurityContextHolder.clearContext();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(blockedReq));
+        filter.doFilter(blockedReq, blockedRes, mock(FilterChain.class));
+        assertEquals(403, blockedRes.getStatus());
+        assertTrue(blockedRes.getContentAsString().contains("PASSWORD_CHANGE_REQUIRED"));
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+
+        for (String allowedPath : List.of(
+                "/api/auth/worker/change-password",
+                "/api/auth/worker/refresh",
+                "/api/auth/worker/logout")) {
+            MockHttpServletRequest allowedReq = new MockHttpServletRequest("POST", allowedPath);
+            allowedReq.addHeader("Authorization", "Bearer " + tempToken);
+            Authentication auth = run(allowedReq);
+            assertNotNull(auth, allowedPath + " should remain accessible when mcp=true");
+        }
     }
 
     @Test

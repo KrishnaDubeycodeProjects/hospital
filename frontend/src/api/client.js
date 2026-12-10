@@ -34,7 +34,7 @@ const STORAGE_KEYS = {
   ADMIN: 'admin_token',
   PATIENT: 'patient_token',
   DOCTOR: 'doctor_token',
-  // OTP-verified NHM field-worker sessions (role-bearing JWTs from /api/auth/otp/verify purpose=WORKER)
+  // NHM field-worker sessions (role-bearing JWTs from /api/auth/worker/login)
   CHO: 'cho_token',
   ASHA: 'asha_token',
   ANM: 'anm_token',
@@ -225,10 +225,18 @@ export const locationApi = {
 export const otpApi = {
   /** `{ success, message }` -- no `data` field, read `.message`. */
   send: (phone) => post('/api/auth/otp/send', { phone }),
-  /** `{ success, message, token, role }` -- no `data` field, read `.token` / `.role`. */
+  /** `{ success, message, token, role }` -- patient OTP login only. */
   verify: (phone, code) => post('/api/auth/otp/verify', { phone, code }),
-  /** Field-worker login: a registered ASHA / ANM / CHO gets a role-bearing worker token. */
-  verifyWorker: (phone, code) => post('/api/auth/otp/verify', { phone, code, purpose: 'WORKER' }),
+};
+
+export const workerAuthApi = {
+  /** Field-worker login via Worker ID + Password (`POST /api/auth/worker/login`). */
+  login: (workerId, password, deviceId) => post('/api/auth/worker/login', { workerId, password, deviceId }),
+  refresh: (refreshToken, deviceId) => post('/api/auth/worker/refresh', { refreshToken, deviceId }),
+  changePassword: (currentPassword, newPassword, deviceId, role = 'CHO') =>
+    post('/api/auth/worker/change-password', { currentPassword, newPassword, deviceId }, authFor(role)),
+  forgotPassword: (workerId, reason) => post('/api/auth/worker/forgot-password', { workerId, reason }),
+  logout: (refreshToken, role = 'CHO') => post('/api/auth/worker/logout', { refreshToken }, authFor(role)),
 };
 
 // ------------------------------------------------------------- Doctors ----
