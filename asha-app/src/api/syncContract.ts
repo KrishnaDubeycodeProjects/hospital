@@ -22,7 +22,7 @@ import { parseAffirmative, toIsoDate } from '../services/maternalMath';
 export interface NormalizedLocationEvidence extends LocationEvidence {
   evidenceNonce?: string;
   operationTimestamp?: string;
-  captureType?: string;
+  captureType?: LocationEvidence['captureType'];
 }
 
 export function normalizeLocationEvidence(
@@ -61,8 +61,9 @@ export function normalizeLocationEvidence(
     ...(typeof src.operationTimestamp === 'string' && src.operationTimestamp.trim()
       ? { operationTimestamp: src.operationTimestamp.trim() }
       : {}),
-    ...(typeof src.captureType === 'string' && src.captureType.trim()
-      ? { captureType: src.captureType.trim() }
+    ...(typeof src.captureType === 'string' &&
+    (src.captureType.trim() === 'BASELINE_CAPTURE' || src.captureType.trim() === 'PROXIMITY_VERIFIED')
+      ? { captureType: src.captureType.trim() as LocationEvidence['captureType'] }
       : {}),
   };
 }
