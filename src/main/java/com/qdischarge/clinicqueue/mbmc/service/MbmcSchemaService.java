@@ -41,6 +41,7 @@ public class MbmcSchemaService {
                     if ("NO".equalsIgnoreCase(nullable)) {
                         jdbc.getJdbcTemplate().execute("ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_unit_id DROP NOT NULL");
                     }
+                    jdbc.getJdbcTemplate().execute("ALTER TABLE clinicqueue.mbmc_documents ADD COLUMN IF NOT EXISTS content_bytes BYTEA");
                 } catch (Exception ignored) {
                     // Mocked JdbcTemplate or uninitialized schema falls through.
                 }
