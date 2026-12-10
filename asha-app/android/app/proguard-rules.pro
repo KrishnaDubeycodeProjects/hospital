@@ -12,3 +12,9 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
+-keep class com.jansamvaad.aarogyaflow.** { *; }
+-keep class expo.modules.** { *; }
+-keep class com.google.android.gms.** { *; }
+-keep class io.nlopez.smartlocation.** { *; }
+-dontwarn io.nlopez.smartlocation.**
+-dontwarn com.google.android.gms.**

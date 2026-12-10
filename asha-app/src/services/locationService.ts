@@ -152,14 +152,35 @@ function getExpoLocation(): typeof import('expo-location') | null {
   }
 }
 
+function withLocationTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  if (typeof setTimeout !== 'function') return promise;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('LOCATION_TIMEOUT'));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        if (typeof clearTimeout === 'function') clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        if (typeof clearTimeout === 'function') clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function openDeviceLocationSettings(): Promise<void> {
   await Linking.openSettings().catch(() => {});
 }
 
 export async function acquireCurrentLocation(options?: {
   requireHighAccuracy?: boolean;
+  promptPermission?: boolean;
 }): Promise<LocationAcquisitionResult> {
   const requireAcc = options?.requireHighAccuracy ?? true;
+  const promptPermission = options?.promptPermission ?? true;
 
   if (Platform.OS === 'web') {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -288,6 +309,18 @@ export async function acquireCurrentLocation(options?: {
           ),
         };
       }
+      if (!promptPermission) {
+        return {
+          ok: false,
+          permissionStatus: 'denied',
+          gpsEnabled: true,
+          errorCode: 'permission_denied',
+          message: msg(
+            'Tap "Check Location" to grant GPS permission for 50m visit verification.',
+            '५० मी. पडताळणीसाठी GPS परवानगी देण्यासाठी "ठिकाण तपासा" दाबा.'
+          ),
+        };
+      }
       const req = await Location.requestForegroundPermissionsAsync();
       status = req.status;
       canAskAgain = req.canAskAgain;
@@ -324,9 +357,49 @@ export async function acquireCurrentLocation(options?: {
       };
     }
 
-    const pos = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.High,
-    });
+    let pos: any = null;
+    if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
+      try {
+        const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 180000 });
+        if (lastKnown && hasValidCoordinates(lastKnown.coords)) {
+          pos = lastKnown;
+        }
+      } catch {
+        // Fall through to live position fetch
+      }
+    }
+
+    if (!pos) {
+      const accuracyOption = requireAcc
+        ? Location.Accuracy?.High ?? 4
+        : Location.Accuracy?.Balanced ?? Location.Accuracy?.High ?? 3;
+      try {
+        pos = await withLocationTimeout(
+          Location.getCurrentPositionAsync({
+            accuracy: accuracyOption,
+            mayShowUserSettingsDialog: false,
+          } as any),
+          requireAcc ? 10000 : 7000
+        );
+      } catch {
+        if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
+          pos = await Location.getLastKnownPositionAsync({ maxAge: 600000 }).catch(() => null);
+        }
+      }
+    }
+
+    if (!pos || !pos.coords) {
+      return {
+        ok: false,
+        permissionStatus: 'granted',
+        gpsEnabled: true,
+        errorCode: 'unavailable',
+        message: msg(
+          'Could not obtain GPS coordinates. Ensure clear sky view and retry.',
+          'वैध GPS स्थान मिळू शकले नाही. कृपया पुन्हा प्रयत्न करा.'
+        ),
+      };
+    }
     const rawAcc = pos?.coords?.accuracy;
     const acc = typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? rawAcc : undefined;
     const isMocked = Boolean((pos as any)?.mocked || (pos as any)?.coords?.mocked);
@@ -487,7 +560,8 @@ export async function captureFamilyBaselineLocation(): Promise<FamilyProximityRe
  * Legacy families without saved GPS fail closed with `requiresBaselineCapture: true`.
  */
 export async function validateProximityToFamily(
-  familyLocation?: GeoPointRecord | null
+  familyLocation?: GeoPointRecord | null,
+  options?: { promptPermission?: boolean }
 ): Promise<FamilyProximityResult> {
   if (!hasValidCoordinates(familyLocation)) {
     return {
@@ -503,7 +577,10 @@ export async function validateProximityToFamily(
     };
   }
 
-  const acquired = await acquireCurrentLocation({ requireHighAccuracy: true });
+  const acquired = await acquireCurrentLocation({
+    requireHighAccuracy: true,
+    promptPermission: options?.promptPermission ?? true,
+  });
   if (!acquired.ok || !acquired.point) {
     return failFromAcquisition(acquired);
   }

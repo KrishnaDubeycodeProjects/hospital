@@ -31,7 +31,7 @@ export const Header: React.FC<HeaderProps> = ({ onRolePress }) => {
         <View style={styles.logoSquircle}>
           <Image source={logoSource} style={styles.logo} resizeMode="contain" />
         </View>
-        <Text style={text.heading} numberOfLines={1}>
+        <Text style={styles.brandTitle} numberOfLines={1}>
           {tr('AarogyaFlow', 'आरोग्यफ्लो')}
         </Text>
       </View>
@@ -43,7 +43,7 @@ export const Header: React.FC<HeaderProps> = ({ onRolePress }) => {
           <StatusPill tone={isOnline ? 'green' : 'amber'} icon={isOnline ? Wifi : CloudOff} label={isOnline ? tr('Online', 'ऑनलाइन') : tr('Offline', 'ऑफलाइन')} />
         )}
         <Pressable onPress={onRolePress} accessibilityRole="button" accessibilityLabel={cadre} style={styles.cadre} hitSlop={6}>
-          <Shield size={13} color={color.accent} strokeWidth={2.2} />
+          <Shield size={12} color={color.accent} strokeWidth={2.2} />
           <Text style={styles.cadreText} numberOfLines={1}>{cadre}</Text>
         </Pressable>
       </View>
@@ -53,9 +53,9 @@ export const Header: React.FC<HeaderProps> = ({ onRolePress }) => {
 
 const styles = StyleSheet.create({
   container: {
-    minHeight: 56,
-    paddingHorizontal: space.lg,
-    paddingVertical: space.xs,
+    minHeight: 42,
+    paddingHorizontal: space.md,
+    paddingVertical: 4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -64,25 +64,26 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: color.line,
   },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1, minWidth: 0 },
-  // Brand logo: clear emblem
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 },
+  // Brand logo: compact emblem
   logoSquircle: {
-    width: 34,
-    height: 34,
+    width: 26,
+    height: 26,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
+  brandTitle: { fontSize: 15, fontWeight: '800', color: color.ink, lineHeight: 20 },
   logo: { width: '100%', height: '100%' },
-  right: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexShrink: 0 },
+  right: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
   cadre: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    minHeight: 32,
-    paddingHorizontal: 10,
+    gap: 3,
+    minHeight: 26,
+    paddingHorizontal: 8,
     borderRadius: 999,
     backgroundColor: color.accentSoft,
   },
-  cadreText: { fontSize: 12, fontWeight: '800', color: color.accentPressed, lineHeight: 17 },
+  cadreText: { fontSize: 11, fontWeight: '800', color: color.accentPressed, lineHeight: 15 },
 });

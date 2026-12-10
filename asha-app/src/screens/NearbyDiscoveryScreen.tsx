@@ -33,7 +33,7 @@ import {
 import { SpeakButton } from '../components/SpeakButton';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
-import { computeMyPriorities, HealthcarePriorityLevel, PriorityWorkItem } from '../services/clinicalPriority';
+import { HealthcarePriorityLevel, PriorityWorkItem } from '../services/clinicalPriority';
 import { formatBuildingLabel } from '../services/locationHeatmap';
 import {
   acquireCurrentLocation,
@@ -79,7 +79,7 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
 }) => {
   const tr = useTr();
   const { language, localeCode } = useLanguage();
-  const { buildings, families, members, followUps, childVaccinations, visitLogs } = useOfflineData();
+  const { buildings, families, priorities } = useOfflineData();
 
   const [gpsState, setGpsState] = useState<LocationAcquisitionResult | null>(null);
   const [loadingGps, setLoadingGps] = useState(true);
@@ -93,12 +93,20 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
   const refreshLocation = useCallback(async () => {
     setLoadingGps(true);
     try {
-      const res = await acquireCurrentLocation({ requireHighAccuracy: false });
+      const res = await acquireCurrentLocation({ requireHighAccuracy: false, promptPermission: true });
       setGpsState(res);
+    } catch {
+      setGpsState({
+        ok: false,
+        permissionStatus: 'denied',
+        gpsEnabled: false,
+        errorCode: 'unavailable',
+        message: tr('Could not detect current location. Please check GPS and retry.', 'सध्याचे लोकेशन मिळाले नाही. कृपया GPS तपासून पुन्हा प्रयत्न करा.'),
+      });
     } finally {
       setLoadingGps(false);
     }
-  }, []);
+  }, [tr]);
 
   useEffect(() => {
     refreshLocation().catch(() => {});
@@ -122,16 +130,15 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
   };
 
   const prioritiesByFamily = useMemo(() => {
-    const all = computeMyPriorities({ families, members, followUps, childVaccinations, visitLogs });
     const map = new Map<string, PriorityWorkItem>();
-    for (const item of all) {
+    for (const item of priorities) {
       const existing = map.get(item.familyUnitId);
       if (!existing || PRIORITY_RANK[item.priorityLevel] < PRIORITY_RANK[existing.priorityLevel]) {
         map.set(item.familyUnitId, item);
       }
     }
     return map;
-  }, [families, members, followUps, childVaccinations, visitLogs]);
+  }, [priorities]);
 
   const nearbyFamilies = useMemo<NearbyFamilyItem[]>(() => {
     const pt = gpsState?.ok ? gpsState.point : null;

@@ -66,6 +66,8 @@ function loadTsModule(relPath, customMocks = {}) {
     process,
     Date,
     Math,
+    setTimeout,
+    clearTimeout,
   });
 
   moduleCache.set(cacheKey, mod.exports);
@@ -1060,6 +1062,8 @@ test('Voice ASR separation distinguishes App Phrase Pack from Device Speech Reco
     process,
     Date,
     Math,
+    setTimeout,
+    clearTimeout,
   });
   const vmm = mod.exports;
 
@@ -1093,4 +1097,200 @@ test('Voice ASR separation distinguishes App Phrase Pack from Device Speech Reco
     const src = fs.readFileSync(path.join(SRC_ROOT, rel), 'utf8');
     assert.ok(!/proximity\?\.valid\s*\?\s*proximity/.test(src), `Stale proximity reuse found in ${rel}`);
   }
+});
+
+test('BuildingPriorityGrid ranks buildings from darkRed to green offline in O(N) time', () => {
+  const rt = loadRuntimeWithSecureStore(new Map(), new Map());
+  const locationHeatmap = rt.loadMod('services/locationHeatmap.ts');
+
+  const gridPath = path.join(SRC_ROOT, 'components/BuildingPriorityGrid.tsx');
+  const compiled = ts.transpileModule(fs.readFileSync(gridPath, 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+
+  const mod = { exports: {} };
+  const noopComponent = () => null;
+  vm.runInNewContext(compiled, {
+    module: mod,
+    exports: mod.exports,
+    require: (spec) => {
+      if (spec === 'react') return { __esModule: true, default: {}, useMemo: (f) => f(), useState: (v) => [v, () => {}] };
+      if (spec === 'react-native') {
+        return {
+          FlatList: noopComponent,
+          Pressable: noopComponent,
+          StyleSheet: { create: (s) => s },
+          Text: noopComponent,
+          View: noopComponent,
+        };
+      }
+      if (spec === 'lucide-react-native') {
+        return new Proxy({}, { get: () => noopComponent });
+      }
+      if (spec === '../services/locationHeatmap') return locationHeatmap;
+      if (spec === '../ui') {
+        return {
+          Button: noopComponent,
+          color: { surface: '#fff', line: '#ddd', ink: '#111', muted: '#666', bg: '#f8fafc', brand: '#0f766e', accentSoft: '#ccfbf1' },
+          radius: { sm: 6, md: 10, card: 14 },
+          space: { xs: 4, sm: 8, md: 12, lg: 16 },
+          tabularNum: {},
+          useTr: () => (en) => en,
+        };
+      }
+      return require(spec);
+    },
+    __dirname: path.dirname(gridPath),
+    __filename: gridPath,
+    console,
+    Date,
+    Math,
+  });
+
+  const { classifyBuildingTier, rankBuildingsByPriority } = mod.exports;
+
+  assert.equal(classifyBuildingTier(3, 0, 0, 0, 5, 0), 'darkRed');
+  assert.equal(classifyBuildingTier(1, 2, 0, 0, 5, 0), 'lightRed');
+  assert.equal(classifyBuildingTier(0, 3, 0, 0, 5, 0), 'darkOrange');
+  assert.equal(classifyBuildingTier(0, 1, 1, 0, 5, 0), 'lightOrange');
+  assert.equal(classifyBuildingTier(0, 0, 1, 0, 5, 0), 'amber');
+  assert.equal(classifyBuildingTier(0, 0, 0, 2, 5, 2), 'amber');
+  assert.equal(classifyBuildingTier(0, 0, 0, 0, 5, 5), 'green');
+
+  const mkFam = (id, buildingName, wing, status = '30days') => ({
+    id,
+    sequentialNumber: 1,
+    houseNumber: '1',
+    headName: `Head ${id}`,
+    primaryPhone: '9800000001',
+    villageName: 'Bhayander',
+    buildingName,
+    wing,
+    visitIntervalDays: 30,
+    nextVisitDate: '2026-12-20',
+    lastVisitedAt: status === 'visited' ? '2026-12-09' : null,
+    ashaWorkerPhone: '9876543210',
+    status,
+    totalMembers: 3,
+    hasPregnancy: false,
+    hasDisease: false,
+    hasChild: false,
+    updatedAt: '2026-12-09T00:00:00Z',
+  });
+
+  const families = [
+    mkFam('f-green', 'Green Heights', 'A', 'visited'),
+    mkFam('f-amber', 'Amber Villa', 'A', '30days'),
+    mkFam('f-light-orange', 'Light Orange Residency', 'B', '7days'),
+    mkFam('f-dark-orange', 'Dark Orange CHS', 'A', '7days'),
+    mkFam('f-light-red', 'Light Red Towers', 'A', '7days'),
+    mkFam('f-dark-red', 'Dark Red Enclave', 'A', '7days'),
+  ];
+
+  const mkPrio = (familyUnitId, priorityLevel) => ({
+    id: `p-${familyUnitId}-${Math.random()}`,
+    familyUnitId,
+    priorityLevel,
+  });
+
+  const priorities = [
+    mkPrio('f-dark-red', 'Urgent'),
+    mkPrio('f-dark-red', 'Urgent'),
+    mkPrio('f-dark-red', 'Urgent'),
+    mkPrio('f-light-red', 'Urgent'),
+    mkPrio('f-dark-orange', 'Due'),
+    mkPrio('f-dark-orange', 'Due'),
+    mkPrio('f-dark-orange', 'Due'),
+    mkPrio('f-light-orange', 'Due'),
+    mkPrio('f-amber', 'Upcoming'),
+  ];
+
+  const t0 = Date.now();
+  const ranked = rankBuildingsByPriority(families, priorities);
+  const elapsedMs = Date.now() - t0;
+
+  assert.equal(ranked.length, 6);
+  assert.deepEqual(
+    Array.from(ranked.map((b) => b.tier)),
+    ['darkRed', 'lightRed', 'darkOrange', 'lightOrange', 'amber', 'green']
+  );
+  assert.ok(elapsedMs < 100, `Expected fast offline ranking (<100ms), got ${elapsedMs}ms`);
+});
+
+test('locationService skips permission prompt when promptPermission=false and sets mayShowUserSettingsDialog=false', async () => {
+  let promptCalls = 0;
+  let capturedOptions = null;
+  let lastKnownCalled = 0;
+
+  const customLocation = {
+    Accuracy: { High: 4, Balanced: 3 },
+    hasServicesEnabledAsync: async () => true,
+    getForegroundPermissionsAsync: async () => ({ status: 'denied', canAskAgain: true }),
+    requestForegroundPermissionsAsync: async () => {
+      promptCalls += 1;
+      return { status: 'granted', canAskAgain: true };
+    },
+    getLastKnownPositionAsync: async () => {
+      lastKnownCalled += 1;
+      return { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 20 }, mocked: false };
+    },
+    getCurrentPositionAsync: async (opts) => {
+      capturedOptions = opts;
+      return { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 12 }, mocked: false };
+    },
+  };
+
+  const fullPath = path.join(SRC_ROOT, 'services/locationService.ts');
+  const compiled = ts.transpileModule(fs.readFileSync(fullPath, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+  }).outputText;
+  const mod = { exports: {} };
+  vm.runInNewContext(compiled, {
+    module: mod,
+    exports: mod.exports,
+    require: (spec) => {
+      if (spec === 'expo-location') return customLocation;
+      if (spec === 'react-native') return { Linking: { openSettings: async () => {} }, Platform: { OS: 'android' } };
+      if (spec === '../utils/storedLanguage') return { cachedLanguage: () => 'en' };
+      return require(spec);
+    },
+    __dirname: path.dirname(fullPath),
+    __filename: fullPath,
+    console,
+    process,
+    Date,
+    Math,
+    Uint8Array,
+    crypto: globalThis.crypto,
+    setTimeout,
+    clearTimeout,
+  });
+
+  // 1. Background/modal mount check with promptPermission: false must NOT trigger OS permission dialog
+  const bgCheck = await mod.exports.validateProximityToFamily(
+    { latitude: 19.2952, longitude: 72.8544, capturedAt: '2026-12-09T10:00:00Z' },
+    { promptPermission: false }
+  );
+  assert.equal(bgCheck.valid, false);
+  assert.equal(bgCheck.errorCode, 'permission_denied');
+  assert.equal(promptCalls, 0);
+
+  // 2. Explicit check prompts once and passes mayShowUserSettingsDialog: false
+  const explicitCheck = await mod.exports.validateProximityToFamily(
+    { latitude: 19.2952, longitude: 72.8544, capturedAt: '2026-12-09T10:00:00Z' },
+    { promptPermission: true }
+  );
+  assert.equal(explicitCheck.valid, true);
+  assert.equal(promptCalls, 1);
+  assert.equal(capturedOptions?.mayShowUserSettingsDialog, false);
+
+  // 3. Discovery check (requireHighAccuracy: false) uses fast getLastKnownPositionAsync
+  const disc = await mod.exports.acquireCurrentLocation({ requireHighAccuracy: false });
+  assert.equal(disc.ok, true);
+  assert.equal(lastKnownCalled, 1);
 });

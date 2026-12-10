@@ -129,12 +129,13 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
         liveMember.screeningAlert ||
           liveMember.pregnancyCare?.screeningAlert ||
           liveMember.pregnancyCare?.careTags?.screeningAlert === 'Given' ||
-          (liveMember.pregnancyCare?.highRiskFactors && liveMember.pregnancyCare.highRiskFactors.length > 0)
+          (Array.isArray(liveMember.pregnancyCare?.highRiskFactors) && liveMember.pregnancyCare!.highRiskFactors.length > 0)
       )
     );
     const ancDoneMap: Record<number, boolean> = {};
     const map: Record<number, string> = {};
-    for (const v of liveMember.pregnancyCare?.ancVisits || []) {
+    const ancVisits = Array.isArray(liveMember.pregnancyCare?.ancVisits) ? liveMember.pregnancyCare!.ancVisits : [];
+    for (const v of ancVisits) {
       ancDoneMap[v.visitNumber] = true;
       map[v.visitNumber] = toIsoDate(v.date) || v.date || '';
     }
@@ -157,7 +158,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
 
     setDeliveryDate(liveMember.deliveryDate || liveMember.pregnancyCare?.outcomeDate || '');
     setDeliveryOutcome(liveMember.deliveryOutcome);
-    setPncDays(liveMember.pregnancyCare?.pncDays || []);
+    setPncDays(Array.isArray(liveMember.pregnancyCare?.pncDays) ? liveMember.pregnancyCare!.pncDays : []);
     const pncDateMap: Record<number, string> = {};
     const storedPnc = liveMember.pregnancyCare?.pncVisits || {};
     for (const day of [3, 7, 14, 21, 28, 42]) {
@@ -418,7 +419,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.sheetKbd}
         >
           <View style={styles.sheet}>

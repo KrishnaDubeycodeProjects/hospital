@@ -240,7 +240,7 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.sheetKbd}
         >
           <View style={styles.sheet}>

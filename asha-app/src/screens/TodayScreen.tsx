@@ -22,11 +22,12 @@ import {
   Route,
   Syringe,
 } from 'lucide-react-native';
-import { Broadcast } from '../api/broadcastApi';
 import { BroadcastInbox } from '../components/BroadcastInbox';
-import { BuildingDrillDown } from '../components/BuildingDrillDown';
+import {
+  BuildingPriorityGrid,
+  rankBuildingsByPriority,
+} from '../components/BuildingPriorityGrid';
 import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
-import { DotGrid, HouseholdDot } from '../components/DotGrid';
 import { PregnancyCareModal } from '../components/PregnancyCareModal';
 import { SpeakButton } from '../components/SpeakButton';
 import { MetricStrip, StackedBarChart } from '../components/VisualCharts';
@@ -37,7 +38,6 @@ import {
   PriorityProgramme,
   PriorityWorkItem,
 } from '../services/clinicalPriority';
-import { buildAllottedBuildings } from '../services/taskDeduplication';
 import { ChildVaccinationRecord, FamilyMember } from '../types/storage';
 import {
   Button,
@@ -76,14 +76,12 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
     members,
     priorities,
     childVaccinations,
-    visitLogs,
     isLoading,
   } = useOfflineData();
 
   const [view, setView] = useState<'priorities' | 'grid'>('priorities');
   const [prioFilter, setPrioFilter] = useState<PrioFilter>('all');
   const [visibleCount, setVisibleCount] = useState(PRIORITY_PAGE_SIZE);
-  const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
   const [vaxChildId, setVaxChildId] = useState<string | null>(null);
   const [pregCareMemberId, setPregCareMemberId] = useState<string | null>(null);
@@ -143,38 +141,9 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
     return members.find((x) => x.id === pregCareMemberId) || null;
   }, [pregCareMemberId, members]);
 
-  const dots: HouseholdDot[] = useMemo(
-    () =>
-      families.map((f, idx) => ({
-        id: idx + 1,
-        houseNo: Number(f.houseNumber) || f.sequentialNumber,
-        familyName: f.headName,
-        totalMembers: f.totalMembers || 0,
-        lastVisited: f.lastVisitedAt || '',
-        nextVisit: f.nextVisitDate || '',
-        buildingName: f.buildingName,
-        wing: f.wing,
-        floor: f.floor,
-        flatUnitNumber: f.flatUnitNumber,
-        villageName: f.areaName || f.villageName,
-        familyUnitId: f.id,
-        status:
-          f.status === 'visited'
-            ? 'visited'
-            : f.status === '7days'
-            ? '7days'
-            : f.status === '15days'
-            ? '15days'
-            : f.status === '30days'
-            ? '30days'
-            : 'noData',
-      })),
-    [families]
-  );
-
-  const buildingsList = useMemo(
-    () => buildAllottedBuildings(families, members, visitLogs, broadcasts),
-    [families, members, visitLogs, broadcasts]
+  const buildingCount = useMemo(
+    () => rankBuildingsByPriority(families, priorities).length,
+    [families, priorities]
   );
 
   const openPriorityAction = (item: PriorityWorkItem) => {
@@ -263,87 +232,91 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
 
   return (
     <View style={styles.container}>
-      <Screen>
-        <View style={styles.topHeader}>
-          <View style={styles.titleRow}>
-            <Text style={styles.pageTitle}>{tr('My Priorities', 'माझी प्राधान्ये')}</Text>
-            <StatusPill
-              tone="accent"
-              label={`${priorities.length} ${tr('Total', 'एकूण')}`}
+      <Screen scroll={view === 'priorities'}>
+        {view === 'priorities' ? (
+          <>
+            <View style={styles.topHeader}>
+              <View style={styles.titleRow}>
+                <Text style={styles.pageTitle}>{tr('My Priorities', 'माझी प्राधान्ये')}</Text>
+                <StatusPill
+                  tone="accent"
+                  label={`${priorities.length} ${tr('Total', 'एकूण')}`}
+                />
+              </View>
+              <SpeakButton
+                id="my-priorities-summary"
+                text={
+                  language === 'mr'
+                    ? `माझी प्राधान्ये. तातडीचे ${counts.urgent}, देय ${counts.due}, पुढील ${counts.upcoming}, नियमित ${counts.routine}.`
+                    : `My priorities. ${counts.urgent} urgent, ${counts.due} due, ${counts.upcoming} upcoming, ${counts.routine} routine.`
+                }
+              />
+            </View>
+
+            <MetricStrip
+              items={[
+                {
+                  key: 'Urgent',
+                  value: counts.urgent,
+                  label: tr('Urgent', 'तातडीचे'),
+                  icon: AlertTriangle,
+                  tone: 'red',
+                  active: prioFilter === 'Urgent',
+                  onPress: () => setPrioFilter(prioFilter === 'Urgent' ? 'all' : 'Urgent'),
+                },
+                {
+                  key: 'Due',
+                  value: counts.due,
+                  label: tr('Due', 'देय'),
+                  icon: CalendarClock,
+                  tone: 'amber',
+                  active: prioFilter === 'Due',
+                  onPress: () => setPrioFilter(prioFilter === 'Due' ? 'all' : 'Due'),
+                },
+                {
+                  key: 'Upcoming',
+                  value: counts.upcoming,
+                  label: tr('Upcoming', 'पुढील'),
+                  icon: CalendarClock,
+                  tone: 'info',
+                  active: prioFilter === 'Upcoming',
+                  onPress: () => setPrioFilter(prioFilter === 'Upcoming' ? 'all' : 'Upcoming'),
+                },
+                {
+                  key: 'Routine',
+                  value: counts.routine,
+                  label: tr('Routine', 'नियमित'),
+                  icon: Clock,
+                  tone: 'neutral',
+                  active: prioFilter === 'Routine',
+                  onPress: () => setPrioFilter(prioFilter === 'Routine' ? 'all' : 'Routine'),
+                },
+              ]}
             />
-          </View>
-          <SpeakButton
-            id="my-priorities-summary"
-            text={
-              language === 'mr'
-                ? `माझी प्राधान्ये. तातडीचे ${counts.urgent}, देय ${counts.due}, पुढील ${counts.upcoming}, नियमित ${counts.routine}.`
-                : `My priorities. ${counts.urgent} urgent, ${counts.due} due, ${counts.upcoming} upcoming, ${counts.routine} routine.`
-            }
-          />
-        </View>
 
-        <MetricStrip
-          items={[
-            {
-              key: 'Urgent',
-              value: counts.urgent,
-              label: tr('Urgent', 'तातडीचे'),
-              icon: AlertTriangle,
-              tone: 'red',
-              active: prioFilter === 'Urgent',
-              onPress: () => setPrioFilter(prioFilter === 'Urgent' ? 'all' : 'Urgent'),
-            },
-            {
-              key: 'Due',
-              value: counts.due,
-              label: tr('Due', 'देय'),
-              icon: CalendarClock,
-              tone: 'amber',
-              active: prioFilter === 'Due',
-              onPress: () => setPrioFilter(prioFilter === 'Due' ? 'all' : 'Due'),
-            },
-            {
-              key: 'Upcoming',
-              value: counts.upcoming,
-              label: tr('Upcoming', 'पुढील'),
-              icon: CalendarClock,
-              tone: 'info',
-              active: prioFilter === 'Upcoming',
-              onPress: () => setPrioFilter(prioFilter === 'Upcoming' ? 'all' : 'Upcoming'),
-            },
-            {
-              key: 'Routine',
-              value: counts.routine,
-              label: tr('Routine', 'नियमित'),
-              icon: Clock,
-              tone: 'neutral',
-              active: prioFilter === 'Routine',
-              onPress: () => setPrioFilter(prioFilter === 'Routine' ? 'all' : 'Routine'),
-            },
-          ]}
-        />
-
-        <StackedBarChart
-          title={tr('Health Priority Mix', 'आरोग्य प्राधान्य विभाग')}
-          totalLabel={prioFilter === 'all' ? `${priorities.length}` : `${visiblePriorities.length}/${priorities.length}`}
-          segments={[
-            { key: 'u', label: tr('Urgent', 'तातडीचे'), value: counts.urgent, tone: 'red', onPress: () => setPrioFilter(prioFilter === 'Urgent' ? 'all' : 'Urgent') },
-            { key: 'd', label: tr('Due', 'देय'), value: counts.due, tone: 'amber', onPress: () => setPrioFilter(prioFilter === 'Due' ? 'all' : 'Due') },
-            { key: 'up', label: tr('Upcoming', 'पुढील'), value: counts.upcoming, tone: 'info', onPress: () => setPrioFilter(prioFilter === 'Upcoming' ? 'all' : 'Upcoming') },
-            { key: 'r', label: tr('Routine', 'नियमित'), value: counts.routine, tone: 'neutral', onPress: () => setPrioFilter(prioFilter === 'Routine' ? 'all' : 'Routine') },
-          ]}
-        />
+            <StackedBarChart
+              title={tr('Health Priority Mix', 'आरोग्य प्राधान्य विभाग')}
+              totalLabel={prioFilter === 'all' ? `${priorities.length}` : `${visiblePriorities.length}/${priorities.length}`}
+              segments={[
+                { key: 'u', label: tr('Urgent', 'तातडीचे'), value: counts.urgent, tone: 'red', onPress: () => setPrioFilter(prioFilter === 'Urgent' ? 'all' : 'Urgent') },
+                { key: 'd', label: tr('Due', 'देय'), value: counts.due, tone: 'amber', onPress: () => setPrioFilter(prioFilter === 'Due' ? 'all' : 'Due') },
+                { key: 'up', label: tr('Upcoming', 'पुढील'), value: counts.upcoming, tone: 'info', onPress: () => setPrioFilter(prioFilter === 'Upcoming' ? 'all' : 'Upcoming') },
+                { key: 'r', label: tr('Routine', 'नियमित'), value: counts.routine, tone: 'neutral', onPress: () => setPrioFilter(prioFilter === 'Routine' ? 'all' : 'Routine') },
+              ]}
+            />
+          </>
+        ) : null}
 
         <Segmented
           value={view}
           onChange={setView}
           options={[
             { key: 'priorities', label: `${tr('List', 'यादी')} (${visiblePriorities.length})`, icon: List },
-            { key: 'grid', label: `${tr('Grid', 'ग्रिड')} (${families.length})`, icon: LayoutGrid },
+            { key: 'grid', label: `${tr('Grid', 'ग्रिड')} (${buildingCount})`, icon: LayoutGrid },
           ]}
         />
 
-        <BroadcastInbox onLoaded={setBroadcasts} />
+        {view === 'priorities' ? <BroadcastInbox /> : null}
 
         {view === 'priorities' ? (
           <>
@@ -464,29 +437,20 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
           </>
         ) : (
           <View style={styles.gridWrap}>
-            {buildingsList.length > 0 ? (
-              <BuildingDrillDown
-                buildings={buildingsList}
-                onOpenFamily={(houseNo, headName) =>
-                  onOpenFamily(Number(houseNo) || 1, headName)
-                }
-                onLogFlatVisit={(flat, broadcastId) =>
-                  setVisitTarget({
-                    familyUnitId: flat.family.id,
-                    broadcastId,
-                    title: flat.family.headName,
-                    buildingName: flat.family.buildingName,
-                    wing: flat.family.wing,
-                    floor: flat.family.floor,
-                    flatUnitNumber: flat.family.flatUnitNumber,
-                  })
-                }
-              />
-            ) : null}
-
-            <DotGrid
-              dots={dots}
-              onDotPress={(d) => onOpenFamily(d.houseNo, d.familyName)}
+            <BuildingPriorityGrid
+              families={families}
+              priorities={priorities}
+              onOpenFamily={onOpenFamily}
+              onLogVisit={(fam) =>
+                setVisitTarget({
+                  familyUnitId: fam.id,
+                  title: fam.headName,
+                  buildingName: fam.buildingName,
+                  wing: fam.wing,
+                  floor: fam.floor,
+                  flatUnitNumber: fam.flatUnitNumber,
+                })
+              }
             />
           </View>
         )}
@@ -560,5 +524,5 @@ const styles = StyleSheet.create({
   beneficiary: { fontSize: 17, fontWeight: '700', color: color.ink, lineHeight: 24 },
   locText: { fontSize: 13, color: color.muted, fontWeight: '500', lineHeight: 18 },
   reasonText: { fontSize: 14, color: color.text, lineHeight: 20 },
-  gridWrap: { gap: space.md },
+  gridWrap: { flex: 1 },
 });

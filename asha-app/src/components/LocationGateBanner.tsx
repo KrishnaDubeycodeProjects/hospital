@@ -36,17 +36,35 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
   const [capturingBaseline, setCapturingBaseline] = useState(false);
   const [result, setResult] = useState<ExtendedProximityResult | null>(null);
 
-  const runCheck = useCallback(async () => {
+  const runCheck = useCallback(async (promptPermission = true) => {
     setChecking(true);
     try {
-      const res = (await validateProximityToFamily(family?.location)) as ExtendedProximityResult;
+      const res = (await validateProximityToFamily(family?.location, {
+        promptPermission,
+      })) as ExtendedProximityResult;
       setResult(res);
       onStatusChange?.(res);
       return res;
+    } catch (e: any) {
+      const failRes: ExtendedProximityResult = {
+        valid: false,
+        permissionStatus: 'denied',
+        gpsEnabled: false,
+        errorCode: 'unavailable',
+        message:
+          e?.message ||
+          tr(
+            'Could not verify GPS location. Check GPS settings and retry.',
+            'GPS ठिकाण तपासता आले नाही. कृपया GPS तपासून पुन्हा प्रयत्न करा.'
+          ),
+      };
+      setResult(failRes);
+      onStatusChange?.(failRes);
+      return failRes;
     } finally {
       setChecking(false);
     }
-  }, [family?.location, onStatusChange]);
+  }, [family?.location, onStatusChange, tr]);
 
   const handleCaptureBaseline = useCallback(async () => {
     setCapturingBaseline(true);
@@ -100,9 +118,18 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
   }, [family, offline, onBaselineCaptured, onStatusChange, tr]);
 
   useEffect(() => {
-    if (autoCheck && family) {
-      runCheck().catch(() => {});
-    }
+    if (!autoCheck || !family) return;
+    let cancelled = false;
+    // Defer auto-check slightly so Android Modal dialogs finish presenting before querying GPS
+    const timer = setTimeout(() => {
+      if (!cancelled) {
+        runCheck(false).catch(() => {});
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [autoCheck, family?.id, runCheck]);
 
   const hasSavedGps = Boolean(
@@ -210,7 +237,7 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
           </TouchableOpacity>
         ) : null}
         <TouchableOpacity
-          onPress={runCheck}
+          onPress={() => runCheck(true)}
           disabled={checking || capturingBaseline}
           style={styles.retryBtn}
           accessibilityRole="button"
