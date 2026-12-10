@@ -426,11 +426,15 @@ export class SyncApi {
    */
   static async pingServer(): Promise<boolean> {
     try {
+      const headers: Record<string, string> = {};
+      if (BACKEND_BASE_URL.includes('ngrok')) {
+        headers['ngrok-skip-browser-warning'] = '1';
+      }
       const res = await fetchWithTimeout(
         `${BACKEND_BASE_URL}/actuator/health`,
         {
           method: 'GET',
-          headers: { 'X-ASHA-Phone': getStorageWorkerPhone(), ...NGROK_HEADERS, ...authHeader() },
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
         },
         PING_TIMEOUT_MS
       );

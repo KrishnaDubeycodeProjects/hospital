@@ -1822,6 +1822,17 @@ class OfflineStorageServiceImpl {
     const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
     let mergedFamCount = 0;
+    const famIdxById = new Map<string, number>();
+    const famIdxByServerId = new Map<string, number>();
+    const famIdxByHouse = new Map<string, number>();
+    const famIdxBySeq = new Map<number, number>();
+    activeFamilies.forEach((f, idx) => {
+      famIdxById.set(f.id, idx);
+      if (f.serverId != null) famIdxByServerId.set(String(f.serverId), idx);
+      if (f.houseNumber) famIdxByHouse.set(String(f.houseNumber), idx);
+      if (f.sequentialNumber) famIdxBySeq.set(f.sequentialNumber, idx);
+    });
+
     for (const remFam of remoteFamilies) {
       if (delFamSet.has(String(remFam.id)) || (remFam.clientUuid && delFamSet.has(String(remFam.clientUuid)))) {
         continue;
@@ -1830,15 +1841,15 @@ class OfflineStorageServiceImpl {
       // Sync v2: bind by client UUID / server id. Fuzzy house-number matching is kept only for
       // legacy server rows that have no client UUID yet.
       const remKey = remFam.clientUuid ? String(remFam.clientUuid) : String(remFam.id);
-      const existingIdx = activeFamilies.findIndex(
-        f => f.id === remKey ||
-             (remFam.id != null && f.serverId != null && String(f.serverId) === String(remFam.id)) ||
-             (!remFam.clientUuid && (
-               String(f.id) === String(remFam.id) ||
-               (f.houseNumber && String(f.houseNumber) === houseNo) ||
-               (f.sequentialNumber && remFam.sequentialNumber && f.sequentialNumber === remFam.sequentialNumber)
-             ))
-      );
+      let existingIdx = famIdxById.get(remKey) ?? -1;
+      if (existingIdx < 0 && remFam.id != null) {
+        existingIdx = famIdxByServerId.get(String(remFam.id)) ?? -1;
+      }
+      if (existingIdx < 0 && !remFam.clientUuid) {
+        if (remFam.id != null) existingIdx = famIdxById.get(String(remFam.id)) ?? -1;
+        if (existingIdx < 0) existingIdx = famIdxByHouse.get(houseNo) ?? -1;
+        if (existingIdx < 0 && remFam.sequentialNumber) existingIdx = famIdxBySeq.get(remFam.sequentialNumber) ?? -1;
+      }
 
       const intervalDays = [7, 15, 30].includes(Number(remFam.visitIntervalDays))
         ? (Number(remFam.visitIntervalDays) as 7 | 15 | 30)
@@ -1959,11 +1970,13 @@ class OfflineStorageServiceImpl {
           };
         }
       } else {
+        const newIdx = activeFamilies.length;
         activeFamilies.push(mappedFamily);
+        famIdxById.set(mappedFamily.id, newIdx);
+        if (mappedFamily.serverId != null) famIdxByServerId.set(String(mappedFamily.serverId), newIdx);
         mergedFamCount++;
       }
     }
-    await setEncryptedJson(STORAGE_KEYS.FAMILIES, activeFamilies);
 
     // 2. Merge Members
     const localMembers = await this.getMembers();
@@ -1976,20 +1989,37 @@ class OfflineStorageServiceImpl {
       m => !delMemSet.has(String(m.id)) && !(m.serverId != null && delMemSet.has(String(m.serverId)))
     );
 
+    const famLookupById = new Map<string, FamilyUnit>();
+    const famLookupByServerId = new Map<string, FamilyUnit>();
+    for (const f of activeFamilies) {
+      famLookupById.set(f.id, f);
+      if (f.serverId != null) famLookupByServerId.set(String(f.serverId), f);
+    }
+    const memIdxById = new Map<string, number>();
+    const memIdxByServerId = new Map<string, number>();
+    const memIdxByLegacyKey = new Map<string, number>();
+    activeMembers.forEach((m, idx) => {
+      memIdxById.set(m.id, idx);
+      if (m.serverId != null) memIdxByServerId.set(String(m.serverId), idx);
+      if (m.name && m.familyUnitId) memIdxByLegacyKey.set(`${m.name}::${m.familyUnitId}`, idx);
+    });
+
     let mergedMemCount = 0;
     for (const remMem of remoteMembers) {
       if (delMemSet.has(String(remMem.id)) || (remMem.clientUuid && delMemSet.has(String(remMem.clientUuid)))) continue;
       const memId = remMem.clientUuid ? String(remMem.clientUuid) : String(remMem.id || generateUUID());
       // Re-link to the local family: by its client UUID, else by the family's known server id.
       const localFamily =
-        (remMem.familyClientUuid && activeFamilies.find(f => f.id === String(remMem.familyClientUuid))) ||
-        activeFamilies.find(f => f.serverId != null && String(f.serverId) === String(remMem.familyUnitId));
+        (remMem.familyClientUuid && famLookupById.get(String(remMem.familyClientUuid))) ||
+        (remMem.familyUnitId != null ? famLookupByServerId.get(String(remMem.familyUnitId)) : undefined);
       const familyUnitId = localFamily ? localFamily.id : String(remMem.familyClientUuid || remMem.familyUnitId);
-      const existingIdx = activeMembers.findIndex(
-        m => m.id === memId ||
-             (remMem.id != null && m.serverId != null && String(m.serverId) === String(remMem.id)) ||
-             (!remMem.clientUuid && m.name === remMem.name && String(m.familyUnitId) === familyUnitId)
-      );
+      let existingIdx = memIdxById.get(memId) ?? -1;
+      if (existingIdx < 0 && remMem.id != null) {
+        existingIdx = memIdxByServerId.get(String(remMem.id)) ?? -1;
+      }
+      if (existingIdx < 0 && !remMem.clientUuid && remMem.name) {
+        existingIdx = memIdxByLegacyKey.get(`${remMem.name}::${familyUnitId}`) ?? -1;
+      }
 
       const mappedMember: FamilyMember = {
         id: memId,
@@ -2069,16 +2099,29 @@ class OfflineStorageServiceImpl {
           };
         }
       } else {
+        const newIdx = activeMembers.length;
         activeMembers.push(mappedMember);
+        memIdxById.set(mappedMember.id, newIdx);
+        if (mappedMember.serverId != null) memIdxByServerId.set(String(mappedMember.serverId), newIdx);
         mergedMemCount++;
       }
     }
     await setEncryptedJson(STORAGE_KEYS.MEMBERS, activeMembers);
 
-    // Update family totalMembers counts and clinical flags
+    // Update family totalMembers counts and clinical flags in O(N)
+    const memsByFam = new Map<string, FamilyMember[]>();
+    for (const m of activeMembers) {
+      const fk = String(m.familyUnitId);
+      let arr = memsByFam.get(fk);
+      if (!arr) {
+        arr = [];
+        memsByFam.set(fk, arr);
+      }
+      arr.push(m);
+    }
     for (let i = 0; i < activeFamilies.length; i++) {
       const fam = activeFamilies[i];
-      const famMems = activeMembers.filter(m => String(m.familyUnitId) === String(fam.id));
+      const famMems = memsByFam.get(String(fam.id)) || [];
       activeFamilies[i].totalMembers = famMems.length;
       activeFamilies[i].hasPregnancy = famMems.some(m => m.isPregnant);
       activeFamilies[i].hasDisease = famMems.some(m => m.hasChronicCondition);

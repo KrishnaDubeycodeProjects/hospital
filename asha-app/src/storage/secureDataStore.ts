@@ -308,10 +308,42 @@ export function randomBytes(length: number): Uint8Array {
 let testKeystoreAdapter: TestKeystoreAdapter | null = null;
 let cachedKeyRing: DataKeyRing | null = null;
 let keyRingLock: Promise<unknown> = Promise.resolve();
+const MAX_DECRYPT_CACHE_ENTRIES = 40;
+const decryptedReadCache = new Map<string, { raw: string; plainJson: string }>();
+const decodedKeysCache = new Map<string, Uint8Array>();
+
+function clearRuntimeCryptoCaches(): void {
+  decryptedReadCache.clear();
+  decodedKeysCache.clear();
+}
+
+function cacheDecryptedEntry(storageKey: string, raw: string, plainJson: string): void {
+  if (decryptedReadCache.size >= MAX_DECRYPT_CACHE_ENTRIES && !decryptedReadCache.has(storageKey)) {
+    const oldest = decryptedReadCache.keys().next().value;
+    if (oldest !== undefined) decryptedReadCache.delete(oldest);
+  }
+  decryptedReadCache.set(storageKey, { raw, plainJson });
+}
+
+function getMasterKeyBytes(keyVersion: string, keyRing: DataKeyRing): Uint8Array {
+  const cached = decodedKeysCache.get(keyVersion);
+  if (cached) return cached;
+  const keyB64 = keyRing.keys[keyVersion];
+  if (!keyB64) {
+    throw new SecureStorageError('KEY_CORRUPTED', `Missing encryption key version "${keyVersion}".`);
+  }
+  const bytes = base64ToBytes(keyB64);
+  if (bytes.length !== 32) {
+    throw new SecureStorageError('KEY_CORRUPTED', 'Master encryption key must be 32 bytes.');
+  }
+  decodedKeysCache.set(keyVersion, bytes);
+  return bytes;
+}
 
 export function configureTestKeystore(adapter: TestKeystoreAdapter | null): void {
   testKeystoreAdapter = adapter;
   cachedKeyRing = null;
+  clearRuntimeCryptoCaches();
 }
 
 function withKeyRingLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -434,6 +466,7 @@ async function writeKeyRingRaw(raw: string): Promise<void> {
 
 export function resetInMemoryKeyCache(): void {
   cachedKeyRing = null;
+  clearRuntimeCryptoCaches();
 }
 
 async function findExistingEncryptedStorageKey(): Promise<string | null> {
@@ -686,25 +719,36 @@ export function decryptEnvelopeWithKey(
 
 export async function setEncryptedJson(storageKey: string, value: unknown): Promise<void> {
   const keyRing = await getOrCreateDataKeyRing();
-  const activeKeyB64 = keyRing.keys[keyRing.activeVersion];
-  const masterKey = base64ToBytes(activeKeyB64);
+  const masterKey = getMasterKeyBytes(keyRing.activeVersion, keyRing);
+  const plainJson = JSON.stringify(value);
   const envelope = encryptValueWithKey(
-    JSON.stringify(value),
+    plainJson,
     storageKey,
     keyRing.activeVersion,
     masterKey
   );
-  await AsyncStorage.setItem(storageKey, JSON.stringify(envelope));
+  const envelopeStr = JSON.stringify(envelope);
+  await AsyncStorage.setItem(storageKey, envelopeStr);
+  cacheDecryptedEntry(storageKey, envelopeStr, plainJson);
 }
 
 export async function getEncryptedJson<T>(storageKey: string): Promise<T | null> {
   const raw = await AsyncStorage.getItem(storageKey);
-  if (raw == null || raw === '') return null;
+  if (raw == null || raw === '') {
+    decryptedReadCache.delete(storageKey);
+    return null;
+  }
+
+  const cached = decryptedReadCache.get(storageKey);
+  if (cached && cached.raw === raw) {
+    return JSON.parse(cached.plainJson) as T;
+  }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
+    decryptedReadCache.delete(storageKey);
     throw new SecureDataDecryptionError(
       'CORRUPTED_ENVELOPE',
       storageKey,
@@ -715,6 +759,7 @@ export async function getEncryptedJson<T>(storageKey: string): Promise<T | null>
   if (isEncryptedEnvelope(parsed)) {
     const keyRing = await getOrCreateDataKeyRing();
     const jsonStr = decryptEnvelopeWithKey(parsed, storageKey, keyRing);
+    cacheDecryptedEntry(storageKey, raw, jsonStr);
     return JSON.parse(jsonStr) as T;
   }
 
@@ -800,6 +845,7 @@ export async function rotateEncryptionKey(
   await withKeyRingLock(async () => {
     await writeKeyRingRaw(JSON.stringify(nextRing));
     cachedKeyRing = nextRing;
+    clearRuntimeCryptoCaches();
   });
 
   let reencryptedCount = 0;
@@ -831,6 +877,7 @@ export async function recoverUndecryptableKeys(
       const val = await getEncryptedJson<unknown>(key);
       if (val !== null) preservedKeys.push(key);
     } catch {
+      decryptedReadCache.delete(key);
       await AsyncStorage.removeItem(key).catch(() => {});
       clearedKeys.push(key);
     }

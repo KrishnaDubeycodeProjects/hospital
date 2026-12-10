@@ -113,7 +113,7 @@ export const DotGrid: React.FC<DotGridProps> = ({
   const [selectedWing, setSelectedWing] = useState<string | null>(null);
   const [selectedFloor, setSelectedFloor] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [collapsedBuildings, setCollapsedBuildings] = useState<Record<string, boolean>>({});
+  const [expandedBuildings, setExpandedBuildings] = useState<Record<string, boolean>>({});
 
   // Every registered house, in house-number order (no fixed 24-house cap)
   const villageDots = useMemo(
@@ -198,8 +198,8 @@ export const DotGrid: React.FC<DotGridProps> = ({
     setSelectedFloor(null);
   };
 
-  const toggleBuildingCollapse = (key: string) => {
-    setCollapsedBuildings((prev) => ({ ...prev, [key]: !prev[key] }));
+  const toggleBuildingCollapse = (key: string, currentlyCollapsed: boolean) => {
+    setExpandedBuildings((prev) => ({ ...prev, [key]: currentlyCollapsed }));
   };
 
   if (villageDots.length === 0) {
@@ -335,8 +335,17 @@ export const DotGrid: React.FC<DotGridProps> = ({
           />
         </Card>
       ) : (
-        hierarchy.map((bldg) => {
-          const isCollapsed = !searchQuery.trim() && Boolean(collapsedBuildings[bldg.buildingKey]);
+        hierarchy.map((bldg, bIdx) => {
+          const hasExplicitState = Object.prototype.hasOwnProperty.call(expandedBuildings, bldg.buildingKey);
+          const isExpanded =
+            Boolean(searchQuery.trim() || selectedBuilding)
+              ? hasExplicitState
+                ? expandedBuildings[bldg.buildingKey]
+                : true
+              : hasExplicitState
+              ? expandedBuildings[bldg.buildingKey]
+              : bIdx === 0;
+          const isCollapsed = !isExpanded;
           const wingCount = bldg.wings.filter((w) => w.wingKey !== NO_WING_KEY).length;
           const summaryText =
             wingCount > 1
@@ -346,7 +355,7 @@ export const DotGrid: React.FC<DotGridProps> = ({
           return (
             <Card key={bldg.buildingKey} style={styles.buildingCard}>
               <Pressable
-                onPress={() => toggleBuildingCollapse(bldg.buildingKey)}
+                onPress={() => toggleBuildingCollapse(bldg.buildingKey, isCollapsed)}
                 accessibilityRole="button"
                 accessibilityLabel={bldg.buildingLabel}
                 style={styles.buildingHeader}

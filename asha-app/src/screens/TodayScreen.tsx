@@ -6,7 +6,7 @@
  *   opening the right modal (Vaccination / Maternal Care) or record directly.
  * - Optional House Grid & Building drill-down view.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   AlertTriangle,
@@ -34,7 +34,6 @@ import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import {
-  computeMyPriorities,
   PriorityProgramme,
   PriorityWorkItem,
 } from '../services/clinicalPriority';
@@ -63,6 +62,7 @@ interface TodayScreenProps {
 
 type PrioFilter = 'all' | 'Urgent' | 'Due' | 'Upcoming' | 'Routine';
 type CategoryLevel = 'Urgent' | 'Due' | 'Upcoming' | 'Routine';
+const PRIORITY_PAGE_SIZE = 25;
 
 export const TodayScreen: React.FC<TodayScreenProps> = ({
   onOpenFamily,
@@ -74,7 +74,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   const {
     families,
     members,
-    followUps,
+    priorities,
     childVaccinations,
     visitLogs,
     isLoading,
@@ -82,15 +82,15 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
 
   const [view, setView] = useState<'priorities' | 'grid'>('priorities');
   const [prioFilter, setPrioFilter] = useState<PrioFilter>('all');
+  const [visibleCount, setVisibleCount] = useState(PRIORITY_PAGE_SIZE);
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
   const [vaxChildId, setVaxChildId] = useState<string | null>(null);
   const [pregCareMemberId, setPregCareMemberId] = useState<string | null>(null);
 
-  const priorities = useMemo(
-    () => computeMyPriorities({ families, members, followUps, childVaccinations, visitLogs }),
-    [families, members, followUps, childVaccinations, visitLogs]
-  );
+  useEffect(() => {
+    setVisibleCount(PRIORITY_PAGE_SIZE);
+  }, [prioFilter, view]);
 
   const getLevel = (item: PriorityWorkItem): CategoryLevel => {
     const raw = item.priorityLevel as string;
@@ -370,84 +370,96 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                 }
               />
             ) : (
-              visiblePriorities.map((item) => {
-                const level = getLevel(item);
-                const pm = priorityMeta(level);
-                const prog = programmeLabel(item.programme);
-                const PrioIcon = pm.icon;
-                const ProgIcon = prog.icon;
-                const dueLabel =
-                  item.daysDelta > 0
-                    ? tr(`${item.daysDelta}d overdue`, `${item.daysDelta} दि. उशीर`)
-                    : item.daysDelta === 0 && item.dueDateIso
-                    ? tr('Due today', 'आज देय')
-                    : item.dueDateIso || '';
+              <>
+                {visiblePriorities.slice(0, visibleCount).map((item) => {
+                  const level = getLevel(item);
+                  const pm = priorityMeta(level);
+                  const prog = programmeLabel(item.programme);
+                  const PrioIcon = pm.icon;
+                  const ProgIcon = prog.icon;
+                  const dueLabel =
+                    item.daysDelta > 0
+                      ? tr(`${item.daysDelta}d overdue`, `${item.daysDelta} दि. उशीर`)
+                      : item.daysDelta === 0 && item.dueDateIso
+                      ? tr('Due today', 'आज देय')
+                      : item.dueDateIso || '';
 
-                const spokenText =
-                  language === 'mr'
-                    ? `${pm.label}. ${item.beneficiaryName}. ${prog.label}. ${item.reasonMr}. ${item.requiredActionMr}`
-                    : `${pm.label}. ${item.beneficiaryName}. ${prog.label}. ${item.reasonEn}. ${item.requiredActionEn}`;
+                  const spokenText =
+                    language === 'mr'
+                      ? `${pm.label}. ${item.beneficiaryName}. ${prog.label}. ${item.reasonMr}. ${item.requiredActionMr}`
+                      : `${pm.label}. ${item.beneficiaryName}. ${prog.label}. ${item.reasonEn}. ${item.requiredActionEn}`;
 
-                return (
-                  <View key={item.id} style={styles.prioCard}>
-                    <Pressable
-                      onPress={() => openPersonRecord(item)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${pm.label}: ${item.beneficiaryName}`}
-                      style={({ pressed }) => [styles.cardBodyPress, pressed && styles.pressed]}
-                    >
-                      <View style={styles.cardTopRow}>
-                        <View style={styles.cardBadges}>
-                          <StatusPill tone={pm.tone} icon={PrioIcon} label={pm.label} />
-                          <StatusPill tone="accent" icon={ProgIcon} label={prog.label} />
+                  return (
+                    <View key={item.id} style={styles.prioCard}>
+                      <Pressable
+                        onPress={() => openPersonRecord(item)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${pm.label}: ${item.beneficiaryName}`}
+                        style={({ pressed }) => [styles.cardBodyPress, pressed && styles.pressed]}
+                      >
+                        <View style={styles.cardTopRow}>
+                          <View style={styles.cardBadges}>
+                            <StatusPill tone={pm.tone} icon={PrioIcon} label={pm.label} />
+                            <StatusPill tone="accent" icon={ProgIcon} label={prog.label} />
+                          </View>
+                          <View style={styles.cardRightMeta}>
+                            {dueLabel ? (
+                              <Text
+                                style={[
+                                  styles.dueNum,
+                                  tabularNum,
+                                  item.daysDelta > 0 && { color: color.redText },
+                                ]}
+                              >
+                                {dueLabel}
+                              </Text>
+                            ) : null}
+                            <SpeakButton id={`prio-${item.id}`} text={spokenText} />
+                          </View>
                         </View>
-                        <View style={styles.cardRightMeta}>
-                          {dueLabel ? (
-                            <Text
-                              style={[
-                                styles.dueNum,
-                                tabularNum,
-                                item.daysDelta > 0 && { color: color.redText },
-                              ]}
-                            >
-                              {dueLabel}
-                            </Text>
-                          ) : null}
-                          <SpeakButton id={`prio-${item.id}`} text={spokenText} />
+
+                        <View style={styles.personBlock}>
+                          <Text style={styles.beneficiary} numberOfLines={2}>
+                            {item.beneficiaryName}
+                          </Text>
+                          <Text style={styles.locText} numberOfLines={2}>
+                            {[
+                              item.familyHeadName && item.familyHeadName !== item.beneficiaryName
+                                ? `${tr('Family', 'कुटुंब')}: ${item.familyHeadName}`
+                                : null,
+                              item.buildingLabel !== '—' ? item.buildingLabel : `#${item.houseNumber}`,
+                              item.areaLabel !== '—' ? item.areaLabel : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </Text>
                         </View>
-                      </View>
 
-                      <View style={styles.personBlock}>
-                        <Text style={styles.beneficiary} numberOfLines={2}>
-                          {item.beneficiaryName}
+                        <Text style={styles.reasonText} numberOfLines={3}>
+                          {tr(item.reasonEn, item.reasonMr)}
                         </Text>
-                        <Text style={styles.locText} numberOfLines={2}>
-                          {[
-                            item.familyHeadName && item.familyHeadName !== item.beneficiaryName
-                              ? `${tr('Family', 'कुटुंब')}: ${item.familyHeadName}`
-                              : null,
-                            item.buildingLabel !== '—' ? item.buildingLabel : `#${item.houseNumber}`,
-                            item.areaLabel !== '—' ? item.areaLabel : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </Text>
-                      </View>
+                      </Pressable>
 
-                      <Text style={styles.reasonText} numberOfLines={3}>
-                        {tr(item.reasonEn, item.reasonMr)}
-                      </Text>
-                    </Pressable>
-
-                    <Button
-                      label={actionButtonLabel(item)}
-                      icon={ArrowRight}
-                      variant={level === 'Urgent' ? 'primary' : 'secondary'}
-                      onPress={() => openPriorityAction(item)}
-                    />
-                  </View>
-                );
-              })
+                      <Button
+                        label={actionButtonLabel(item)}
+                        icon={ArrowRight}
+                        variant={level === 'Urgent' ? 'primary' : 'secondary'}
+                        onPress={() => openPriorityAction(item)}
+                      />
+                    </View>
+                  );
+                })}
+                {visiblePriorities.length > visibleCount ? (
+                  <Button
+                    label={tr(
+                      `Show more (${visibleCount} of ${visiblePriorities.length})`,
+                      `आणखी पहा (${visibleCount} / ${visiblePriorities.length})`
+                    )}
+                    variant="secondary"
+                    onPress={() => setVisibleCount((c) => c + PRIORITY_PAGE_SIZE)}
+                  />
+                ) : null}
+              </>
             )}
           </>
         ) : (

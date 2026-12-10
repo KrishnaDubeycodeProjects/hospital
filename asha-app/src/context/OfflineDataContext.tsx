@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { useAuth } from './AuthContext';
 import { useLanguage } from './LanguageContext';
+import { computeMyPriorities, PriorityWorkItem } from '../services/clinicalPriority';
 import {
   BuildingRecord,
   ChildVaccineDoseRecord,
@@ -34,6 +35,8 @@ interface OfflineDataContextType {
   visitLogs: VisitLog[];
   anmSessions: AnmSessionFolder[];
   outbox: OutboxItem[];
+  priorities: PriorityWorkItem[];
+  urgentAndDueCount: number;
   pendingSyncCount: number;
   lastSyncedAt: string | null;
   /** Outbox records the server rejected (kept locally, never deleted). */
@@ -187,6 +190,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const prevOnlineRef = useRef(false);
   const netInfoConnectedRef = useRef<boolean | null>(null);
+  const lastHealthPingAtRef = useRef(0);
   const authBlockedRef = useRef(false);
   const syncDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { language } = useLanguage();
@@ -332,10 +336,19 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
 
     let isChecking = false;
 
-    const performConnectivityCheck = async () => {
+    const performConnectivityCheck = async (forcePing: boolean = false) => {
       if (isChecking) return;
+      if (!forcePing && netInfoConnectedRef.current === false) {
+        setIsOnline(false);
+        prevOnlineRef.current = false;
+        return;
+      }
+      if (!forcePing && prevOnlineRef.current && Date.now() - lastHealthPingAtRef.current < 15000) {
+        return;
+      }
       isChecking = true;
       try {
+        lastHealthPingAtRef.current = Date.now();
         const online = await SyncApi.pingServer();
         setIsOnline(online);
 
@@ -348,71 +361,62 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
           ]);
           const hasPending = pendingItems.length > 0;
           if (!prevOnlineRef.current || hasPending || localFamilies.length === 0) {
-            console.log(`🌐 Online connection active (${pendingItems.length} pending, ${localFamilies.length} families). Auto-synchronizing with cloud...`);
             await autoSync(true);
           }
           prevOnlineRef.current = true;
         } else if (!online) {
           prevOnlineRef.current = false;
         }
-      } catch (err) {
+      } catch {
         setIsOnline(false);
       } finally {
         isChecking = false;
       }
     };
 
-    performConnectivityCheck();
+    performConnectivityCheck(true);
 
     // Fast instantaneous detection on modern browsers / webview
     const handleOnlineEvent = () => {
-      console.log('⚡ Browser network ONLINE event! Triggering immediate cloud sync...');
       setIsOnline(true);
       if (!authBlockedRef.current) SyncApi.resetBackoff();
-      performConnectivityCheck();
+      performConnectivityCheck(true);
     };
 
     const handleOfflineEvent = () => {
-      console.log('📴 Browser network OFFLINE event. Safe local storage active.');
       setIsOnline(false);
       prevOnlineRef.current = false;
     };
 
-    // 1. Native mobile connectivity listener via NetInfo (instantaneous connection change detection)
-    // Only an offline -> online transition triggers a sync; NetInfo also fires on
-    // subscribe and on every reachability/wifi-detail change, which previously caused
-    // a burst of overlapping syncs.
+    // Native mobile connectivity listener via NetInfo (only offline -> online resets backoff & syncs)
     const unsubscribeNetInfo = NetInfo.addEventListener((state) => {
       const isConnected = Boolean(state.isConnected && state.isInternetReachable !== false);
       const wasConnected = netInfoConnectedRef.current;
       netInfoConnectedRef.current = isConnected;
       setIsOnline(isConnected);
-      if (isConnected && wasConnected !== true) {
-        console.log('⚡ [NetInfo] Mobile network ONLINE! Triggering immediate cloud sync...');
+      if (isConnected && wasConnected === false) {
         if (!authBlockedRef.current) SyncApi.resetBackoff();
-        performConnectivityCheck();
+        performConnectivityCheck(true);
       } else if (!isConnected) {
         prevOnlineRef.current = false;
-        console.log('📴 [NetInfo] Mobile network OFFLINE. Local storage active.');
       }
     });
 
-    // 2. AppState foreground listener (returning from Settings / airplane mode)
+    // AppState foreground listener (throttled so modal/permission returns never spam pings)
     const appStateSub = AppState?.addEventListener?.('change', (nextState) => {
       if (nextState === 'active') {
-        if (!authBlockedRef.current) SyncApi.resetBackoff();
-        performConnectivityCheck();
+        performConnectivityCheck(false);
       }
     });
 
-    // 3. Web browser fallback event listener
+    // Web browser fallback event listener
     if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('online', handleOnlineEvent);
       window.addEventListener('offline', handleOfflineEvent);
     }
 
-    // 4. Active heartbeat check every 5 seconds to ensure pending records auto-sync
-    const interval = setInterval(performConnectivityCheck, 5000);
+    // Background connectivity & pending-outbox check every 30 seconds (no 5s ping storm)
+    const interval = setInterval(() => performConnectivityCheck(false), 30000);
 
     return () => {
       unsubscribeNetInfo();
@@ -791,6 +795,16 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     await refreshData();
   };
 
+  const priorities = useMemo(
+    () => computeMyPriorities({ families, members, followUps, childVaccinations, visitLogs }),
+    [families, members, followUps, childVaccinations, visitLogs]
+  );
+
+  const urgentAndDueCount = useMemo(
+    () => priorities.filter((p) => p.priorityLevel === 'Urgent' || p.priorityLevel === 'Due').length,
+    [priorities]
+  );
+
   const pendingSyncCount = outbox.filter((i) => i.status === 'PENDING').length;
   const failedSyncCount = outbox.filter((i) => i.status === 'FAILED').length;
 
@@ -814,6 +828,8 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         visitLogs,
         anmSessions,
         outbox,
+        priorities,
+        urgentAndDueCount,
         pendingSyncCount,
         lastSyncedAt,
         failedSyncCount,

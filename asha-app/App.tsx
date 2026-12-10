@@ -24,7 +24,6 @@ import { DictationEventBridge } from './src/voice/dictation';
 import { StartingAnimation } from './src/components/StartingAnimation';
 import { SpeechEngine } from './src/voice/speechEngine';
 import { runBackGuard } from './src/navigation/backGuard';
-import { computeMyPriorities } from './src/services/clinicalPriority';
 
 // Auth (ASHA Worker ID + Password — workers provisioned by CHO/admin)
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -69,7 +68,7 @@ type SurveyType = 'PREGNANCY' | 'CHILD' | 'OTHER';
 const MainAppContent: React.FC = () => {
   const { user, mustChangePassword, changePassword } = useAuth();
   const tr = useTr();
-  const { families, members, followUps, childVaccinations, visitLogs, pendingSyncCount, failedSyncCount } =
+  const { families, members, followUps, childVaccinations, visitLogs, urgentAndDueCount, pendingSyncCount, failedSyncCount } =
     useOfflineData();
 
   const [curTempPwd, setCurTempPwd] = useState('');
@@ -315,14 +314,6 @@ const MainAppContent: React.FC = () => {
   const top = stack.length > 0 ? stack[stack.length - 1] : undefined;
   const isFormFilling = top === 'survey';
   const isSubScreen = stack.length > 0;
-
-  const urgentAndDueCount = React.useMemo(
-    () =>
-      computeMyPriorities({ families, members, followUps, childVaccinations, visitLogs }).filter(
-        (p) => p.priorityLevel === 'Urgent' || p.priorityLevel === 'Due'
-      ).length,
-    [families, members, followUps, childVaccinations, visitLogs]
-  );
 
   const badges: Partial<Record<TabKey, number>> = {
     today: urgentAndDueCount || undefined,
