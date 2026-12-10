@@ -2,49 +2,50 @@
  * Authenticated symmetric encryption-at-rest for sensitive offline ASHA health data.
  *
  * Security & Lifecycle Architecture:
- * 1. Key Storage:
- *    - Generates a per-installation random 256-bit (32-byte) master key stored in
- *      `expo-secure-store` (Android Keystore / iOS Keychain, WHEN_UNLOCKED_THIS_DEVICE_ONLY)
+ * 1. Fail-Closed Key Storage:
+ *    - Generates a per-installation random 256-bit (32-byte) master key via CSPRNG and stores
+ *      it in `expo-secure-store` (Android Keystore / iOS Keychain, WHEN_UNLOCKED_THIS_DEVICE_ONLY)
  *      under a versioned keyring (`asha_offline_data_keyring_v1`).
- *    - Never stores the encryption key in AsyncStorage when native `expo-secure-store` is available.
- *    - Web (`Platform.OS === 'web'`) falls back to `localStorage` device keystore + memory;
- *      headless Node test runtimes without `expo-secure-store` fall back safely so offline tests run.
+ *    - On native mobile (`Platform.OS !== 'web'`), NEVER falls back to storing keys in
+ *      AsyncStorage or memory when `expo-secure-store` is unavailable or fails.
+ *    - Distinguishes keystore read errors (`SecureStorageError('KEYSTORE_READ_FAILED')`) from
+ *      missing keys, and refuses to overwrite an existing encrypted install when the key is
+ *      missing (`SecureDataDecryptionError('KEY_MISSING')`).
+ *    - Node unit tests may inject an explicit keystore via `configureTestKeystore(adapter)`.
  *
- * 2. Cipher & Integrity (AEAD / Encrypt-then-MAC):
- *    - Per-write random 128-bit IV (`iv`).
- *    - Domain-separated 256-bit subkeys derived via HMAC-SHA256:
- *        encKey = HMAC-SHA256(masterKey, "enc|" + keyVersion + "|" + storageKey + "|" + iv)
- *        macKey = HMAC-SHA256(masterKey, "mac|" + keyVersion + "|" + storageKey)
- *    - Encryption: RFC 8439 ChaCha20 over UTF-8 JSON bytes.
- *    - Authentication: HMAC-SHA256 tag over (version | alg | iv | storageKey | ciphertext),
- *      binding ciphertext to its exact storage key (prevents cross-key ciphertext swapping)
- *      with constant-time verification.
+ * 2. Audited AEAD Cipher & Integrity (`@noble/ciphers` + `@noble/hashes`):
+ *    - Encryption & Authentication: RFC 8439 ChaCha20-Poly1305 AEAD (`chacha20poly1305` from
+ *      `@noble/ciphers/chacha.js`) with a fresh CSPRNG 96-bit (12-byte) nonce per write.
+ *    - Associated Authenticated Data (AAD): `v2|<keyVersion>|<storageKey>`, binding every
+ *      ciphertext to its key version and exact AsyncStorage key (prevents ciphertext swapping).
+ *    - Legacy v1 (`CHACHA20-HMAC-SHA256`) envelopes remain readable during upgrade via
+ *      `@noble/ciphers/chacha.js` (`chacha20`) + `@noble/hashes/hmac.js` (`hmac(sha256, ...)`),
+ *      with zero hand-rolled cryptographic primitives and zero insecure PRNG fallbacks.
  *
  * 3. Transparent One-Time Migration:
- *    - Existing unencrypted `@asha_*_v6` AsyncStorage keys from prior app builds are
- *      automatically detected on upgrade/read, encrypted in-place with zero record loss,
- *      and marked migrated.
+ *    - Existing unencrypted `@asha_*_v6` AsyncStorage keys and legacy v1 envelopes are
+ *      detected on upgrade, encrypted in-place with ChaCha20-Poly1305, and marked migrated
+ *      only after every key succeeds.
  *
  * 4. Key Rotation & Recovery:
  *    - `rotateEncryptionKey(keys)` generates a new versioned 256-bit key (`k2`, `k3`, ...),
- *      re-encrypts all listed keys atomically per key, and updates `activeVersion`.
- *    - If Keystore/Keychain is wiped externally (e.g. device backup restore without hardware keys),
- *      `SecureDataDecryptionError` is raised cleanly and `recoverFromLostKey` lets the app clear
- *      only undecryptable cache envelopes and re-hydrate from the server on next login.
+ *      re-encrypts all listed keys, and updates `activeVersion`.
+ *    - If Keystore/Keychain is wiped externally, `SecureDataDecryptionError('KEY_MISSING')`
+ *      is raised cleanly and `recoverUndecryptableKeys` can explicitly clear undecryptable caches.
  *
  * 5. Logout & Multi-Worker Retention Policy:
  *    - Logging out (`AuthContext.logout`) or hitting 401/403 token revocation clears ONLY auth/session
  *      tokens. It NEVER deletes `asha_offline_data_keyring_v1` or worker-scoped encrypted
  *      `@asha_<phone>_*_v6` beneficiary/outbox records, ensuring zero loss of unsynced field edits.
- *    - Records are partitioned by `workerPhone` so another worker signing in on the same shared
- *      device sees only her own partition while the first worker's pending outbox stays intact.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { chacha20poly1305, chacha20 } from '@noble/ciphers/chacha.js';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 
 export const DATA_KEYRING_SECURE_KEY = 'asha_offline_data_keyring_v1';
 const WEB_KEYSTORE_STORAGE_KEY = '@asha_web_device_keystore_v1';
-const TEST_RUNTIME_KEYRING_FALLBACK_KEY = '@asha_test_runtime_keyring_fallback_v1';
 
 export const LOGOUT_RETENTION_POLICY = {
   clearSessionTokensOnLogout: true,
@@ -62,13 +63,40 @@ export interface DataKeyRing {
   rotatedAt?: string;
 }
 
-export interface EncryptedStorageEnvelope {
+export interface EncryptedStorageEnvelopeV2 {
+  __ashaEnc: 1;
+  v: string;
+  alg: 'CHACHA20-POLY1305';
+  nonce: string; // base64 12 bytes
+  ct: string; // base64 ciphertext + 16-byte Poly1305 tag
+}
+
+export interface EncryptedStorageEnvelopeV1 {
   __ashaEnc: 1;
   v: string;
   alg: 'CHACHA20-HMAC-SHA256';
   iv: string; // base64 16 bytes
   ct: string; // base64 ciphertext
   tag: string; // base64 32-byte HMAC-SHA256 tag
+}
+
+export type EncryptedStorageEnvelope = EncryptedStorageEnvelopeV2 | EncryptedStorageEnvelopeV1;
+
+export type SecureStorageErrorCode =
+  | 'CSPRNG_UNAVAILABLE'
+  | 'KEYSTORE_UNAVAILABLE'
+  | 'KEYSTORE_READ_FAILED'
+  | 'KEYSTORE_WRITE_FAILED'
+  | 'KEY_CORRUPTED';
+
+export class SecureStorageError extends Error {
+  code: SecureStorageErrorCode;
+
+  constructor(code: SecureStorageErrorCode, message: string) {
+    super(message);
+    this.name = 'SecureStorageError';
+    this.code = code;
+  }
 }
 
 export class SecureDataDecryptionError extends Error {
@@ -85,6 +113,12 @@ export class SecureDataDecryptionError extends Error {
     this.code = code;
     this.storageKey = storageKey;
   }
+}
+
+export interface TestKeystoreAdapter {
+  getItemAsync(key: string): Promise<string | null>;
+  setItemAsync(key: string, value: string, options?: unknown): Promise<void>;
+  deleteItemAsync?(key: string): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -218,139 +252,6 @@ function concatBytes(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-function randomBytes(length: number): Uint8Array {
-  const out = new Uint8Array(length);
-  const gCrypto = typeof globalThis !== 'undefined' ? (globalThis as any).crypto : undefined;
-  if (gCrypto && typeof gCrypto.getRandomValues === 'function') {
-    gCrypto.getRandomValues(out);
-    return out;
-  }
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const nodeCrypto = require('crypto');
-    if (nodeCrypto && typeof nodeCrypto.randomBytes === 'function') {
-      const buf = nodeCrypto.randomBytes(length);
-      out.set(buf);
-      return out;
-    }
-  } catch {}
-  for (let i = 0; i < length; i++) {
-    out[i] = Math.floor(Math.random() * 256);
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// SHA-256, HMAC-SHA256, ChaCha20 (Pure TypeScript, FIPS 180-4 / RFC 2104 / RFC 8439)
-// ---------------------------------------------------------------------------
-
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-]);
-
-const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
-const rotl = (x: number, n: number) => ((x << n) | (x >>> (32 - n))) >>> 0;
-
-function sha256(msg: Uint8Array): Uint8Array {
-  const bitLen = msg.length * 8;
-  const padLen = ((msg.length + 9 + 63) >> 6) << 6;
-  const buf = new Uint8Array(padLen);
-  buf.set(msg);
-  buf[msg.length] = 0x80;
-  const view = new DataView(buf.buffer);
-  view.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
-  view.setUint32(padLen - 4, bitLen >>> 0, false);
-
-  let h0 = 0x6a09e667;
-  let h1 = 0xbb67ae85;
-  let h2 = 0x3c6ef372;
-  let h3 = 0xa54ff53a;
-  let h4 = 0x510e527f;
-  let h5 = 0x9b05688c;
-  let h6 = 0x1f83d9ab;
-  let h7 = 0x5be0cd19;
-
-  const w = new Uint32Array(64);
-  for (let off = 0; off < padLen; off += 64) {
-    for (let i = 0; i < 16; i++) {
-      w[i] = view.getUint32(off + i * 4, false);
-    }
-    for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
-  }
-
-  const out = new Uint8Array(32);
-  const outView = new DataView(out.buffer);
-  outView.setUint32(0, h0, false);
-  outView.setUint32(4, h1, false);
-  outView.setUint32(8, h2, false);
-  outView.setUint32(12, h3, false);
-  outView.setUint32(16, h4, false);
-  outView.setUint32(20, h5, false);
-  outView.setUint32(24, h6, false);
-  outView.setUint32(28, h7, false);
-  return out;
-}
-
-function hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array {
-  const blockSize = 64;
-  const normKey = key.length > blockSize ? sha256(key) : key;
-  const oPad = new Uint8Array(blockSize);
-  const iPad = new Uint8Array(blockSize);
-  oPad.fill(0x5c);
-  iPad.fill(0x36);
-  for (let i = 0; i < normKey.length; i++) {
-    oPad[i] ^= normKey[i];
-    iPad[i] ^= normKey[i];
-  }
-  return sha256(concatBytes(oPad, sha256(concatBytes(iPad, data))));
-}
-
 function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -360,67 +261,58 @@ function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-function quarterRound(x: Uint32Array, a: number, b: number, c: number, d: number): void {
-  x[a] = (x[a] + x[b]) >>> 0;
-  x[d] = rotl(x[d] ^ x[a], 16);
-  x[c] = (x[c] + x[d]) >>> 0;
-  x[b] = rotl(x[b] ^ x[c], 12);
-  x[a] = (x[a] + x[b]) >>> 0;
-  x[d] = rotl(x[d] ^ x[a], 8);
-  x[c] = (x[c] + x[d]) >>> 0;
-  x[b] = rotl(x[b] ^ x[c], 7);
-}
-
-function chacha20Xor(key32: Uint8Array, nonce12: Uint8Array, input: Uint8Array): Uint8Array {
-  const keyView = new DataView(key32.buffer, key32.byteOffset, 32);
-  const nonceView = new DataView(nonce12.buffer, nonce12.byteOffset, 12);
-  const state = new Uint32Array(16);
-  state[0] = 0x61707865;
-  state[1] = 0x3320646e;
-  state[2] = 0x79622d32;
-  state[3] = 0x6b206574;
-  for (let i = 0; i < 8; i++) state[4 + i] = keyView.getUint32(i * 4, true);
-  state[12] = 0;
-  state[13] = nonceView.getUint32(0, true);
-  state[14] = nonceView.getUint32(4, true);
-  state[15] = nonceView.getUint32(8, true);
-
-  const out = new Uint8Array(input.length);
-  const working = new Uint32Array(16);
-  const blockBytes = new Uint8Array(64);
-  const blockView = new DataView(blockBytes.buffer);
-
-  for (let offset = 0; offset < input.length; offset += 64) {
-    working.set(state);
-    for (let r = 0; r < 10; r++) {
-      quarterRound(working, 0, 4, 8, 12);
-      quarterRound(working, 1, 5, 9, 13);
-      quarterRound(working, 2, 6, 10, 14);
-      quarterRound(working, 3, 7, 11, 15);
-      quarterRound(working, 0, 5, 10, 15);
-      quarterRound(working, 1, 6, 11, 12);
-      quarterRound(working, 2, 7, 8, 13);
-      quarterRound(working, 3, 4, 9, 14);
+function getExpoCrypto(): typeof import('expo-crypto') | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('expo-crypto');
+    if (mod && typeof mod.getRandomBytes === 'function') {
+      return mod;
     }
-    for (let i = 0; i < 16; i++) {
-      blockView.setUint32(i * 4, (working[i] + state[i]) >>> 0, true);
-    }
-    const end = Math.min(64, input.length - offset);
-    for (let i = 0; i < end; i++) {
-      out[offset + i] = input[offset + i] ^ blockBytes[i];
-    }
-    state[12] = (state[12] + 1) >>> 0;
+    return null;
+  } catch {
+    return null;
   }
-  return out;
+}
+
+export function randomBytes(length: number): Uint8Array {
+  if (!Number.isInteger(length) || length < 0) {
+    throw new SecureStorageError('CSPRNG_UNAVAILABLE', `Invalid random byte length: ${length}`);
+  }
+  const gCrypto = typeof globalThis !== 'undefined' ? (globalThis as any).crypto : undefined;
+  if (gCrypto && typeof gCrypto.getRandomValues === 'function') {
+    const out = new Uint8Array(length);
+    gCrypto.getRandomValues(out);
+    return out;
+  }
+  const expoCrypto = getExpoCrypto();
+  if (expoCrypto) {
+    try {
+      const bytes = expoCrypto.getRandomBytes(length);
+      if (bytes instanceof Uint8Array && bytes.length === length) {
+        return bytes;
+      }
+    } catch {
+      // Fall through to fail closed
+    }
+  }
+  throw new SecureStorageError(
+    'CSPRNG_UNAVAILABLE',
+    'Cryptographically secure random number generator is unavailable on this device.'
+  );
 }
 
 // ---------------------------------------------------------------------------
-// Secure Keyring Store (expo-secure-store on native, safe web/Node fallbacks)
+// Fail-Closed Keyring Store (expo-secure-store on native, test hook for Node)
 // ---------------------------------------------------------------------------
 
-const memoryKeyStore = new Map<string, string>();
+let testKeystoreAdapter: TestKeystoreAdapter | null = null;
 let cachedKeyRing: DataKeyRing | null = null;
 let keyRingLock: Promise<unknown> = Promise.resolve();
+
+export function configureTestKeystore(adapter: TestKeystoreAdapter | null): void {
+  testKeystoreAdapter = adapter;
+  cachedKeyRing = null;
+}
 
 function withKeyRingLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = keyRingLock.then(fn, fn);
@@ -443,54 +335,131 @@ function getNativeSecureStore(): typeof import('expo-secure-store') | null {
 }
 
 async function readKeyRingRaw(): Promise<string | null> {
-  const ss = getNativeSecureStore();
-  if (ss) {
+  if (testKeystoreAdapter) {
     try {
-      return await ss.getItemAsync(DATA_KEYRING_SECURE_KEY);
-    } catch {
-      return null;
+      return await testKeystoreAdapter.getItemAsync(DATA_KEYRING_SECURE_KEY);
+    } catch (err: any) {
+      throw new SecureStorageError(
+        'KEYSTORE_READ_FAILED',
+        `Failed to read encryption keyring from test keystore: ${err?.message || 'unknown error'}`
+      );
     }
   }
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+
+  if (Platform.OS === 'web') {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      throw new SecureStorageError(
+        'KEYSTORE_UNAVAILABLE',
+        'Web localStorage keystore is unavailable.'
+      );
+    }
     try {
       return window.localStorage.getItem(WEB_KEYSTORE_STORAGE_KEY);
-    } catch {}
+    } catch (err: any) {
+      throw new SecureStorageError(
+        'KEYSTORE_READ_FAILED',
+        `Failed to read encryption keyring from web keystore: ${err?.message || 'unknown error'}`
+      );
+    }
   }
-  if (memoryKeyStore.has(DATA_KEYRING_SECURE_KEY)) {
-    return memoryKeyStore.get(DATA_KEYRING_SECURE_KEY) ?? null;
+
+  const ss = getNativeSecureStore();
+  if (!ss) {
+    throw new SecureStorageError(
+      'KEYSTORE_UNAVAILABLE',
+      'Secure hardware keystore (expo-secure-store) is unavailable on this device.'
+    );
   }
-  // Headless Node test runtime without expo-secure-store: keep keyring across simulated vm restarts
   try {
-    return await AsyncStorage.getItem(TEST_RUNTIME_KEYRING_FALLBACK_KEY);
-  } catch {
-    return null;
+    return await ss.getItemAsync(DATA_KEYRING_SECURE_KEY);
+  } catch (err: any) {
+    throw new SecureStorageError(
+      'KEYSTORE_READ_FAILED',
+      `Failed to read encryption keyring from secure keystore: ${err?.message || 'unknown error'}`
+    );
   }
 }
 
 async function writeKeyRingRaw(raw: string): Promise<void> {
-  const ss = getNativeSecureStore();
-  if (ss) {
-    await ss.setItemAsync(DATA_KEYRING_SECURE_KEY, raw, {
-      keychainAccessible: ss.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    });
-    return;
+  if (testKeystoreAdapter) {
+    try {
+      await testKeystoreAdapter.setItemAsync(DATA_KEYRING_SECURE_KEY, raw, {
+        keychainAccessible: 1,
+      });
+      return;
+    } catch (err: any) {
+      throw new SecureStorageError(
+        'KEYSTORE_WRITE_FAILED',
+        `Failed to persist encryption keyring to test keystore: ${err?.message || 'unknown error'}`
+      );
+    }
   }
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+
+  if (Platform.OS === 'web') {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      throw new SecureStorageError(
+        'KEYSTORE_UNAVAILABLE',
+        'Web localStorage keystore is unavailable.'
+      );
+    }
     try {
       window.localStorage.setItem(WEB_KEYSTORE_STORAGE_KEY, raw);
       return;
-    } catch {}
+    } catch (err: any) {
+      throw new SecureStorageError(
+        'KEYSTORE_WRITE_FAILED',
+        `Failed to persist encryption keyring to web keystore: ${err?.message || 'unknown error'}`
+      );
+    }
   }
-  memoryKeyStore.set(DATA_KEYRING_SECURE_KEY, raw);
-  // Headless Node test runtime fallback only (never reached on native when expo-secure-store is present)
+
+  const ss = getNativeSecureStore();
+  if (!ss) {
+    throw new SecureStorageError(
+      'KEYSTORE_UNAVAILABLE',
+      'Secure hardware keystore (expo-secure-store) is unavailable on this device.'
+    );
+  }
   try {
-    await AsyncStorage.setItem(TEST_RUNTIME_KEYRING_FALLBACK_KEY, raw);
-  } catch {}
+    await ss.setItemAsync(DATA_KEYRING_SECURE_KEY, raw, {
+      keychainAccessible: ss.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+  } catch (err: any) {
+    throw new SecureStorageError(
+      'KEYSTORE_WRITE_FAILED',
+      `Failed to persist encryption keyring to secure keystore: ${err?.message || 'unknown error'}`
+    );
+  }
 }
 
 export function resetInMemoryKeyCache(): void {
   cachedKeyRing = null;
-  memoryKeyStore.clear();
+}
+
+async function findExistingEncryptedStorageKey(): Promise<string | null> {
+  if (typeof AsyncStorage.getAllKeys !== 'function') {
+    return null;
+  }
+  const allKeys = await AsyncStorage.getAllKeys();
+  const ashaKeys = allKeys.filter((k) => typeof k === 'string' && k.startsWith('@asha_'));
+  for (const key of ashaKeys) {
+    const raw = await AsyncStorage.getItem(key);
+    if (!raw || typeof raw !== 'string') continue;
+    try {
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        ('__ashaEnc' in parsed) &&
+        (parsed as Record<string, unknown>).__ashaEnc != null
+      ) {
+        return key;
+      }
+    } catch {
+      // Non-JSON or malformed value is not counted as a valid encrypted envelope here
+    }
+  }
+  return null;
 }
 
 export async function getOrCreateDataKeyRing(): Promise<DataKeyRing> {
@@ -502,20 +471,40 @@ export async function getOrCreateDataKeyRing(): Promise<DataKeyRing> {
       return cachedKeyRing;
     }
     const raw = await readKeyRingRaw();
-    if (raw) {
+    if (raw != null) {
+      let parsed: DataKeyRing;
       try {
-        const parsed = JSON.parse(raw) as DataKeyRing;
-        if (
-          parsed &&
-          parsed.schema === 1 &&
-          parsed.activeVersion &&
-          parsed.keys &&
-          typeof parsed.keys[parsed.activeVersion] === 'string'
-        ) {
-          cachedKeyRing = parsed;
-          return parsed;
-        }
-      } catch {}
+        parsed = JSON.parse(raw) as DataKeyRing;
+      } catch {
+        throw new SecureStorageError(
+          'KEY_CORRUPTED',
+          'Stored encryption keyring JSON is corrupted.'
+        );
+      }
+      if (
+        !parsed ||
+        parsed.schema !== 1 ||
+        !parsed.activeVersion ||
+        !parsed.keys ||
+        typeof parsed.keys[parsed.activeVersion] !== 'string'
+      ) {
+        throw new SecureStorageError(
+          'KEY_CORRUPTED',
+          'Stored encryption keyring schema is invalid.'
+        );
+      }
+      cachedKeyRing = parsed;
+      return parsed;
+    }
+
+    // Key is genuinely missing (`null`). Fail closed if encrypted records already exist.
+    const existingEncryptedKey = await findExistingEncryptedStorageKey();
+    if (existingEncryptedKey) {
+      throw new SecureDataDecryptionError(
+        'KEY_MISSING',
+        existingEncryptedKey,
+        `Encrypted offline records exist (${existingEncryptedKey}), but the encryption key is missing from secure storage.`
+      );
     }
 
     const masterKeyBytes = randomBytes(32); // 256-bit key
@@ -534,46 +523,24 @@ export async function getOrCreateDataKeyRing(): Promise<DataKeyRing> {
 }
 
 // ---------------------------------------------------------------------------
-// Envelope encryption / decryption
+// AEAD Envelope encryption / decryption (@noble/ciphers ChaCha20-Poly1305)
 // ---------------------------------------------------------------------------
 
 export function isEncryptedEnvelope(value: unknown): value is EncryptedStorageEnvelope {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
-  return (
-    v.__ashaEnc === 1 &&
-    typeof v.v === 'string' &&
-    v.alg === 'CHACHA20-HMAC-SHA256' &&
-    typeof v.iv === 'string' &&
-    typeof v.ct === 'string' &&
-    typeof v.tag === 'string'
-  );
+  if (v.__ashaEnc !== 1 || typeof v.v !== 'string') return false;
+  if (v.alg === 'CHACHA20-POLY1305') {
+    return typeof v.nonce === 'string' && typeof v.ct === 'string';
+  }
+  if (v.alg === 'CHACHA20-HMAC-SHA256') {
+    return typeof v.iv === 'string' && typeof v.ct === 'string' && typeof v.tag === 'string';
+  }
+  return false;
 }
 
-function deriveSubkeys(
-  masterKey: Uint8Array,
-  keyVersion: string,
-  storageKey: string,
-  iv: Uint8Array
-): { encKey: Uint8Array; macKey: Uint8Array; nonce12: Uint8Array } {
-  const encKey = hmacSha256(
-    masterKey,
-    concatBytes(encodeUtf8(`enc|${keyVersion}|${storageKey}|`), iv)
-  );
-  const macKey = hmacSha256(masterKey, encodeUtf8(`mac|${keyVersion}|${storageKey}`));
-  return { encKey, macKey, nonce12: iv.slice(0, 12) };
-}
-
-function computeEnvelopeTag(
-  macKey: Uint8Array,
-  version: string,
-  alg: string,
-  iv: Uint8Array,
-  storageKey: string,
-  ciphertext: Uint8Array
-): Uint8Array {
-  const header = encodeUtf8(`${version}|${alg}|${storageKey}|`);
-  return hmacSha256(macKey, concatBytes(header, iv, ciphertext));
+function buildAadBytes(keyVersion: string, storageKey: string): Uint8Array {
+  return encodeUtf8(`v2|${keyVersion}|${storageKey}`);
 }
 
 export function encryptValueWithKey(
@@ -581,44 +548,28 @@ export function encryptValueWithKey(
   storageKey: string,
   keyVersion: string,
   masterKeyBytes: Uint8Array
-): EncryptedStorageEnvelope {
-  const iv = randomBytes(16);
-  const { encKey, macKey, nonce12 } = deriveSubkeys(masterKeyBytes, keyVersion, storageKey, iv);
+): EncryptedStorageEnvelopeV2 {
+  if (!(masterKeyBytes instanceof Uint8Array) || masterKeyBytes.length !== 32) {
+    throw new SecureStorageError('KEY_CORRUPTED', 'Master encryption key must be 32 bytes.');
+  }
+  const nonce = randomBytes(12);
+  const aad = buildAadBytes(keyVersion, storageKey);
   const plainBytes = encodeUtf8(plaintextJson);
-  const ctBytes = chacha20Xor(encKey, nonce12, plainBytes);
-  const alg = 'CHACHA20-HMAC-SHA256' as const;
-  const tagBytes = computeEnvelopeTag(macKey, keyVersion, alg, iv, storageKey, ctBytes);
+  const ctBytes = chacha20poly1305(masterKeyBytes, nonce, aad).encrypt(plainBytes);
   return {
     __ashaEnc: 1,
     v: keyVersion,
-    alg,
-    iv: bytesToBase64(iv),
+    alg: 'CHACHA20-POLY1305',
+    nonce: bytesToBase64(nonce),
     ct: bytesToBase64(ctBytes),
-    tag: bytesToBase64(tagBytes),
   };
 }
 
-export function decryptEnvelopeWithKey(
-  envelope: EncryptedStorageEnvelope,
+function decryptLegacyV1Envelope(
+  envelope: EncryptedStorageEnvelopeV1,
   storageKey: string,
-  keyRing: DataKeyRing
+  masterKeyBytes: Uint8Array
 ): string {
-  const keyB64 = keyRing.keys[envelope.v];
-  if (!keyB64) {
-    throw new SecureDataDecryptionError(
-      'KEY_MISSING',
-      storageKey,
-      `Missing encryption key version "${envelope.v}" for ${storageKey}`
-    );
-  }
-  const masterKeyBytes = base64ToBytes(keyB64);
-  if (masterKeyBytes.length !== 32) {
-    throw new SecureDataDecryptionError(
-      'CORRUPTED_ENVELOPE',
-      storageKey,
-      `Invalid master key length for version "${envelope.v}"`
-    );
-  }
   let iv: Uint8Array;
   let ct: Uint8Array;
   let tag: Uint8Array;
@@ -641,8 +592,14 @@ export function decryptEnvelopeWithKey(
     );
   }
 
-  const { encKey, macKey, nonce12 } = deriveSubkeys(masterKeyBytes, envelope.v, storageKey, iv);
-  const expectedTag = computeEnvelopeTag(macKey, envelope.v, envelope.alg, iv, storageKey, ct);
+  const encKey = hmac(
+    sha256,
+    masterKeyBytes,
+    concatBytes(encodeUtf8(`enc|${envelope.v}|${storageKey}|`), iv)
+  );
+  const macKey = hmac(sha256, masterKeyBytes, encodeUtf8(`mac|${envelope.v}|${storageKey}`));
+  const header = encodeUtf8(`${envelope.v}|${envelope.alg}|${storageKey}|`);
+  const expectedTag = hmac(sha256, macKey, concatBytes(header, iv, ct));
   if (!constantTimeEqual(tag, expectedTag)) {
     throw new SecureDataDecryptionError(
       'INTEGRITY_FAILED',
@@ -650,7 +607,76 @@ export function decryptEnvelopeWithKey(
       `Authentication tag mismatch for ${storageKey}`
     );
   }
-  const plainBytes = chacha20Xor(encKey, nonce12, ct);
+  const plainBytes = chacha20(encKey, iv.slice(0, 12), ct);
+  return decodeUtf8(plainBytes);
+}
+
+export function decryptEnvelopeWithKey(
+  envelope: EncryptedStorageEnvelope,
+  storageKey: string,
+  keyRing: DataKeyRing
+): string {
+  const keyB64 = keyRing.keys[envelope.v];
+  if (!keyB64) {
+    throw new SecureDataDecryptionError(
+      'KEY_MISSING',
+      storageKey,
+      `Missing encryption key version "${envelope.v}" for ${storageKey}`
+    );
+  }
+  let masterKeyBytes: Uint8Array;
+  try {
+    masterKeyBytes = base64ToBytes(keyB64);
+  } catch {
+    throw new SecureDataDecryptionError(
+      'CORRUPTED_ENVELOPE',
+      storageKey,
+      `Invalid master key encoding for version "${envelope.v}"`
+    );
+  }
+  if (masterKeyBytes.length !== 32) {
+    throw new SecureDataDecryptionError(
+      'CORRUPTED_ENVELOPE',
+      storageKey,
+      `Invalid master key length for version "${envelope.v}"`
+    );
+  }
+
+  if (envelope.alg === 'CHACHA20-HMAC-SHA256') {
+    return decryptLegacyV1Envelope(envelope, storageKey, masterKeyBytes);
+  }
+
+  let nonce: Uint8Array;
+  let ct: Uint8Array;
+  try {
+    nonce = base64ToBytes(envelope.nonce);
+    ct = base64ToBytes(envelope.ct);
+  } catch {
+    throw new SecureDataDecryptionError(
+      'CORRUPTED_ENVELOPE',
+      storageKey,
+      `Malformed encrypted payload for ${storageKey}`
+    );
+  }
+  if (nonce.length !== 12 || ct.length < 16) {
+    throw new SecureDataDecryptionError(
+      'CORRUPTED_ENVELOPE',
+      storageKey,
+      `Unexpected nonce or ciphertext length for ${storageKey}`
+    );
+  }
+
+  const aad = buildAadBytes(envelope.v, storageKey);
+  let plainBytes: Uint8Array;
+  try {
+    plainBytes = chacha20poly1305(masterKeyBytes, nonce, aad).decrypt(ct);
+  } catch {
+    throw new SecureDataDecryptionError(
+      'INTEGRITY_FAILED',
+      storageKey,
+      `Authentication tag mismatch for ${storageKey}`
+    );
+  }
   return decodeUtf8(plainBytes);
 }
 
@@ -678,7 +704,7 @@ export async function getEncryptedJson<T>(storageKey: string): Promise<T | null>
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
+  } catch {
     throw new SecureDataDecryptionError(
       'CORRUPTED_ENVELOPE',
       storageKey,
@@ -698,8 +724,8 @@ export async function getEncryptedJson<T>(storageKey: string): Promise<T | null>
 }
 
 /**
- * One-time migration across all sensitive `@asha_*_v6` keys so existing offline records and
- * pending outbox items are encrypted at rest immediately on upgrade with zero data loss.
+ * One-time migration across all sensitive `@asha_*_v6` keys so existing offline records,
+ * legacy v1 envelopes, and pending outbox items are encrypted with ChaCha20-Poly1305 AEAD.
  */
 export async function migratePlaintextKeys(
   storageKeys: string[]
@@ -714,12 +740,29 @@ export async function migratePlaintextKeys(
       if (raw == null || raw === '') continue;
       const parsed = JSON.parse(raw);
       if (isEncryptedEnvelope(parsed)) {
-        alreadyEncryptedCount++;
+        if (parsed.alg === 'CHACHA20-POLY1305') {
+          // Verify decryptability against current keyring so missing keys are caught fail-closed
+          const keyRing = await getOrCreateDataKeyRing();
+          decryptEnvelopeWithKey(parsed, key, keyRing);
+          alreadyEncryptedCount++;
+          continue;
+        }
+        // Upgrade legacy v1 (CHACHA20-HMAC-SHA256) envelope to v2 ChaCha20-Poly1305 AEAD
+        const keyRing = await getOrCreateDataKeyRing();
+        const plainJson = decryptEnvelopeWithKey(parsed, key, keyRing);
+        await setEncryptedJson(key, JSON.parse(plainJson));
+        migratedCount++;
         continue;
       }
       await setEncryptedJson(key, parsed);
       migratedCount++;
-    } catch {
+    } catch (err) {
+      if (
+        err instanceof SecureStorageError ||
+        (err instanceof SecureDataDecryptionError && err.code === 'KEY_MISSING')
+      ) {
+        throw err;
+      }
       failedKeys.push(key);
     }
   }

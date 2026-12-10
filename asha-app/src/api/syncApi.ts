@@ -143,6 +143,19 @@ export interface SyncResult {
   qrPayload?: string;
   downloadedTasksCount?: number;
   requiresLogin?: boolean;
+  passwordChangeRequired?: boolean;
+}
+
+export interface AuthSessionHandlers {
+  refreshAccessToken?: () => Promise<boolean>;
+  onPasswordChangeRequired?: () => void;
+  onSessionExpired?: () => void;
+}
+
+let registeredAuthHandlers: AuthSessionHandlers | null = null;
+
+export function registerAuthSessionHandlers(handlers: AuthSessionHandlers | null): void {
+  registeredAuthHandlers = handlers;
 }
 
 type SyncLang = 'en' | 'mr' | string;
@@ -176,6 +189,41 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+async function readErrorBodySafe(res: Response): Promise<any> {
+  try {
+    const target = typeof (res as any).clone === 'function' ? (res as any).clone() : res;
+    return await target.json();
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWithAuthRecovery(
+  url: string,
+  buildInit: () => RequestInit,
+  timeoutMs: number = ANM_CHO_TIMEOUT_MS
+): Promise<{ response: Response; errorBody: any; passwordChangeRequired: boolean }> {
+  let response = await fetchWithTimeout(url, buildInit(), timeoutMs);
+  if (response.status === 401 && registeredAuthHandlers?.refreshAccessToken) {
+    const refreshed = await registeredAuthHandlers.refreshAccessToken().catch(() => false);
+    if (refreshed) {
+      response = await fetchWithTimeout(url, buildInit(), timeoutMs);
+    }
+  }
+  let errorBody: any = null;
+  let passwordChangeRequired = false;
+  if (!response.ok) {
+    errorBody = await readErrorBodySafe(response);
+    if (response.status === 403 && errorBody?.error === 'PASSWORD_CHANGE_REQUIRED') {
+      passwordChangeRequired = true;
+      registeredAuthHandlers?.onPasswordChangeRequired?.();
+    } else if (response.status === 401) {
+      registeredAuthHandlers?.onSessionExpired?.();
+    }
+  }
+  return { response, errorBody, passwordChangeRequired };
 }
 
 function registerFailure(): void {
@@ -230,22 +278,34 @@ export class SyncApi {
 
   /** ASHAs assigned to the signed-in ANM. Throws on network/HTTP failure so callers can show a retry state. */
   static async getAnmAshas(): Promise<AnmAshaWorker[]> {
-    const res = await fetchWithTimeout(
+    const { response: res, errorBody } = await fetchWithAuthRecovery(
       `${BACKEND_BASE_URL}/api/anm/ashas`,
-      { headers: { ...NGROK_HEADERS, ...authHeader() } },
+      () => ({ headers: { ...NGROK_HEADERS, ...authHeader() } }),
       ANM_CHO_TIMEOUT_MS
     );
-    if (!res.ok) throw new Error(`ashas ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 403 && errorBody?.error === 'PASSWORD_CHANGE_REQUIRED') {
+        throw new Error('PASSWORD_CHANGE_REQUIRED');
+      }
+      throw new Error(`ashas ${res.status}`);
+    }
     const data = await res.json();
     return Array.isArray(data) ? data : [];
   }
 
   /** All forms an ASHA has sent to ANM (newest first). Throws on failure. */
   static async getAnmAshaForms(ashaPhone: string): Promise<AnmSurveyForm[]> {
-    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/anm/data/${encodeURIComponent(ashaPhone)}/forms`, {
-      headers: { ...NGROK_HEADERS, ...authHeader() },
-    }, ANM_CHO_TIMEOUT_MS);
-    if (!res.ok) throw new Error(`forms ${res.status}`);
+    const { response: res, errorBody } = await fetchWithAuthRecovery(
+      `${BACKEND_BASE_URL}/api/anm/data/${encodeURIComponent(ashaPhone)}/forms`,
+      () => ({ headers: { ...NGROK_HEADERS, ...authHeader() } }),
+      ANM_CHO_TIMEOUT_MS
+    );
+    if (!res.ok) {
+      if (res.status === 403 && errorBody?.error === 'PASSWORD_CHANGE_REQUIRED') {
+        throw new Error('PASSWORD_CHANGE_REQUIRED');
+      }
+      throw new Error(`forms ${res.status}`);
+    }
     const data = await res.json();
     return Array.isArray(data) ? data : [];
   }
@@ -256,14 +316,14 @@ export class SyncApi {
    * Throws on network/other HTTP failure so callers can show a retry state.
    */
   static async getChoSectorWorkers(): Promise<ChoSectorWorker[]> {
-    const res = await fetchWithTimeout(
+    const { response: res, errorBody } = await fetchWithAuthRecovery(
       `${BACKEND_BASE_URL}/api/asha/cho/workers`,
-      { headers: { ...NGROK_HEADERS, ...authHeader() } },
+      () => ({ headers: { ...NGROK_HEADERS, ...authHeader() } }),
       ANM_CHO_TIMEOUT_MS
     );
     if (res.status === 403) {
-      const body = await res.json().catch(() => null);
-      if (body && body.error === 'NO_SECTOR') return [];
+      if (errorBody?.error === 'PASSWORD_CHANGE_REQUIRED') throw new Error('PASSWORD_CHANGE_REQUIRED');
+      if (errorBody && errorBody.error === 'NO_SECTOR') return [];
       throw new Error('cho workers 403');
     }
     if (!res.ok) throw new Error(`cho workers ${res.status}`);
@@ -302,10 +362,17 @@ export class SyncApi {
   /** Daily flat-by-flat visit breakdown + attendance record for one worker in the CHO sector. */
   static async getChoWorkerDailyVisits(phone: string, date?: string): Promise<ChoDailyVisitsResponse> {
     const qs = date ? `?date=${encodeURIComponent(date)}` : '';
-    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/daily-visits${qs}`, {
-      headers: { ...NGROK_HEADERS, ...authHeader() },
-    }, ANM_CHO_TIMEOUT_MS);
-    if (!res.ok) throw new Error(`daily visits ${res.status}`);
+    const { response: res, errorBody } = await fetchWithAuthRecovery(
+      `${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/daily-visits${qs}`,
+      () => ({ headers: { ...NGROK_HEADERS, ...authHeader() } }),
+      ANM_CHO_TIMEOUT_MS
+    );
+    if (!res.ok) {
+      if (res.status === 403 && errorBody?.error === 'PASSWORD_CHANGE_REQUIRED') {
+        throw new Error('PASSWORD_CHANGE_REQUIRED');
+      }
+      throw new Error(`daily visits ${res.status}`);
+    }
     return await res.json();
   }
 
@@ -317,11 +384,15 @@ export class SyncApi {
     date?: string
   ): Promise<boolean> {
     try {
-      const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/attendance`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...NGROK_HEADERS, ...authHeader() },
-        body: JSON.stringify({ status, note: note || null, date: date || null }),
-      }, ANM_CHO_TIMEOUT_MS);
+      const { response: res } = await fetchWithAuthRecovery(
+        `${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/attendance`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...NGROK_HEADERS, ...authHeader() },
+          body: JSON.stringify({ status, note: note || null, date: date || null }),
+        }),
+        ANM_CHO_TIMEOUT_MS
+      );
       return res.ok;
     } catch {
       return false;
@@ -330,10 +401,17 @@ export class SyncApi {
 
   /** Daily trend (14 days) + recent activity of one sector worker. Throws on failure. */
   static async getChoWorkerActivity(phone: string): Promise<ChoWorkerActivity> {
-    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/activity`, {
-      headers: { ...NGROK_HEADERS, ...authHeader() },
-    }, ANM_CHO_TIMEOUT_MS);
-    if (!res.ok) throw new Error(`worker activity ${res.status}`);
+    const { response: res, errorBody } = await fetchWithAuthRecovery(
+      `${BACKEND_BASE_URL}/api/asha/cho/workers/${encodeURIComponent(phone)}/activity`,
+      () => ({ headers: { ...NGROK_HEADERS, ...authHeader() } }),
+      ANM_CHO_TIMEOUT_MS
+    );
+    if (!res.ok) {
+      if (res.status === 403 && errorBody?.error === 'PASSWORD_CHANGE_REQUIRED') {
+        throw new Error('PASSWORD_CHANGE_REQUIRED');
+      }
+      throw new Error(`worker activity ${res.status}`);
+    }
     const data = await res.json();
     return {
       daily: Array.isArray(data?.daily)
@@ -461,6 +539,7 @@ export class SyncApi {
       let failedCount = 0;
       let retryCount = 0;
       let authRejected = false;
+      let passwordChangeRequired = false;
       if (pendingItems.length > 0) {
         const [famList, memList, taskList, vaxList] = await Promise.all([
           OfflineStorageService.getFamilies(),
@@ -489,10 +568,11 @@ export class SyncApi {
         for (const chunk of builtChunks.chunks) {
           if (chunk.uploadedIds.length === 0) continue;
           let uploadRes: Response;
+          let chunkPasswordChangeReq = false;
           try {
-            uploadRes = await fetchWithTimeout(
+            const recovered = await fetchWithAuthRecovery(
               `${BACKEND_BASE_URL}/api/sync/upload`,
-              {
+              () => ({
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -500,9 +580,11 @@ export class SyncApi {
                   ...NGROK_HEADERS, ...authHeader(),
                 },
                 body: JSON.stringify(chunk.body),
-              },
+              }),
               UPLOAD_DOWNLOAD_TIMEOUT_MS
             );
+            uploadRes = recovered.response;
+            chunkPasswordChangeReq = recovered.passwordChangeRequired;
           } catch {
             const retryOutcomes = planOutcomes(pendingItems, chunk.uploadedIds, null, chunk.coalescedIds);
             await OfflineStorageService.applyOutboxOutcomes(retryOutcomes);
@@ -519,7 +601,11 @@ export class SyncApi {
               ack = { rejected: 0 }; // Empty 2xx body from a v1 server: treat as fully accepted.
             }
           }
-          if (uploadRes.status === 401 || uploadRes.status === 403) authRejected = true;
+          if (chunkPasswordChangeReq) {
+            passwordChangeRequired = true;
+          } else if (uploadRes.status === 401 || uploadRes.status === 403) {
+            authRejected = true;
+          }
           if (ack?.results) {
             await OfflineStorageService.applyServerIds(collectServerIds(ack.results));
           }
@@ -530,10 +616,26 @@ export class SyncApi {
           failedCount += chunkOutcomes.filter((o) => o.outcome === 'FAILED').length;
           retryCount += chunkOutcomes.filter((o) => o.outcome === 'RETRY').length;
 
-          if (authRejected || !uploadRes.ok) {
-            uploadAborted = !authRejected;
+          if (passwordChangeRequired || authRejected || !uploadRes.ok) {
+            uploadAborted = !authRejected && !passwordChangeRequired;
             break;
           }
+        }
+
+        if (passwordChangeRequired) {
+          registerFailure();
+          return {
+            success: false,
+            mode: 'OFFLINE_QUEUED',
+            requiresLogin: false,
+            passwordChangeRequired: true,
+            message: msg(
+              lang,
+              `Please change your temporary password before uploading. ${retryCount} records are safe on this phone.`,
+              `नोंदी पाठवण्यापूर्वी कृपया तुमचा तात्पुरता पासवर्ड बदला. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
+            ),
+            syncedCount: uploadedOk,
+          };
         }
 
         if (authRejected) {
@@ -570,9 +672,9 @@ export class SyncApi {
         for (const anmItem of builtChunks.anmSends) {
           let outcome: OutboxOutcome;
           try {
-            const res = await fetchWithTimeout(
+            const recovered = await fetchWithAuthRecovery(
               `${BACKEND_BASE_URL}/api/sync/send-to-anm`,
-              {
+              () => ({
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -583,11 +685,15 @@ export class SyncApi {
                   section: anmItem.payload?.sectionFilter || 'ALL',
                   anmIdentifier: parseQrIdentifier(anmItem.payload?.anmPhoneOrCode || '') || anmItem.payload?.anmPhoneOrCode || '',
                 }),
-              },
+              }),
               ANM_CHO_TIMEOUT_MS
             );
+            const res = recovered.response;
             if (res.ok) {
               outcome = { id: anmItem.id, outcome: 'SYNCED' };
+            } else if (recovered.passwordChangeRequired) {
+              passwordChangeRequired = true;
+              outcome = { id: anmItem.id, outcome: 'RETRY', error: 'PASSWORD_CHANGE_REQUIRED' };
             } else if (res.status === 401 || res.status === 403) {
               authRejected = true;
               outcome = { id: anmItem.id, outcome: 'RETRY', error: 'SESSION_EXPIRED' };
@@ -615,21 +721,26 @@ export class SyncApi {
         for (const approval of builtChunks.choApprovals) {
           let outcome: OutboxOutcome;
           try {
-            const res = await fetchWithTimeout(
+            const recovered = await fetchWithAuthRecovery(
               `${BACKEND_BASE_URL}/api/asha/referrals/${approval.payload.serverTaskId}/approve`,
-              {
+              () => ({
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-ASHA-Phone': ashaPhone, ...NGROK_HEADERS, ...authHeader() },
                 body: JSON.stringify({ note: approval.payload.note || null }),
-              },
+              }),
               ANM_CHO_TIMEOUT_MS
             );
-            if (res.status === 401 || res.status === 403) {
+            const res = recovered.response;
+            if (recovered.passwordChangeRequired) {
+              passwordChangeRequired = true;
+            } else if (res.status === 401 || res.status === 403) {
               authRejected = true;
             }
             const attempts = (approval.retryCount || 0) + 1;
             outcome = res.ok
               ? { id: approval.id, outcome: 'SYNCED' }
+              : recovered.passwordChangeRequired
+              ? { id: approval.id, outcome: 'RETRY', error: 'PASSWORD_CHANGE_REQUIRED' }
               : res.status === 404 || res.status === 403
               ? { id: approval.id, outcome: 'FAILED', error: res.status === 404 ? 'NOT_IN_SECTOR' : 'NO_SECTOR' }
               : attempts >= MAX_RETRYABLE_ATTEMPTS
@@ -650,6 +761,22 @@ export class SyncApi {
           uploadedOk += tailOutcomes.filter((o) => o.outcome === 'SYNCED').length;
           failedCount += tailOutcomes.filter((o) => o.outcome === 'FAILED').length;
           retryCount += tailOutcomes.filter((o) => o.outcome === 'RETRY').length;
+        }
+
+        if (passwordChangeRequired) {
+          registerFailure();
+          return {
+            success: false,
+            mode: 'OFFLINE_QUEUED',
+            requiresLogin: false,
+            passwordChangeRequired: true,
+            message: msg(
+              lang,
+              `Please change your temporary password before uploading. ${retryCount} records are safe on this phone.`,
+              `नोंदी पाठवण्यापूर्वी कृपया तुमचा तात्पुरता पासवर्ड बदला. ${retryCount} नोंदी फोनमध्ये सुरक्षित आहेत.`
+            ),
+            syncedCount: uploadedOk,
+          };
         }
 
         if (authRejected) {
@@ -685,6 +812,7 @@ export class SyncApi {
       // 2. DOWNLOAD REMOTE REFERRAL & PATIENT UPDATES (delta via stored serverTimestamp)
       let newReferralsCount = 0;
       let downloadAuthRejected = false;
+      let downloadPasswordChangeRequired = false;
       let downloadFailed = false;
       try {
         const [lastSync, localFamilies] = await Promise.all([
@@ -692,15 +820,18 @@ export class SyncApi {
           OfflineStorageService.getFamilies(),
         ]);
         const sinceParam = localFamilies.length > 0 && lastSync ? lastSync : '1970-01-01T00:00:00Z';
-        const downloadRes = await fetchWithTimeout(
+        const recoveredDl = await fetchWithAuthRecovery(
           `${BACKEND_BASE_URL}/api/sync/download?since=${encodeURIComponent(sinceParam)}`,
-          {
+          () => ({
             headers: { 'X-ASHA-Phone': ashaPhone, ...NGROK_HEADERS, ...authHeader() },
-          },
+          }),
           UPLOAD_DOWNLOAD_TIMEOUT_MS
         );
+        const downloadRes = recoveredDl.response;
 
-        if (downloadRes.status === 401 || downloadRes.status === 403) {
+        if (recoveredDl.passwordChangeRequired) {
+          downloadPasswordChangeRequired = true;
+        } else if (downloadRes.status === 401 || downloadRes.status === 403) {
           downloadAuthRejected = true;
         } else if (downloadRes.ok) {
           const remoteData = await downloadRes.json();
@@ -761,6 +892,22 @@ export class SyncApi {
       } catch (dlErr) {
         downloadFailed = true;
         console.warn('Could not complete download sync:', dlErr);
+      }
+
+      if (downloadPasswordChangeRequired) {
+        registerFailure();
+        return {
+          success: false,
+          mode: 'OFFLINE_QUEUED',
+          requiresLogin: false,
+          passwordChangeRequired: true,
+          message: msg(
+            lang,
+            'Please change your temporary password before syncing. Your records are safe on this phone.',
+            'सिंक करण्यापूर्वी कृपया तुमचा तात्पुरता पासवर्ड बदला. तुमच्या नोंदी फोनमध्ये सुरक्षित आहेत.'
+          ),
+          syncedCount: uploadedOk,
+        };
       }
 
       if (downloadAuthRejected) {
@@ -928,9 +1075,9 @@ export class SyncApi {
       }
 
       try {
-        const res = await fetchWithTimeout(
+        const recovered = await fetchWithAuthRecovery(
           `${BACKEND_BASE_URL}/api/sync/send-to-anm`,
-          {
+          () => ({
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -941,9 +1088,10 @@ export class SyncApi {
               section: sectionFilter,
               anmIdentifier: parseQrIdentifier(anmPhoneOrCode) || anmPhoneOrCode,
             }),
-          },
+          }),
           ANM_CHO_TIMEOUT_MS
         );
+        const res = recovered.response;
         if (res.status === 422) {
           // Server could not match the code to an ANM and this ASHA has no assigned ANM: nothing is sent.
           return {
@@ -953,9 +1101,18 @@ export class SyncApi {
             syncedCount: 0,
           };
         }
+        if (recovered.passwordChangeRequired) {
+          return {
+            success: false,
+            mode: 'ONLINE_SYNCED',
+            passwordChangeRequired: true,
+            message: 'PASSWORD_CHANGE_REQUIRED',
+            syncedCount: 0,
+          };
+        }
         if (res.status === 401 || res.status === 403) {
           // Session expired: do not pretend the hand-off happened.
-          return { success: false, mode: 'ONLINE_SYNCED', message: 'SESSION_EXPIRED', syncedCount: 0 };
+          return { success: false, mode: 'ONLINE_SYNCED', requiresLogin: true, message: 'SESSION_EXPIRED', syncedCount: 0 };
         }
         if (res.ok) {
           const sentCount = await OfflineStorageService.markSurveysSyncedToAnm(anmPhoneOrCode, sectionFilter);

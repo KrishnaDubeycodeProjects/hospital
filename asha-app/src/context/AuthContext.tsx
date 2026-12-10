@@ -6,7 +6,7 @@ import { getStoredLanguage, normalizeAppLanguage, pick } from '../utils/storedLa
 import { getSecureItem, setSecureItem, deleteSecureItem } from '../utils/secureStorage';
 import { setStorageWorkerPhone } from '../storage/OfflineStorageService';
 import { setAuthToken, authHeader } from '../api/authSession';
-import { BACKEND_BASE_URL } from '../api/syncApi';
+import { BACKEND_BASE_URL, registerAuthSessionHandlers } from '../api/syncApi';
 import { generateUUID } from '../storage/uuid';
 
 export type UserRole = 'ASHA' | 'ANM' | 'CHO';
@@ -177,6 +177,68 @@ function mapProfileFromServer(data: any, fallbackWorkerId: string): UserProfile 
 
 export const MIN_WORKER_PASSWORD_LENGTH = 8;
 
+let inFlightServerRefresh: Promise<boolean> | null = null;
+
+export async function performSilentWorkerRefresh(params: {
+  refreshToken: string;
+  deviceId: string;
+  fallbackWorkerId?: string;
+  baseUrl?: string;
+  onSessionUpdated: (session: StoredSecureSession) => Promise<void>;
+  onSessionRevoked: () => Promise<void>;
+  onPasswordChangeRequired?: () => void;
+}): Promise<boolean> {
+  if (inFlightServerRefresh) return inFlightServerRefresh;
+  const run = (async () => {
+    try {
+      const base = params.baseUrl || BACKEND_BASE_URL;
+      const res = await fetch(`${base}/api/auth/worker/refresh`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'ngrok-skip-browser-warning': '1',
+        },
+        body: JSON.stringify({ refreshToken: params.refreshToken, deviceId: params.deviceId }),
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        const errBody = await res.json().catch(() => null);
+        if (res.status === 403 && errBody?.error === 'PASSWORD_CHANGE_REQUIRED') {
+          params.onPasswordChangeRequired?.();
+          return false;
+        }
+        // Account deactivated, password changed, device mismatch, or refresh token revoked
+        await params.onSessionRevoked();
+        return false;
+      }
+      if (!res.ok) return false;
+
+      const data = await res.json().catch(() => null);
+      if (!data || !isJwtStructurallyValid(data.token) || !data.refreshToken) {
+        return false;
+      }
+      const profile = mapProfileFromServer(data, params.fallbackWorkerId || '');
+      const nextSession: StoredSecureSession = {
+        token: data.token,
+        refreshToken: data.refreshToken,
+        refreshExpiresAt: data.refreshExpiresAt,
+        lastOnlineAuthAt: new Date().toISOString(),
+        deviceId: params.deviceId,
+        mustChangePassword: Boolean(data.mustChangePassword),
+        user: profile,
+      };
+      await params.onSessionUpdated(nextSession);
+      return true;
+    } catch {
+      return false;
+    }
+  })().finally(() => {
+    inFlightServerRefresh = null;
+  });
+  inFlightServerRefresh = run;
+  return run;
+}
+
 export function validatePasswordChangeInput(
   currentPassword: string,
   newPassword: string,
@@ -274,47 +336,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setIsAuthenticated(true);
   }, []);
 
+  const markPasswordChangeRequired = useCallback(() => {
+    setMustChangePassword(true);
+    getSecureItem(SECURE_SESSION_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed: StoredSecureSession = JSON.parse(raw);
+        parsed.mustChangePassword = true;
+        return setSecureItem(SECURE_SESSION_KEY, JSON.stringify(parsed));
+      })
+      .catch(() => {});
+  }, []);
+
   const performServerRefresh = useCallback(
     async (rt: string, deviceId: string, existingSession?: StoredSecureSession): Promise<boolean> => {
-      try {
-        const res = await fetch(`${BACKEND_BASE_URL}/api/auth/worker/refresh`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'ngrok-skip-browser-warning': '1',
-          },
-          body: JSON.stringify({ refreshToken: rt, deviceId }),
-        });
-
-        if (res.status === 401 || res.status === 403) {
-          // Account deactivated, password changed, or refresh token revoked
-          await clearSessionStorage();
-          return false;
-        }
-        if (!res.ok) return false;
-
-        const data = await res.json().catch(() => null);
-        if (!data || !isJwtStructurallyValid(data.token) || !data.refreshToken) {
-          return false;
-        }
-        const profile = mapProfileFromServer(data, existingSession?.user?.workerId || '');
-        const nextSession: StoredSecureSession = {
-          token: data.token,
-          refreshToken: data.refreshToken,
-          refreshExpiresAt: data.refreshExpiresAt,
-          lastOnlineAuthAt: new Date().toISOString(),
-          deviceId,
-          mustChangePassword: Boolean(data.mustChangePassword),
-          user: profile,
-        };
-        setIsOfflineSession(false);
-        await persistSession(nextSession);
-        return true;
-      } catch {
-        return false;
-      }
+      return performSilentWorkerRefresh({
+        refreshToken: rt,
+        deviceId,
+        fallbackWorkerId: existingSession?.user?.workerId || '',
+        onSessionUpdated: async (nextSession) => {
+          setIsOfflineSession(false);
+          await persistSession(nextSession);
+        },
+        onSessionRevoked: clearSessionStorage,
+        onPasswordChangeRequired: markPasswordChangeRequired,
+      });
     },
-    [clearSessionStorage, persistSession]
+    [clearSessionStorage, markPasswordChangeRequired, persistSession]
   );
 
   // Restore secure session on app start with controlled offline continuity
@@ -448,6 +496,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           };
         }
         if (res.status === 403) {
+          if (data?.error === 'PASSWORD_CHANGE_REQUIRED') {
+            markPasswordChangeRequired();
+            return {
+              success: false,
+              mustChangePassword: true,
+              message: L(
+                'Temporary password active. Please change your password before continuing.',
+                'तात्पुरता पासवर्ड सक्रिय आहे. पुढे जाण्यापूर्वी कृपया पासवर्ड बदला.'
+              ),
+            };
+          }
           return {
             success: false,
             message: L(
@@ -541,6 +600,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !isJwtStructurallyValid(data.token)) {
         if (res.status === 401) {
+          const msgLower = String(data?.message || '').toLowerCase();
+          if (data?.error === 'SESSION_REVOKED' || msgLower.includes('revoked') || msgLower.includes('sign in again')) {
+            await clearSessionStorage();
+            return {
+              success: false,
+              message: L('Session expired. Please sign in again.', 'सत्र संपले आहे. कृपया पुन्हा साइन इन करा.'),
+            };
+          }
           return {
             success: false,
             message: L('Current password is incorrect.', 'सध्याचा पासवर्ड चुकीचा आहे.'),
@@ -651,6 +718,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       user: currentUser,
     });
   }, [refreshTokenValue, performServerRefresh, token, lastOnlineAuthAt, mustChangePassword, currentUser]);
+
+  useEffect(() => {
+    registerAuthSessionHandlers({
+      refreshAccessToken: refreshSession,
+      onPasswordChangeRequired: markPasswordChangeRequired,
+      onSessionExpired: () => {
+        clearSessionStorage().catch(() => {});
+      },
+    });
+    return () => {
+      registerAuthSessionHandlers(null);
+    };
+  }, [refreshSession, markPasswordChangeRequired, clearSessionStorage]);
 
   const addWorkerByCho = async (worker: {
     name: string;
@@ -764,11 +844,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = async (): Promise<void> => {
     const rt = refreshTokenValue;
-    if (rt) {
+    const deviceId = await getOrCreateDeviceId().catch(() => undefined);
+    if (rt || token) {
       fetch(`${BACKEND_BASE_URL}/api/auth/worker/logout`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeader() },
-        body: JSON.stringify({ refreshToken: rt }),
+        headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1', ...authHeader() },
+        body: JSON.stringify({ ...(rt ? { refreshToken: rt } : {}), ...(deviceId ? { deviceId } : {}) }),
       }).catch(() => {});
     }
     await clearSessionStorage();

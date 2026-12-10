@@ -34,7 +34,10 @@ import {
 } from '../services/syncValidation';
 import { cachedLanguage } from '../utils/storedLanguage';
 import {
+  SecureDataDecryptionError,
+  SecureStorageError,
   getEncryptedJson,
+  getOrCreateDataKeyRing,
   setEncryptedJson,
   migratePlaintextKeys,
   rotateEncryptionKey,
@@ -139,32 +142,53 @@ class OfflineStorageServiceImpl {
     if (this.isInitialized) return;
     try {
       const initialized = await AsyncStorage.getItem(STORAGE_KEYS.INITIALIZED);
-      this.isInitialized = true;
       if (!initialized) {
-        await Promise.all([
-          setEncryptedJson(STORAGE_KEYS.BUILDINGS, []),
-          setEncryptedJson(STORAGE_KEYS.FAMILIES, []),
-          setEncryptedJson(STORAGE_KEYS.MEMBERS, []),
-          setEncryptedJson(STORAGE_KEYS.SURVEYS, []),
-          setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, []),
-          setEncryptedJson(STORAGE_KEYS.VACCINATIONS, []),
-          setEncryptedJson(STORAGE_KEYS.MEETINGS, []),
-          setEncryptedJson(STORAGE_KEYS.VISIT_LOGS, []),
-          setEncryptedJson(STORAGE_KEYS.ANM_SESSIONS, []),
-          setEncryptedJson(STORAGE_KEYS.OUTBOX, []),
-          AsyncStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true'),
-          AsyncStorage.setItem(STORAGE_KEYS.ENC_MIGRATED, 'true'),
-        ]);
+        await getOrCreateDataKeyRing();
+        const defaultEmptyKeys = [
+          STORAGE_KEYS.BUILDINGS,
+          STORAGE_KEYS.FAMILIES,
+          STORAGE_KEYS.MEMBERS,
+          STORAGE_KEYS.SURVEYS,
+          STORAGE_KEYS.FOLLOWUPS,
+          STORAGE_KEYS.VACCINATIONS,
+          STORAGE_KEYS.MEETINGS,
+          STORAGE_KEYS.VISIT_LOGS,
+          STORAGE_KEYS.ANM_SESSIONS,
+          STORAGE_KEYS.OUTBOX,
+        ];
+        for (const key of defaultEmptyKeys) {
+          const existing = await AsyncStorage.getItem(key);
+          if (existing == null || existing === '') {
+            await setEncryptedJson(key, []);
+          }
+        }
+        const res = await migratePlaintextKeys(getSensitiveKeysForCurrentWorker());
+        if (res.failedKeys.length > 0) {
+          this.isInitialized = false;
+          return;
+        }
+        await AsyncStorage.setItem(STORAGE_KEYS.ENC_MIGRATED, 'true');
+        await AsyncStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
+        this.isInitialized = true;
       } else {
         const migrated = await AsyncStorage.getItem(STORAGE_KEYS.ENC_MIGRATED);
         if (!migrated) {
           const res = await migratePlaintextKeys(getSensitiveKeysForCurrentWorker());
-          if (res.failedKeys.length === 0) {
-            await AsyncStorage.setItem(STORAGE_KEYS.ENC_MIGRATED, 'true');
+          if (res.failedKeys.length > 0) {
+            this.isInitialized = false;
+            return;
           }
+          await AsyncStorage.setItem(STORAGE_KEYS.ENC_MIGRATED, 'true');
+        } else {
+          await getOrCreateDataKeyRing();
         }
+        this.isInitialized = true;
       }
     } catch (error) {
+      this.isInitialized = false;
+      if (error instanceof SecureStorageError || error instanceof SecureDataDecryptionError) {
+        throw error;
+      }
       console.error('Failed to initialize local offline storage:', error);
     }
   }
@@ -191,6 +215,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<BuildingRecord[]>(STORAGE_KEYS.BUILDINGS)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading buildings from storage:', e);
       return [];
     }
@@ -254,6 +279,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<FamilyUnit[]>(STORAGE_KEYS.FAMILIES)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading families from storage:', e);
       return [];
     }
@@ -416,7 +442,7 @@ class OfflineStorageServiceImpl {
     } catch {}
   }
 
-  async deleteFamily(id: string): Promise<void> {
+  async deleteFamily(id: string, locationEvidence?: LocationEvidence): Promise<void> {
     await this.initialize();
     const families = await this.getFamilies();
     const target = families.find((f) => f.id === id);
@@ -454,6 +480,7 @@ class OfflineStorageServiceImpl {
       serverId: target.serverId,
       houseNumber: target.houseNumber,
       sequentialNumber: target.sequentialNumber,
+      ...(locationEvidence ? { locationEvidence } : {}),
     });
   }
 
@@ -470,6 +497,7 @@ class OfflineStorageServiceImpl {
       }
       return members;
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading members from storage:', e);
       return [];
     }
@@ -523,7 +551,7 @@ class OfflineStorageServiceImpl {
     return newMember;
   }
 
-  async deleteMember(memberId: string): Promise<void> {
+  async deleteMember(memberId: string, locationEvidence?: LocationEvidence): Promise<void> {
     await this.initialize();
     const members = await this.getMembers();
     const target = members.find((m) => m.id === memberId);
@@ -565,6 +593,7 @@ class OfflineStorageServiceImpl {
       familyServerId: parentFam?.serverId,
       familySequentialNumber: parentFam?.sequentialNumber,
       name: target.name,
+      ...(locationEvidence ? { locationEvidence } : {}),
     });
   }
 
@@ -577,6 +606,9 @@ class OfflineStorageServiceImpl {
       expectedDeliveryDate?: string;
       isHrp?: boolean;
       hrpRecordedBy?: string;
+      hrpReviewedBy?: string;
+      screeningAlert?: boolean;
+      screeningAlertAt?: string;
       deliveryDate?: string;
       deliveryOutcome?: DeliveryOutcome;
       pregnancyCare?: PregnancyCareRecord;
@@ -588,7 +620,7 @@ class OfflineStorageServiceImpl {
     const idx = members.findIndex((m) => m.id === memberId);
     if (idx < 0) return null;
     const nowIso = new Date().toISOString();
-    const updated: FamilyMember = {
+    const updated = {
       ...members[idx],
       ...(patch.isPregnant !== undefined ? { isPregnant: patch.isPregnant } : {}),
       ...(patch.pregnancyRegistrationDate !== undefined
@@ -598,13 +630,16 @@ class OfflineStorageServiceImpl {
       ...(patch.expectedDeliveryDate !== undefined ? { expectedDeliveryDate: patch.expectedDeliveryDate } : {}),
       ...(patch.isHrp !== undefined ? { isHrp: patch.isHrp } : {}),
       ...(patch.hrpRecordedBy !== undefined ? { hrpRecordedBy: patch.hrpRecordedBy } : {}),
+      ...(patch.hrpReviewedBy !== undefined ? { hrpReviewedBy: patch.hrpReviewedBy } : {}),
+      ...(patch.screeningAlert !== undefined ? { screeningAlert: patch.screeningAlert } : {}),
+      ...(patch.screeningAlertAt !== undefined ? { screeningAlertAt: patch.screeningAlertAt } : {}),
       ...(patch.deliveryDate !== undefined ? { deliveryDate: patch.deliveryDate } : {}),
       ...(patch.deliveryOutcome !== undefined ? { deliveryOutcome: patch.deliveryOutcome } : {}),
       ...(patch.pregnancyCare !== undefined
         ? { pregnancyCare: { ...patch.pregnancyCare, updatedAt: nowIso } }
         : {}),
       updatedAt: nowIso,
-    };
+    } as FamilyMember;
     members[idx] = updated;
     await setEncryptedJson(STORAGE_KEYS.MEMBERS, members);
     if (updated.familyUnitId) {
@@ -626,6 +661,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<SurveyResponse[]>(STORAGE_KEYS.SURVEYS)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading surveys from storage:', e);
       return [];
     }
@@ -702,6 +738,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<FollowUpTask[]>(STORAGE_KEYS.FOLLOWUPS)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading followups from storage:', e);
       return [];
     }
@@ -1034,6 +1071,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<OutboxItem[]>(STORAGE_KEYS.OUTBOX)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading outbox from storage:', e);
       return [];
     }
@@ -1213,6 +1251,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<ChildVaccinationRecord[]>(STORAGE_KEYS.VACCINATIONS)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading vaccinations:', e);
       return [];
     }
@@ -1326,6 +1365,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<AshaMeetingRecord[]>(STORAGE_KEYS.MEETINGS)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading meetings:', e);
       return [];
     }
@@ -1361,6 +1401,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<VisitLog[]>(STORAGE_KEYS.VISIT_LOGS)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading visit logs:', e);
       return [];
     }
@@ -1576,6 +1617,7 @@ class OfflineStorageServiceImpl {
     try {
       return (await getEncryptedJson<AnmSessionFolder[]>(STORAGE_KEYS.ANM_SESSIONS)) ?? [];
     } catch (e) {
+      if (e instanceof SecureStorageError || e instanceof SecureDataDecryptionError) throw e;
       console.error('Error reading ANM sessions from storage:', e);
       return [];
     }
