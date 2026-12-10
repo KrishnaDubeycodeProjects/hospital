@@ -158,6 +158,7 @@ export const VisitLogSheet: React.FC<{
 
   return (
     <Sheet
+      inline
       visible={!!target}
       onClose={handleClose}
       title={tr('Record visit', 'भेटीची नोंद')}

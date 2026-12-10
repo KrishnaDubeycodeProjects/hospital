@@ -623,9 +623,10 @@ export const Sheet: React.FC<{
   title?: string;
   closeLabel: string;
   scrollable?: boolean;
+  inline?: boolean;
   children: React.ReactNode;
-}> = ({ visible, onClose, title, closeLabel, scrollable = false, children }) => (
-  <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+}> = ({ visible, onClose, title, closeLabel, scrollable = false, inline = false, children }) => {
+  const sheetBody = (
     <View style={styles.sheetOverlay}>
       <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel={closeLabel} />
       <KeyboardAvoidingView
@@ -654,8 +655,19 @@ export const Sheet: React.FC<{
         </View>
       </KeyboardAvoidingView>
     </View>
-  </Modal>
-);
+  );
+
+  if (inline) {
+    if (!visible) return null;
+    return <View style={styles.inlineSheetHost}>{sheetBody}</View>;
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      {sheetBody}
+    </Modal>
+  );
+};
 
 // ---------------------------------------------------------------------------------------------
 
@@ -901,6 +913,11 @@ const styles = StyleSheet.create({
   },
   skeleton: { backgroundColor: color.line, borderRadius: 8 },
   skeletonRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  inlineSheetHost: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 950,
+    elevation: 24,
+  },
   sheetOverlay: { flex: 1, justifyContent: 'flex-end' },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
   sheetKbd: { width: '100%', maxHeight: '90%' },

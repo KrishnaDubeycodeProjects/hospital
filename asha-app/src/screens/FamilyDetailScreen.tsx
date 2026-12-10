@@ -953,7 +953,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       ) : null}
 
       {/* Revisit priority */}
-      <Sheet visible={showPriority} onClose={() => { setShowPriority(false); setPriorityError(null); }} title={tr('Next visit when?', 'पुढील भेट कधी?')} closeLabel={tr('Close', 'बंद करा')}>
+      <Sheet inline visible={showPriority} onClose={() => { setShowPriority(false); setPriorityError(null); }} title={tr('Next visit when?', 'पुढील भेट कधी?')} closeLabel={tr('Close', 'बंद करा')}>
         <View style={styles.sheetBody}>
           <LocationGateBanner family={currentFamily} onStatusChange={setProximity} />
           {priorityError ? (
@@ -990,7 +990,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       />
 
       {/* Delete member confirmation */}
-      <Sheet visible={!!memberToDelete} onClose={() => { if (!deletingMember) { setMemberToDelete(null); setDeleteMemberError(null); } }} title={tr('Remove member?', 'सदस्य काढायचा?')} closeLabel={tr('Close', 'बंद करा')}>
+      <Sheet inline visible={!!memberToDelete} onClose={() => { if (!deletingMember) { setMemberToDelete(null); setDeleteMemberError(null); } }} title={tr('Remove member?', 'सदस्य काढायचा?')} closeLabel={tr('Close', 'बंद करा')}>
         <View style={styles.sheetBody}>
           <LocationGateBanner family={currentFamily} onStatusChange={setProximity} />
           <Text style={text.body}>{memberToDelete?.name}</Text>
@@ -1006,6 +1006,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
 
       {/* Delete family confirmation */}
       <Sheet
+        inline
         visible={confirmFamilyDelete}
         onClose={() => { if (!deletingFamily) { setConfirmFamilyDelete(false); setDeleteFamilyError(null); } }}
         title={tr('Do you want to remove this family?', 'तुम्हाला हे कुटुंब काढायचे आहे का?')}
@@ -1037,8 +1038,8 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
 
       {/* Edit family */}
       <Sheet
+        inline
         visible={showEditFamily}
-        scrollable
         onClose={() => {
           setShowEditFamily(false);
           setEditError(null);
@@ -1164,8 +1165,8 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
 
       {/* Add member */}
       <Sheet
+        inline
         visible={showAdd}
-        scrollable
         onClose={() => {
           setShowAdd(false);
           setFormError(null);

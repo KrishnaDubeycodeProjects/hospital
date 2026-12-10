@@ -435,11 +435,10 @@ test('Client GPS enforcement: 35m accuracy limit, missing/0 accuracy rejection, 
   assert.ok(ok1.evidence.operationTimestamp);
 });
 
-test('50m GPS falls back cleanly to expo-location on NativeGps timeout/poor accuracy while failing closed on mock or coarse-only', async () => {
+test('50m GPS uses NativeGps exclusively on Android without calling expo-location and fails closed on mock/coarse/timeout', async () => {
   let nativeBehavior = 'throw';
   let fineGranted = true;
   let expoCalled = 0;
-  let expoPos = { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 12 }, timestamp: Date.now(), mocked: false };
   const rt = loadRuntime({
     mocks: {
       'react-native': {
@@ -476,7 +475,7 @@ test('50m GPS falls back cleanly to expo-location on NativeGps timeout/poor accu
         requestForegroundPermissionsAsync: async () => ({ status: 'granted', canAskAgain: true }),
         getCurrentPositionAsync: async () => {
           expoCalled += 1;
-          return expoPos;
+          return { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 12 }, timestamp: Date.now(), mocked: false };
         },
       },
     },
@@ -484,24 +483,26 @@ test('50m GPS falls back cleanly to expo-location on NativeGps timeout/poor accu
   const loc = rt.loadMod('services/locationService.ts');
   const savedHouse = { latitude: 19.2952, longitude: 72.8544, capturedAt: '2026-12-09T10:00:00Z' };
 
-  // 1. NativeGps timeout -> falls back to expo-location High accuracy and passes 50m check
+  // 1. NativeGps timeout -> fails closed cleanly with unavailable (never loads crash-prone expo-location on Android)
   nativeBehavior = 'throw';
   const r1 = await loc.validateProximityToFamily(savedHouse);
-  assert.equal(r1.valid, true);
-  assert.equal(expoCalled, 1);
+  assert.equal(r1.valid, false);
+  assert.equal(r1.errorCode, 'unavailable');
+  assert.equal(expoCalled, 0);
 
-  // 2. NativeGps coarse (65m) -> falls back to expo-location (12m) and passes
+  // 2. NativeGps coarse (65m) -> rejects with accuracy_poor (never loads expo-location on Android)
   nativeBehavior = 'coarse';
   const r2 = await loc.validateProximityToFamily(savedHouse);
-  assert.equal(r2.valid, true);
-  assert.equal(expoCalled, 2);
+  assert.equal(r2.valid, false);
+  assert.equal(r2.errorCode, 'accuracy_poor');
+  assert.equal(expoCalled, 0);
 
   // 3. NativeGps detects mock GPS -> fails closed immediately without invoking expo fallback
   nativeBehavior = 'mock';
   const r3 = await loc.validateProximityToFamily(savedHouse);
   assert.equal(r3.valid, false);
   assert.equal(r3.errorCode, 'mock_location');
-  assert.equal(expoCalled, 2);
+  assert.equal(expoCalled, 0);
 
   // 4. Android coarse-only ("Approximate") permission cannot pass 50m high-accuracy check
   nativeBehavior = 'ok';
@@ -509,6 +510,12 @@ test('50m GPS falls back cleanly to expo-location on NativeGps timeout/poor accu
   const r4 = await loc.validateProximityToFamily(savedHouse);
   assert.equal(r4.valid, false);
   assert.equal(r4.errorCode, 'permission_denied');
+
+  // 5. Fine permission + <=35m NativeGps passes 50m check with zero expo-location calls
+  fineGranted = true;
+  const r5 = await loc.validateProximityToFamily(savedHouse);
+  assert.equal(r5.valid, true);
+  assert.equal(expoCalled, 0);
 });
 
 test('syncContract carries evidenceNonce, operationTimestamp, captureType across mutations and deletions', async () => {

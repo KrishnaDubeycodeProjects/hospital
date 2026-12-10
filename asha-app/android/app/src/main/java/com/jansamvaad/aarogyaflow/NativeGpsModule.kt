@@ -55,14 +55,14 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
 
   private fun locationToMap(loc: Location): WritableMap {
     val coords = Arguments.createMap().apply {
-      putDouble("latitude", loc.latitude)
-      putDouble("longitude", loc.longitude)
-      if (loc.hasAccuracy()) {
+      putDouble("latitude", if (loc.latitude.isFinite()) loc.latitude else 0.0)
+      putDouble("longitude", if (loc.longitude.isFinite()) loc.longitude else 0.0)
+      if (loc.hasAccuracy() && loc.accuracy.isFinite() && loc.accuracy > 0f) {
         putDouble("accuracy", loc.accuracy.toDouble())
       } else {
         putNull("accuracy")
       }
-      if (loc.hasAltitude()) {
+      if (loc.hasAltitude() && loc.altitude.isFinite()) {
         putDouble("altitude", loc.altitude)
       }
     }
@@ -77,11 +77,14 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
   @SuppressLint("MissingPermission")
   private fun bestLastKnown(lm: LocationManager, maxAgeMs: Long): Location? {
     if (!hasPermission()) return null
-    val providers = listOf(
-      LocationManager.GPS_PROVIDER,
-      LocationManager.NETWORK_PROVIDER,
-      LocationManager.PASSIVE_PROVIDER
-    )
+    val providers = buildList {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        add(LocationManager.FUSED_PROVIDER)
+      }
+      add(LocationManager.GPS_PROVIDER)
+      add(LocationManager.NETWORK_PROVIDER)
+      add(LocationManager.PASSIVE_PROVIDER)
+    }
     var best: Location? = null
     val now = System.currentTimeMillis()
     for (p in providers) {
@@ -116,7 +119,12 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
       }
       val gps = try { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Throwable) { false }
       val net = try { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) } catch (_: Throwable) { false }
-      promise.resolve(gps || net)
+      val fused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        try {
+          lm.allProviders.contains(LocationManager.FUSED_PROVIDER) &&
+            lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+        } catch (_: Throwable) { false }
+      promise.resolve(gps || net || fused)
     } catch (_: Throwable) {
       try { promise.resolve(false) } catch (_: Throwable) {}
     }
@@ -294,7 +302,7 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
         }
       }
 
-      val effectiveTimeout = timeoutMs.toLong().coerceIn(2000L, 15000L)
+      val effectiveTimeout = timeoutMs.toLong().coerceIn(2000L, 20000L)
       handler.postDelayed(timeoutRunnable, effectiveTimeout)
 
       handler.post {
@@ -312,6 +320,13 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
                 override fun onLocationChanged(location: Location) {
                   try {
                     onCandidate(location)
+                  } catch (_: Throwable) {}
+                }
+                override fun onLocationChanged(locations: MutableList<Location>) {
+                  try {
+                    for (loc in locations) {
+                      onCandidate(loc)
+                    }
                   } catch (_: Throwable) {}
                 }
                 @Deprecated("Deprecated in Android API 29")
