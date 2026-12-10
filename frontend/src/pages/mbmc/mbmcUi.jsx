@@ -11,14 +11,13 @@ import {
   FileWarning,
   Info,
   Loader2,
-  Monitor,
   RotateCcw,
-  Smartphone,
   X,
 } from 'lucide-react';
 import {
   fmtDate as fmtDateHelper,
   fmtDateTime as fmtDateTimeHelper,
+  humanStatusLabel as humanStatusLabelHelper,
   paginateRows,
   sortRows,
   statusTone as statusToneHelper,
@@ -35,6 +34,7 @@ export function useMbmc() {
 export const fmtDate = fmtDateHelper;
 export const fmtDateTime = fmtDateTimeHelper;
 export const statusTone = statusToneHelper;
+export const humanStatusLabel = humanStatusLabelHelper;
 
 const TONE_MAP = {
   green: { bg: '#ECFDF5', color: '#065F46', border: '#A7F3D0' },
@@ -45,14 +45,15 @@ const TONE_MAP = {
   teal: { bg: '#F0FDFA', color: '#115E59', border: '#99F6E4' },
 };
 
-export function StatusBadge({ label, tone }) {
+export function StatusBadge({ label, tone, raw = false }) {
   const t = TONE_MAP[tone || statusTone(label)] || TONE_MAP.slate;
+  const text = raw ? (label ?? '—') : humanStatusLabel(label);
   return (
     <span
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        padding: '2px 8px',
+        padding: '3px 9px',
         borderRadius: '9999px',
         fontSize: '11.5px',
         fontWeight: 700,
@@ -63,7 +64,7 @@ export function StatusBadge({ label, tone }) {
         whiteSpace: 'nowrap',
       }}
     >
-      {label || '—'}
+      {text}
     </span>
   );
 }
@@ -456,39 +457,46 @@ export function DataTable({
       <div className="mbmc-cards-mobile" style={{ padding: '10px', flexDirection: 'column', gap: '10px' }}>
         {paged.items.map((row, idx) => {
           const rowId = getRowId(row, idx);
+          const isSelected = selectedSet.has(rowId);
           return (
             <div
               key={rowId}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
               style={{
-                backgroundColor: '#FFFFFF',
-                border: '1px solid #E2E8F0',
-                borderRadius: '10px',
-                padding: '12px 14px',
+                backgroundColor: isSelected ? '#F0FDFA' : '#FFFFFF',
+                border: isSelected ? '1px solid #5EEAD4' : '1px solid #E2E8F0',
+                borderRadius: '12px',
+                padding: '13px 14px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '8px',
+                gap: '10px',
                 cursor: onRowClick ? 'pointer' : 'default',
+                boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
-                <div style={{ fontSize: '14px', fontWeight: 700, color: '#0F172A', minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#0F172A', minWidth: 0, flex: 1 }}>
                   {primaryCol?.render ? primaryCol.render(row) : (row[primaryCol?.key] ?? '—')}
                 </div>
                 {selectable && (
-                  <input
-                    type="checkbox"
-                    aria-label={`Select card ${rowId}`}
-                    checked={selectedSet.has(rowId)}
+                  <label
                     onClick={(e) => e.stopPropagation()}
-                    onChange={() => toggleOne(rowId)}
-                  />
+                    style={{ minWidth: '44px', minHeight: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', margin: '-10px -10px -10px 0' }}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Select card ${rowId}`}
+                      checked={isSelected}
+                      onChange={() => toggleOne(rowId)}
+                      style={{ width: '18px', height: '18px' }}
+                    />
+                  </label>
                 )}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 10px', fontSize: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: '8px 12px', fontSize: '12.5px' }}>
                 {detailCols.slice(0, 6).map((c) => (
                   <div key={c.key} style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.03em', marginBottom: '2px' }}>
                       {c.label}
                     </div>
                     <div style={{ color: '#0F172A', overflowWrap: 'anywhere' }}>
@@ -500,7 +508,7 @@ export function DataTable({
               {actionCol && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  style={{ paddingTop: '6px', borderTop: '1px solid #F1F5F9', display: 'flex', flexWrap: 'wrap', gap: '6px' }}
+                  style={{ paddingTop: '8px', borderTop: '1px solid #F1F5F9', display: 'flex', flexWrap: 'wrap', gap: '8px' }}
                 >
                   {actionCol.render ? actionCol.render(row) : null}
                 </div>
@@ -534,7 +542,7 @@ export function DataTable({
               type="button"
               disabled={paged.page <= 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
-              style={{ ...mbmcBtnStyle('secondary'), minHeight: '34px', padding: '4px 10px' }}
+              style={{ ...mbmcBtnStyle('secondary'), minHeight: '44px', padding: '6px 12px' }}
             >
               <ChevronLeft size={14} /> Prev
             </button>
@@ -545,7 +553,7 @@ export function DataTable({
               type="button"
               disabled={paged.page >= paged.totalPages - 1}
               onClick={() => setPage((p) => Math.min(paged.totalPages - 1, p + 1))}
-              style={{ ...mbmcBtnStyle('secondary'), minHeight: '34px', padding: '4px 10px' }}
+              style={{ ...mbmcBtnStyle('secondary'), minHeight: '44px', padding: '6px 12px' }}
             >
               Next <ChevronRight size={14} />
             </button>
@@ -557,85 +565,8 @@ export function DataTable({
 }
 
 /**
- * Reusable Phone Viewport Preview Frame (360px / 390px) with zoom toggle
- * so administrators can verify worker/beneficiary mobile cards and detail layouts.
- */
-export function MobilePreviewFrame({ title = 'Mobile Preview', onExitDesktop, children }) {
-  const [width, setWidth] = useState(390);
-  const [zoom, setZoom] = useState(100);
-
-  return (
-    <div style={{ backgroundColor: '#F1F5F9', border: '1px solid #CBD5E1', borderRadius: '12px', padding: '14px' }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Smartphone size={16} color="#0F766E" />
-          <strong style={{ fontSize: '13px', color: '#0F172A' }}>{title}</strong>
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
-          <select
-            aria-label="Phone viewport width"
-            value={width}
-            onChange={(e) => setWidth(Number(e.target.value))}
-            style={{ ...inputStyle, width: 'auto', padding: '5px 8px', fontSize: '12px' }}
-          >
-            <option value={360}>360px (Compact)</option>
-            <option value={390}>390px (Standard)</option>
-          </select>
-          <select
-            aria-label="Mobile preview zoom"
-            value={zoom}
-            onChange={(e) => setZoom(Number(e.target.value))}
-            style={{ ...inputStyle, width: 'auto', padding: '5px 8px', fontSize: '12px' }}
-          >
-            <option value={85}>85%</option>
-            <option value={100}>100%</option>
-            <option value={115}>115%</option>
-          </select>
-          {onExitDesktop && (
-            <button type="button" onClick={onExitDesktop} style={mbmcBtnStyle('secondary')}>
-              <Monitor size={13} /> Return to Desktop View
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div style={{ overflowX: 'auto', display: 'flex', justifyContent: 'center', padding: '6px 0' }}>
-        <div
-          style={{
-            width: `${width}px`,
-            maxWidth: '100%',
-            backgroundColor: '#0F172A',
-            borderRadius: '24px',
-            padding: '10px',
-            boxShadow: '0 14px 32px rgba(15, 23, 42, 0.2)',
-            transform: zoom === 100 ? 'none' : `scale(${zoom / 100})`,
-            transformOrigin: 'top center',
-          }}
-        >
-          <div style={{ textAlign: 'center', color: '#94A3B8', fontSize: '10.5px', fontWeight: 700, paddingBottom: '6px' }}>
-            {width}px Mobile Viewport
-          </div>
-          <div
-            style={{
-              backgroundColor: '#F8FAFC',
-              borderRadius: '16px',
-              padding: '12px',
-              maxHeight: '580px',
-              overflowY: 'auto',
-              color: '#0F172A',
-            }}
-          >
-            {children}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Organised Detail Drawer with Breadcrumbs, Back button preserving list filters/page,
- * and optional Mobile Preview mode.
+ * Organised Detail Drawer with Breadcrumbs and Back button,
+ * natively responsive across mobile and desktop viewports.
  */
 export function DetailDrawer({
   open,
@@ -644,11 +575,8 @@ export function DetailDrawer({
   subtitle,
   onClose,
   backLabel = 'Back to list',
-  mobilePreviewContent,
   children,
 }) {
-  const [mobilePreview, setMobilePreview] = useState(false);
-
   if (!open) return null;
 
   return (
@@ -657,7 +585,6 @@ export function DetailDrawer({
       aria-modal="true"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
-          setMobilePreview(false);
           onClose();
         }
       }}
@@ -671,6 +598,7 @@ export function DetailDrawer({
       }}
     >
       <div
+        className="mbmc-drawer-panel"
         style={{
           backgroundColor: '#FFFFFF',
           width: '100%',
@@ -682,41 +610,23 @@ export function DetailDrawer({
           boxShadow: '-12px 0 36px rgba(15, 23, 42, 0.16)',
         }}
       >
-        <div style={{ padding: '14px 18px', borderBottom: '1px solid #E2E8F0', backgroundColor: '#F8FAFC' }}>
+        <div style={{ padding: '12px 16px', borderBottom: '1px solid #E2E8F0', backgroundColor: '#F8FAFC' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
             <button
               type="button"
-              onClick={() => {
-                setMobilePreview(false);
-                onClose();
-              }}
-              style={{ ...mbmcBtnStyle('secondary'), minHeight: '34px', padding: '5px 10px' }}
+              onClick={onClose}
+              style={{ ...mbmcBtnStyle('secondary'), minHeight: '44px', padding: '6px 12px' }}
             >
-              <ArrowLeft size={14} /> {backLabel}
+              <ArrowLeft size={15} /> {backLabel}
             </button>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {mobilePreviewContent && (
-                <button
-                  type="button"
-                  onClick={() => setMobilePreview((v) => !v)}
-                  style={mbmcBtnStyle(mobilePreview ? 'primary' : 'secondary')}
-                >
-                  {mobilePreview ? <Monitor size={14} /> : <Smartphone size={14} />}
-                  <span>{mobilePreview ? 'Desktop View' : 'Mobile Preview'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="Close detail view"
-                onClick={() => {
-                  setMobilePreview(false);
-                  onClose();
-                }}
-                style={{ ...mbmcBtnStyle('secondary'), minHeight: '34px', padding: '5px 9px' }}
-              >
-                <X size={15} />
-              </button>
-            </div>
+            <button
+              type="button"
+              aria-label="Close detail view"
+              onClick={onClose}
+              style={{ ...mbmcBtnStyle('secondary'), minHeight: '44px', minWidth: '44px', padding: '6px 10px', justifyContent: 'center' }}
+            >
+              <X size={16} />
+            </button>
           </div>
 
           {breadcrumbs.length > 0 && (
@@ -728,14 +638,8 @@ export function DetailDrawer({
           {subtitle && <div style={{ fontSize: '12.5px', color: '#475569', marginTop: '2px' }}>{subtitle}</div>}
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto', padding: '18px' }}>
-          {mobilePreview && mobilePreviewContent ? (
-            <MobilePreviewFrame title={`${title} — Mobile View`} onExitDesktop={() => setMobilePreview(false)}>
-              {mobilePreviewContent}
-            </MobilePreviewFrame>
-          ) : (
-            children
-          )}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
+          {children}
         </div>
       </div>
     </div>
@@ -765,7 +669,7 @@ export function ModalDialog({ open, title, subtitle, onClose, children, width = 
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '16px',
+        padding: '12px',
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -776,18 +680,18 @@ export function ModalDialog({ open, title, subtitle, onClose, children, width = 
         aria-modal="true"
         style={{
           backgroundColor: '#FFFFFF',
-          borderRadius: '12px',
+          borderRadius: '14px',
           width: '100%',
           maxWidth: width,
-          maxHeight: '90vh',
+          maxHeight: '92dvh',
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 20px 45px rgba(15, 23, 42, 0.22)',
           border: '1px solid #E2E8F0',
         }}
       >
-        <div style={{ padding: '16px 20px', borderBottom: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
-          <div>
+        <div style={{ padding: '14px 16px', borderBottom: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+          <div style={{ minWidth: 0 }}>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>{title}</h3>
             {subtitle && <div style={{ fontSize: '12.5px', color: '#64748B', marginTop: '2px' }}>{subtitle}</div>}
           </div>
@@ -795,12 +699,25 @@ export function ModalDialog({ open, title, subtitle, onClose, children, width = 
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            style={{ background: '#F1F5F9', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 10px', cursor: 'pointer', fontWeight: 700, color: '#334155' }}
+            style={{
+              background: '#F1F5F9',
+              border: '1px solid #E2E8F0',
+              borderRadius: '8px',
+              minWidth: '44px',
+              minHeight: '44px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              fontWeight: 700,
+              color: '#334155',
+              flexShrink: 0,
+            }}
           >
-            ✕
+            <X size={16} />
           </button>
         </div>
-        <div style={{ padding: '18px 20px', overflowY: 'auto' }}>{children}</div>
+        <div style={{ padding: '16px', overflowY: 'auto' }}>{children}</div>
       </div>
     </div>
   );
@@ -812,14 +729,15 @@ export const mbmcBtnStyle = (variant = 'primary') => {
       backgroundColor: '#0F766E',
       color: '#FFFFFF',
       border: '1px solid #0F766E',
-      borderRadius: '7px',
+      borderRadius: '8px',
       padding: '8px 14px',
-      minHeight: '36px',
+      minHeight: '44px',
       fontSize: '13px',
       fontWeight: 700,
       cursor: 'pointer',
       display: 'inline-flex',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: '6px',
       whiteSpace: 'nowrap',
     };
@@ -829,14 +747,15 @@ export const mbmcBtnStyle = (variant = 'primary') => {
       backgroundColor: '#FEF2F2',
       color: '#B91C1C',
       border: '1px solid #FECACA',
-      borderRadius: '7px',
-      padding: '7px 12px',
-      minHeight: '36px',
+      borderRadius: '8px',
+      padding: '8px 12px',
+      minHeight: '44px',
       fontSize: '12.5px',
       fontWeight: 700,
       cursor: 'pointer',
       display: 'inline-flex',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: '6px',
       whiteSpace: 'nowrap',
     };
@@ -845,14 +764,15 @@ export const mbmcBtnStyle = (variant = 'primary') => {
     backgroundColor: '#FFFFFF',
     color: '#0F172A',
     border: '1px solid #CBD5E1',
-    borderRadius: '7px',
-    padding: '7px 12px',
-    minHeight: '36px',
+    borderRadius: '8px',
+    padding: '8px 12px',
+    minHeight: '44px',
     fontSize: '12.5px',
     fontWeight: 600,
     cursor: 'pointer',
     display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: '6px',
     whiteSpace: 'nowrap',
   };
@@ -860,9 +780,10 @@ export const mbmcBtnStyle = (variant = 'primary') => {
 
 export const inputStyle = {
   width: '100%',
-  padding: '8px 11px',
-  fontSize: '13px',
-  borderRadius: '7px',
+  minHeight: '44px',
+  padding: '9px 12px',
+  fontSize: '13.5px',
+  borderRadius: '8px',
   border: '1px solid #CBD5E1',
   backgroundColor: '#FFFFFF',
   color: '#0F172A',

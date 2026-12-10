@@ -6,10 +6,8 @@ import {
   FileText,
   Maximize2,
   Minimize2,
-  Monitor,
   RefreshCw,
   RotateCcw,
-  Smartphone,
   X,
   ZoomIn,
   ZoomOut,
@@ -39,8 +37,6 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
-  const [mobileViewport, setMobileViewport] = useState(false);
-  const [mobileWidth, setMobileWidth] = useState(390);
   const [downloading, setDownloading] = useState(false);
 
   const loadContent = useCallback(async () => {
@@ -131,13 +127,14 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
     alignItems: 'center',
     justifyContent: 'center',
     gap: '5px',
-    minHeight: '38px',
-    padding: '6px 10px',
-    borderRadius: '7px',
+    minHeight: '44px',
+    minWidth: '44px',
+    padding: '6px 12px',
+    borderRadius: '8px',
     border: active ? '1px solid #0F766E' : '1px solid #CBD5E1',
     backgroundColor: active ? '#0F766E' : '#FFFFFF',
     color: active ? '#FFFFFF' : '#0F172A',
-    fontSize: '12px',
+    fontSize: '12.5px',
     fontWeight: 600,
     cursor: 'pointer',
     whiteSpace: 'nowrap',
@@ -159,7 +156,7 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: fullscreen ? 0 : '12px',
+        padding: fullscreen ? 0 : '8px',
       }}
     >
       <div
@@ -167,7 +164,7 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
           backgroundColor: '#FFFFFF',
           width: '100%',
           maxWidth: fullscreen ? '100vw' : '1080px',
-          height: fullscreen ? '100dvh' : '92dvh',
+          height: fullscreen ? '100dvh' : '94dvh',
           borderRadius: fullscreen ? 0 : '12px',
           border: fullscreen ? 'none' : '1px solid #CBD5E1',
           display: 'flex',
@@ -179,7 +176,7 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
         {/* Header */}
         <div
           style={{
-            padding: '12px 16px',
+            padding: '10px 14px',
             borderBottom: '1px solid #E2E8F0',
             backgroundColor: '#FFFFFF',
             display: 'flex',
@@ -189,11 +186,11 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 220px' }}>
             <div
               style={{
-                width: '36px',
-                height: '36px',
+                width: '38px',
+                height: '38px',
                 borderRadius: '8px',
                 backgroundColor: '#F0FDFA',
                 border: '1px solid #99F6E4',
@@ -210,7 +207,7 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
               <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {doc.title || doc.fileName}
               </div>
-              <div style={{ fontSize: '12px', color: '#64748B', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ fontSize: '12px', color: '#64748B', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                 <span>{DOC_TYPE_LABELS[doc.docType] || doc.docType}</span>
                 <span>·</span>
                 <span>{ENTITY_TYPE_LABELS[doc.linkedEntityType] || doc.linkedEntityType}</span>
@@ -227,29 +224,9 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setMobileViewport((m) => !m)}
-              style={toolbarBtn(mobileViewport)}
-              title="Toggle mobile preview viewport"
-            >
-              {mobileViewport ? <Monitor size={14} /> : <Smartphone size={14} />}
-              <span>{mobileViewport ? 'Desktop View' : 'Mobile Preview'}</span>
-            </button>
-            {mobileViewport && (
-              <select
-                aria-label="Mobile preview width"
-                value={mobileWidth}
-                onChange={(e) => setMobileWidth(Number(e.target.value))}
-                style={{ ...toolbarBtn(false), padding: '6px 8px' }}
-              >
-                <option value={360}>360px</option>
-                <option value={390}>390px</option>
-              </select>
-            )}
             {canDownload && (
               <button type="button" onClick={handleDownload} disabled={downloading} style={toolbarBtn(false)}>
-                <Download size={14} />
+                <Download size={15} />
                 <span>{downloading ? 'Downloading...' : 'Download'}</span>
               </button>
             )}
@@ -259,7 +236,7 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
               style={toolbarBtn(false)}
               aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
             >
-              {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </button>
             <button
               type="button"
@@ -267,7 +244,7 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
               style={{ ...toolbarBtn(false), backgroundColor: '#F1F5F9' }}
               aria-label="Close document preview"
             >
-              <X size={15} />
+              <X size={16} />
             </button>
           </div>
         </div>
@@ -282,122 +259,102 @@ export default function DocumentPreviewModal({ doc, onClose, canDownload = true 
             touchAction: 'pan-x pan-y pinch-zoom',
             display: 'flex',
             justifyContent: 'center',
-            alignItems: loading || error || !previewable ? 'center' : 'flex-start',
-            padding: mobileViewport ? '16px 10px' : '16px',
+            alignItems: loading || error || !previewable ? 'center' : 'stretch',
+            padding: '12px',
           }}
         >
           <div
             style={{
-              width: mobileViewport ? `${mobileWidth}px` : '100%',
-              maxWidth: '100%',
-              minHeight: mobileViewport ? '620px' : '100%',
-              backgroundColor: mobileViewport ? '#0F172A' : 'transparent',
-              borderRadius: mobileViewport ? '22px' : 0,
-              padding: mobileViewport ? '10px' : 0,
-              boxShadow: mobileViewport ? '0 16px 40px rgba(15, 23, 42, 0.25)' : 'none',
+              width: '100%',
+              flex: 1,
+              backgroundColor: '#FFFFFF',
+              borderRadius: '8px',
+              border: '1px solid #CBD5E1',
+              overflow: 'auto',
               display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
+              alignItems: loading || error || !previewable ? 'center' : 'flex-start',
               justifyContent: 'center',
+              minHeight: '360px',
             }}
           >
-            {mobileViewport && (
-              <div style={{ color: '#CBD5E1', fontSize: '11px', fontWeight: 700, marginBottom: '6px' }}>
-                Mobile Preview ({mobileWidth}px) · Fit to Width
+            {loading && (
+              <div style={{ padding: '40px 20px', textAlign: 'center', color: '#475569' }}>
+                <RefreshCw size={22} className="spin" style={{ marginBottom: '8px' }} />
+                <div style={{ fontWeight: 700, fontSize: '14px' }}>Loading document...</div>
               </div>
             )}
-            <div
-              style={{
-                width: '100%',
-                flex: 1,
-                backgroundColor: '#FFFFFF',
-                borderRadius: mobileViewport ? '14px' : '8px',
-                border: '1px solid #CBD5E1',
-                overflow: 'auto',
-                display: 'flex',
-                alignItems: loading || error || !previewable ? 'center' : 'flex-start',
-                justifyContent: 'center',
-                minHeight: mobileViewport ? '560px' : '540px',
-              }}
-            >
-              {loading && (
-                <div style={{ padding: '40px 20px', textAlign: 'center', color: '#475569' }}>
-                  <RefreshCw size={22} className="spin" style={{ marginBottom: '8px' }} />
-                  <div style={{ fontWeight: 700, fontSize: '14px' }}>Loading document securely...</div>
-                </div>
-              )}
 
-              {!loading && error && (
-                <div style={{ padding: '32px 20px', textAlign: 'center', maxWidth: '420px' }}>
-                  <div style={{ fontWeight: 800, fontSize: '15px', color: '#B91C1C', marginBottom: '6px' }}>
-                    Unable to open document preview
-                  </div>
-                  <div style={{ fontSize: '13px', color: '#475569', marginBottom: '14px' }}>{error}</div>
-                  <button type="button" onClick={loadContent} style={toolbarBtn(true)}>
-                    <RotateCcw size={14} /> Retry
+            {!loading && error && (
+              <div style={{ padding: '32px 20px', textAlign: 'center', maxWidth: '420px' }}>
+                <div style={{ fontWeight: 800, fontSize: '15px', color: '#B91C1C', marginBottom: '6px' }}>
+                  Unable to open document
+                </div>
+                <div style={{ fontSize: '13px', color: '#475569', marginBottom: '14px' }}>{error}</div>
+                <button type="button" onClick={loadContent} style={toolbarBtn(true)}>
+                  <RotateCcw size={14} /> Retry
+                </button>
+              </div>
+            )}
+
+            {!loading && !error && !previewable && (
+              <div style={{ padding: '32px 20px', textAlign: 'center', maxWidth: '420px' }}>
+                <FileText size={32} color="#64748B" style={{ marginBottom: '8px' }} />
+                <div style={{ fontWeight: 800, fontSize: '15px', color: '#0F172A', marginBottom: '6px' }}>
+                  Preview not available for this file type
+                </div>
+                <div style={{ fontSize: '13px', color: '#475569', marginBottom: '14px' }}>
+                  PDF, PNG, and JPEG files can be viewed directly. Tap below to download this file.
+                </div>
+                {canDownload && (
+                  <button type="button" onClick={handleDownload} style={toolbarBtn(true)}>
+                    <Download size={14} /> Download File
                   </button>
-                </div>
-              )}
+                )}
+              </div>
+            )}
 
-              {!loading && !error && !previewable && (
-                <div style={{ padding: '32px 20px', textAlign: 'center', maxWidth: '420px' }}>
-                  <FileText size={32} color="#64748B" style={{ marginBottom: '8px' }} />
-                  <div style={{ fontWeight: 800, fontSize: '15px', color: '#0F172A', marginBottom: '6px' }}>
-                    Preview not available for this file type
-                  </div>
-                  <div style={{ fontSize: '13px', color: '#475569', marginBottom: '14px' }}>
-                    Supported inline preview formats are PDF, PNG, and JPEG. You can download the file directly.
-                  </div>
-                  {canDownload && (
-                    <button type="button" onClick={handleDownload} style={toolbarBtn(true)}>
-                      <Download size={14} /> Download File
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {!loading && !error && previewable && blobUrl && image && (
-                <div
+            {!loading && !error && previewable && blobUrl && image && (
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  overflow: 'auto',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '10px',
+                }}
+              >
+                <img
+                  src={blobUrl}
+                  alt={doc.title || doc.fileName}
                   style={{
-                    width: '100%',
-                    height: '100%',
-                    overflow: 'auto',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '12px',
-                  }}
-                >
-                  <img
-                    src={blobUrl}
-                    alt={doc.title || doc.fileName}
-                    style={{
-                      width: fitMode === 'width' ? '100%' : fitMode === 'page' ? 'auto' : `${zoom}%`,
-                      maxWidth: fitMode === 'page' ? '100%' : 'none',
-                      maxHeight: fitMode === 'page' ? '72dvh' : 'none',
-                      height: 'auto',
-                      objectFit: 'contain',
-                      borderRadius: '6px',
-                      border: '1px solid #E2E8F0',
-                    }}
-                  />
-                </div>
-              )}
-
-              {!loading && !error && previewable && blobUrl && pdf && (
-                <iframe
-                  key={`${doc.id}-${page}-${fitMode}-${zoom}`}
-                  title={doc.title || doc.fileName}
-                  src={`${blobUrl}${pdfFragment}`}
-                  style={{
-                    width: fitMode === 'custom' ? `${Math.max(100, zoom)}%` : '100%',
-                    height: mobileViewport ? '560px' : '74dvh',
-                    border: 'none',
-                    display: 'block',
+                    width: fitMode === 'width' ? '100%' : fitMode === 'page' ? 'auto' : `${zoom}%`,
+                    maxWidth: fitMode === 'page' ? '100%' : 'none',
+                    maxHeight: fitMode === 'page' ? '72dvh' : 'none',
+                    height: 'auto',
+                    objectFit: 'contain',
+                    borderRadius: '6px',
+                    border: '1px solid #E2E8F0',
                   }}
                 />
-              )}
-            </div>
+              </div>
+            )}
+
+            {!loading && !error && previewable && blobUrl && pdf && (
+              <iframe
+                key={`${doc.id}-${page}-${fitMode}-${zoom}`}
+                title={doc.title || doc.fileName}
+                src={`${blobUrl}${pdfFragment}`}
+                style={{
+                  width: fitMode === 'custom' ? `${Math.max(100, zoom)}%` : '100%',
+                  height: '100%',
+                  minHeight: '62dvh',
+                  border: 'none',
+                  display: 'block',
+                }}
+              />
+            )}
           </div>
         </div>
 

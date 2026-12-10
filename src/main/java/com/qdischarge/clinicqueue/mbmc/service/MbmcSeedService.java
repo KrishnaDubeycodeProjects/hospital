@@ -10,6 +10,9 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.time.YearMonth;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,6 +44,7 @@ public class MbmcSeedService {
             if (orgCount != null && orgCount > 0) {
                 if (appProperties.isDemoMode()) {
                     ensureDemoDocuments();
+                    ensureDemoOperationalData();
                 }
                 seeded.set(true);
                 return;
@@ -202,9 +206,10 @@ public class MbmcSeedService {
                     "ON CONFLICT (setting_key) DO NOTHING",
                     new MapSqlParameterSource());
 
-            // 10. Sample Demo Documents (demo-mode only)
+            // 10. Sample Demo Documents & Operational Data (demo-mode only)
             if (appProperties.isDemoMode()) {
                 ensureDemoDocuments();
+                ensureDemoOperationalData();
             }
 
             seeded.set(true);
@@ -320,6 +325,211 @@ public class MbmcSeedService {
             );
         } catch (Exception e) {
             log.warn("MBMC demo document seed skipped/partial: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Idempotently populates demo field activities and incentive claims when tables are empty
+     * so officers can immediately test workflows even on an already-seeded baseline database.
+     */
+    private void ensureDemoOperationalData() {
+        try {
+            List<Map<String, Object>> facilities = jdbc.queryForList(
+                    "SELECT id, code FROM clinicqueue.mbmc_facilities ORDER BY id", Map.of());
+            if (facilities.isEmpty()) return;
+
+            Map<String, Integer> facByCode = new HashMap<>();
+            for (Map<String, Object> f : facilities) {
+                if (f.get("code") != null && f.get("id") instanceof Number n) {
+                    facByCode.put(String.valueOf(f.get("code")), n.intValue());
+                }
+            }
+            Integer defaultFacId = ((Number) facilities.get(0).get("id")).intValue();
+            Integer navgharId = facByCode.getOrDefault("MBMC-UHC-NAV", defaultFacId);
+            Integer bhayandarWId = facByCode.getOrDefault("MBMC-UHC-BHYW", defaultFacId);
+            Integer miraId = facByCode.getOrDefault("MBMC-UHC-MIRA", defaultFacId);
+
+            List<Map<String, Object>> workers = jdbc.queryForList(
+                    "SELECT phone, facility_id FROM clinicqueue.asha_workers " +
+                    "WHERE (is_active IS NULL OR is_active = TRUE) AND UPPER(COALESCE(role, 'ASHA')) = 'ASHA' " +
+                    "ORDER BY CASE WHEN phone LIKE '%9876543210' THEN 0 ELSE 1 END, id",
+                    Map.of());
+            String primaryAsha = workers.isEmpty() ? "+919876543210" : String.valueOf(workers.get(0).get("phone"));
+            String secondaryAsha = workers.size() > 1 ? String.valueOf(workers.get(1).get("phone")) : primaryAsha;
+
+            seedDemoAssignments(navgharId, bhayandarWId, miraId, primaryAsha, secondaryAsha);
+            seedDemoIncentiveClaims(navgharId, bhayandarWId, primaryAsha, secondaryAsha);
+        } catch (Exception e) {
+            log.warn("MBMC demo operational seed skipped/partial: {}", e.getMessage());
+        }
+    }
+
+    private void seedDemoAssignments(Integer navgharId, Integer bhayandarWId, Integer miraId,
+                                     String primaryAsha, String secondaryAsha) {
+        Integer existing = jdbc.getJdbcTemplate().queryForObject(
+                "SELECT COUNT(*) FROM clinicqueue.mbmc_assignments", Integer.class);
+        if (existing != null && existing > 0) return;
+
+        List<Integer> fams = jdbc.queryForList(
+                "SELECT id FROM clinicqueue.family_units WHERE (is_deleted IS NULL OR is_deleted = FALSE) ORDER BY id LIMIT 1",
+                Map.of(), Integer.class);
+        Integer sampleFamId = fams.isEmpty() ? null : fams.get(0);
+
+        Object[][] rows = {
+                {"MBMC-DEMO-001", "ANC High-Risk Home Follow-up — Navghar Nagar", "ANC_FOLLOWUP", "HIGH", "ASSIGNED",
+                        navgharId, "Navghar Nagar - Building A", "A", "2", "204", primaryAsha, -1, 2,
+                        "Check BP, haemoglobin report, and IFA tablet compliance."},
+                {"MBMC-DEMO-002", "Child Immunisation Due-List Mobilisation — Sai Residency", "IMMUNIZATION_DUE", "URGENT", "IN_PROGRESS",
+                        navgharId, "Sai Residency", "B", "1", "102", primaryAsha, -2, 1,
+                        "Remind families of 9-month Measles-Rubella and Vitamin A session."},
+                {"MBMC-DEMO-003", "New Household Registration Survey — Navghar East", "HOUSEHOLD_SURVEY", "ROUTINE", "PENDING_VERIFICATION",
+                        navgharId, "Sai Residency", "B", "4", "401", primaryAsha, -3, 0,
+                        "Verify new tenant family members and maternal/child eligibility."},
+                {"MBMC-DEMO-004", "BP & Blood Sugar Screening Drive — Station Road", "NCD_SCREENING", "ROUTINE", "DRAFT",
+                        bhayandarWId, "Shanti Sagar CHS", "A", null, null, secondaryAsha, 0, 5,
+                        "Screen adults aged 30+ for hypertension and diabetes."},
+                {"MBMC-DEMO-005", "TB Referral & Treatment Adherence Check — Navghar", "TB_REFERRAL_FOLLOWUP", "HIGH", "COMPLETED",
+                        navgharId, "Navghar Nagar - Building A", "A", "3", "301", primaryAsha, -5, -1,
+                        "Confirm sputum follow-up visit and DOTS continuation."},
+                {"MBMC-DEMO-006", "Monsoon Mosquito & Fever Check — Navghar Ward", "VECTOR_CONTROL", "URGENT", "ASSIGNED",
+                        navgharId, "Navghar Nagar - Building A", null, null, null, primaryAsha, -7, -3,
+                        "Inspect water storage spots and refer any fever cases to Navghar UHC."},
+                {"MBMC-DEMO-007", "UHND Camp Mobilisation — Mira Road East", "OUTREACH_MOBILIZATION", "ROUTINE", "VERIFIED",
+                        miraId, "Bharti Park Cluster", null, null, null, secondaryAsha, -6, -2,
+                        "Mobilise pregnant mothers and children under 5 for Saturday camp."}
+        };
+
+        for (Object[] r : rows) {
+            Integer insertedId = jdbc.query(
+                    "INSERT INTO clinicqueue.mbmc_assignments " +
+                    "(assignment_code, title, task_type, priority, status, facility_id, building_name, wing, floor, flat_unit_number, " +
+                    " family_unit_id, assigned_to_phone, assigned_by_user, start_date, due_at, instructions) " +
+                    "VALUES (:code, :title, :tt, :pri, :st, :fid, :bldg, :wing, :fl, :flat, :fuid, :worker, 'mo_navghar', " +
+                    " CURRENT_DATE + (:sd * INTERVAL '1 day'), CURRENT_DATE + (:dd * INTERVAL '1 day'), :inst) " +
+                    "ON CONFLICT (assignment_code) DO NOTHING RETURNING id",
+                    new MapSqlParameterSource()
+                            .addValue("code", r[0])
+                            .addValue("title", r[1])
+                            .addValue("tt", r[2])
+                            .addValue("pri", r[3])
+                            .addValue("st", r[4])
+                            .addValue("fid", r[5])
+                            .addValue("bldg", r[6])
+                            .addValue("wing", r[7])
+                            .addValue("fl", r[8])
+                            .addValue("flat", r[9])
+                            .addValue("fuid", sampleFamId)
+                            .addValue("worker", r[10])
+                            .addValue("sd", r[11])
+                            .addValue("dd", r[12])
+                            .addValue("inst", r[13]),
+                    (rs, rn) -> rs.getInt(1)
+            ).stream().findFirst().orElse(null);
+
+            if (insertedId != null) {
+                jdbc.update(
+                        "INSERT INTO clinicqueue.mbmc_assignment_history (assignment_id, from_status, to_status, actor, reason) " +
+                        "VALUES (:aid, NULL, :st, 'mo_navghar', 'Baseline Mira-Bhayandar field activity')",
+                        new MapSqlParameterSource("aid", insertedId).addValue("st", r[4]));
+            }
+        }
+    }
+
+    private void seedDemoIncentiveClaims(Integer navgharId, Integer bhayandarWId,
+                                         String primaryAsha, String secondaryAsha) {
+        Integer existing = jdbc.getJdbcTemplate().queryForObject(
+                "SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims", Integer.class);
+        if (existing != null && existing > 0) return;
+
+        List<Map<String, Object>> rates = jdbc.queryForList(
+                "SELECT id, task_code, amount, source_document FROM clinicqueue.mbmc_incentive_rate_versions ORDER BY id",
+                Map.of());
+        if (rates.isEmpty()) return;
+
+        Map<String, Map<String, Object>> rateMap = new HashMap<>();
+        for (Map<String, Object> r : rates) {
+            rateMap.putIfAbsent(String.valueOf(r.get("task_code")), r);
+        }
+        Map<String, Object> fallbackRate = rates.get(0);
+        Map<String, Object> ancRate = rateMap.getOrDefault("ANC_FOLLOWUP_VERIFIED", fallbackRate);
+        Map<String, Object> immRate = rateMap.getOrDefault("IMMUNIZATION_MOBILIZATION", fallbackRate);
+        Map<String, Object> vecRate = rateMap.getOrDefault("VECTOR_SURVEILLANCE_DRIVE", fallbackRate);
+        Map<String, Object> mtgRate = rateMap.getOrDefault("MONTHLY_FACILITY_MEETING", fallbackRate);
+
+        String currPeriod = YearMonth.now().toString();
+        String prevPeriod = YearMonth.now().minusMonths(1).toString();
+
+        insertDemoClaim("CLM-DEMO-001", primaryAsha, navgharId, prevPeriod, "DRAFT",
+                null, null, List.of(
+                        claimLineSpec(ancRate, "ANC_FOLLOWUP_VERIFIED", 8, "Verified ANC home visits (" + prevPeriod + ")"),
+                        claimLineSpec(immRate, "IMMUNIZATION_MOBILIZATION", 6, "Child vaccination mobilisation (" + prevPeriod + ")")
+                ));
+
+        insertDemoClaim("CLM-DEMO-002", secondaryAsha, bhayandarWId, currPeriod, "VERIFIED",
+                "mo_navghar", null, List.of(
+                        claimLineSpec(ancRate, "ANC_FOLLOWUP_VERIFIED", 10, "Verified ANC home visits (" + currPeriod + ")"),
+                        claimLineSpec(vecRate, "VECTOR_SURVEILLANCE_DRIVE", 4, "Mosquito & fever check drives (" + currPeriod + ")")
+                ));
+
+        insertDemoClaim("CLM-DEMO-003", primaryAsha, navgharId, prevPeriod, "MO_APPROVED",
+                "mo_navghar", "prog_mch", List.of(
+                        claimLineSpec(immRate, "IMMUNIZATION_MOBILIZATION", 12, "Immunisation session mobilisation (" + prevPeriod + ")"),
+                        claimLineSpec(mtgRate, "MONTHLY_FACILITY_MEETING", 1, "Monthly UHC review meeting (" + prevPeriod + ")")
+                ));
+    }
+
+    private record DemoClaimLine(Integer rateVersionId, String taskCode, int qty, BigDecimal rate, String desc, String srcDoc) {}
+
+    private static DemoClaimLine claimLineSpec(Map<String, Object> rateRow, String code, int qty, String desc) {
+        Integer rid = ((Number) rateRow.get("id")).intValue();
+        BigDecimal amt = rateRow.get("amount") instanceof BigDecimal b ? b : new BigDecimal(String.valueOf(rateRow.get("amount")));
+        String srcDoc = String.valueOf(rateRow.getOrDefault("source_document", "Demo rate"));
+        return new DemoClaimLine(rid, code, qty, amt, desc, srcDoc);
+    }
+
+    private void insertDemoClaim(String claimNumber, String ashaPhone, Integer facilityId, String period, String status,
+                                 String verifiedBy, String approvedBy, List<DemoClaimLine> lines) {
+        BigDecimal gross = BigDecimal.ZERO;
+        for (DemoClaimLine l : lines) {
+            gross = gross.add(l.rate().multiply(BigDecimal.valueOf(l.qty())));
+        }
+        Integer claimId = jdbc.query(
+                "INSERT INTO clinicqueue.mbmc_incentive_claims " +
+                "(claim_number, asha_worker_phone, facility_id, claim_period, status, gross_amount, deductions, net_amount, " +
+                " verified_by, verified_at, approved_by, approved_at, created_by) " +
+                "VALUES (:cno, :phone, :fid, :per, :st, :gross, 0, :gross, :vby, " +
+                " CASE WHEN :vby IS NOT NULL THEN NOW() - INTERVAL '1 day' ELSE NULL END, " +
+                " :aby, CASE WHEN :aby IS NOT NULL THEN NOW() ELSE NULL END, 'SEED') " +
+                "ON CONFLICT (claim_number) DO NOTHING RETURNING id",
+                new MapSqlParameterSource()
+                        .addValue("cno", claimNumber)
+                        .addValue("phone", ashaPhone)
+                        .addValue("fid", facilityId)
+                        .addValue("per", period)
+                        .addValue("st", status)
+                        .addValue("gross", gross)
+                        .addValue("vby", verifiedBy)
+                        .addValue("aby", approvedBy),
+                (rs, rn) -> rs.getInt(1)
+        ).stream().findFirst().orElse(null);
+
+        if (claimId == null) return;
+
+        for (DemoClaimLine l : lines) {
+            BigDecimal lineAmt = l.rate().multiply(BigDecimal.valueOf(l.qty()));
+            jdbc.update(
+                    "INSERT INTO clinicqueue.mbmc_incentive_claim_lines " +
+                    "(claim_id, rate_version_id, task_code, source_entity_type, source_entity_id, quantity, unit_rate, line_amount, formula_explanation, evidence_ref) " +
+                    "VALUES (:cid, :rid, :tc, 'VERIFIED_SUMMARY', :cid, :qty, :rate, :amt, :formula, :ev)",
+                    new MapSqlParameterSource()
+                            .addValue("cid", claimId)
+                            .addValue("rid", l.rateVersionId())
+                            .addValue("tc", l.taskCode())
+                            .addValue("qty", l.qty())
+                            .addValue("rate", l.rate())
+                            .addValue("amt", lineAmt)
+                            .addValue("formula", l.qty() + " × ₹" + l.rate() + " — " + l.desc() + " [" + l.srcDoc() + "]")
+                            .addValue("ev", "DEMO:" + period));
         }
     }
 

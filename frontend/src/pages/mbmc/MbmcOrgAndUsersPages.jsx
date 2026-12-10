@@ -6,7 +6,6 @@ import {
   DataTable,
   LoadingBlock,
   ModalDialog,
-  NoticeBanner,
   PageHeader,
   Panel,
   StatusBadge,
@@ -16,6 +15,32 @@ import {
   mbmcBtnStyle,
   useMbmc,
 } from './mbmcUi';
+
+const touchBtnStyle = (variant = 'secondary') => ({
+  ...mbmcBtnStyle(variant),
+  minHeight: '44px',
+  padding: '8px 14px',
+});
+
+const touchInputStyle = {
+  ...inputStyle,
+  minHeight: '44px',
+};
+
+const UNIT_TYPE_LABELS = {
+  PRABHAG: 'Ward / Prabhag',
+  WARD: 'Ward',
+  ZONE: 'Zone',
+  CORPORATION: 'City',
+  DEPARTMENT: 'Department',
+};
+
+const CENTRE_TYPE_LABELS = {
+  UHC: 'Health Centre (UHC)',
+  UHWC: 'Wellness Clinic (UHWC)',
+  SUB_CENTRE: 'Clinic / Sub-Centre',
+  HOSPITAL: 'Hospital',
+};
 
 export function MbmcOrganisationPage() {
   const { hasPerm, refreshShell } = useMbmc();
@@ -41,13 +66,15 @@ export function MbmcOrganisationPage() {
     }
   }, [toast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   async function handleCreateFacility(e) {
     e.preventDefault();
     try {
       await mbmcApi.createFacility({ ...facForm, orgUnitId: facForm.orgUnitId ? Number(facForm.orgUnitId) : null });
-      toast.success('Facility created');
+      toast.success('Health centre added');
       setFacModal(false);
       setFacForm({ facilityType: 'UHC', name: '', code: '', orgUnitId: '', address: '', officerInCharge: '', sourceNote: '' });
       await load();
@@ -61,7 +88,7 @@ export function MbmcOrganisationPage() {
     e.preventDefault();
     try {
       await mbmcApi.createOrgUnit({ ...unitForm, parentId: unitForm.parentId ? Number(unitForm.parentId) : null });
-      toast.success('Organisation unit created');
+      toast.success('Ward / zone added');
       setUnitModal(false);
       setUnitForm({ unitType: 'PRABHAG', name: '', officialCode: '', parentId: '', notes: '' });
       await load();
@@ -74,7 +101,7 @@ export function MbmcOrganisationPage() {
     const next = fac.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
     try {
       await mbmcApi.toggleFacilityStatus(fac.id, next, `Admin toggled status to ${next}`);
-      toast.success(`${fac.name} marked ${next}`);
+      toast.success(`${fac.name} marked ${next === 'ACTIVE' ? 'Active' : 'Inactive'}`);
       load();
     } catch (err) {
       toast.error(err.message);
@@ -93,32 +120,32 @@ export function MbmcOrganisationPage() {
   return (
     <div>
       <PageHeader
-        title="Organisation & Facility Registry"
-        subtitle="Configurable MBMC administrative hierarchy: Corporation → Department → Prabhag Samiti → Facility (UHC/UHWC/Sub-centre/Hospital) → Service Areas."
+        title="Areas & Health Centres"
+        subtitle="Manage MBMC wards & zones, local areas, and health centres & clinics."
         actions={
           hasPerm('ORG_MANAGE') && (
             <>
-              <button type="button" onClick={() => setUnitModal(true)} style={mbmcBtnStyle('secondary')}>
-                <Plus size={14} /> Add Prabhag / Division
+              <button type="button" onClick={() => setUnitModal(true)} style={touchBtnStyle('secondary')}>
+                <Plus size={15} /> Add Ward / Zone
               </button>
-              <button type="button" onClick={() => setFacModal(true)} style={mbmcBtnStyle('primary')}>
-                <Building2 size={14} /> Add Health Facility
+              <button type="button" onClick={() => setFacModal(true)} style={touchBtnStyle('primary')}>
+                <Building2 size={15} /> Add Health Centre
               </button>
             </>
           )
         }
       />
 
-      <NoticeBanner tone="warning" title="Official Master Confirmation">
-        Public MBMC directories list 10 health centres on one page and 11 UHC entries + 11 UHWCs in the directory. Reconcile exact active facility codes and Prabhag Samiti boundaries with MBMC before go-live.
-      </NoticeBanner>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px', marginBottom: '20px' }}>
-        <Panel title="Administrative Hierarchy Units" subtitle={`${tree.units.length} configured units`} noPadding>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px', marginBottom: '20px' }}>
+        <Panel title="Wards & Zones" subtitle={`${tree.units.length} wards & zones`} noPadding>
           <DataTable
             columns={[
-              { key: 'unitType', label: 'Level', render: (r) => <StatusBadge label={r.unitType} tone="slate" /> },
-              { key: 'name', label: 'Unit Name', render: (r) => <strong>{r.name}</strong> },
+              {
+                key: 'unitType',
+                label: 'Type',
+                render: (r) => <StatusBadge label={UNIT_TYPE_LABELS[r.unitType] || r.unitType} tone="slate" />,
+              },
+              { key: 'name', label: 'Ward / Zone Name', render: (r) => <strong>{r.name}</strong> },
               { key: 'officialCode', label: 'Code' },
               { key: 'isActive', label: 'Status', render: (r) => <StatusBadge label={r.isActive ? 'ACTIVE' : 'INACTIVE'} /> },
             ]}
@@ -126,10 +153,10 @@ export function MbmcOrganisationPage() {
           />
         </Panel>
 
-        <Panel title="Approved Service Areas / Catchments" subtitle={`${tree.serviceAreas.length} local areas`} noPadding>
+        <Panel title="Local Areas" subtitle={`${tree.serviceAreas.length} local areas`} noPadding>
           <DataTable
             columns={[
-              { key: 'name', label: 'Area / Locality', render: (r) => <strong>{r.name}</strong> },
+              { key: 'name', label: 'Local Area', render: (r) => <strong>{r.name}</strong> },
               { key: 'areaType', label: 'Type', render: (r) => <StatusBadge label={r.areaType} tone="teal" /> },
               { key: 'assignedAshaPhone', label: 'Assigned ASHA' },
               { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
@@ -140,25 +167,30 @@ export function MbmcOrganisationPage() {
       </div>
 
       <Panel
-        title="Health Facilities Directory"
-        subtitle="Filterable UHC, UHWC, Sub-centre, and Municipal Hospital master"
+        title="Health Centres & Clinics"
+        subtitle="Urban Health Centres, Clinics, and Municipal Hospitals"
         right={
-          <>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', width: '100%', maxWidth: '380px' }}>
             <input
               type="search"
-              placeholder="Search facility name or code..."
+              placeholder="Search centre name or code..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              style={{ ...inputStyle, width: '210px' }}
+              style={{ ...touchInputStyle, flex: '1 1 170px', minWidth: '150px' }}
             />
-            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} style={{ ...inputStyle, width: '140px' }}>
+            <select
+              aria-label="Filter by centre type"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              style={{ ...touchInputStyle, flex: '0 1 150px', minWidth: '130px' }}
+            >
               <option value="">All Types</option>
-              <option value="UHC">UHC</option>
-              <option value="UHWC">UHWC</option>
-              <option value="SUB_CENTRE">Sub-Centre</option>
+              <option value="UHC">Health Centre (UHC)</option>
+              <option value="UHWC">Wellness Clinic (UHWC)</option>
+              <option value="SUB_CENTRE">Clinic / Sub-Centre</option>
               <option value="HOSPITAL">Hospital</option>
             </select>
-          </>
+          </div>
         }
         noPadding
       >
@@ -167,7 +199,7 @@ export function MbmcOrganisationPage() {
             { key: 'code', label: 'Code' },
             {
               key: 'name',
-              label: 'Facility Name',
+              label: 'Health Centre / Clinic',
               render: (r) => (
                 <div>
                   <strong>{r.name}</strong>
@@ -175,16 +207,20 @@ export function MbmcOrganisationPage() {
                 </div>
               ),
             },
-            { key: 'facilityType', label: 'Type', render: (r) => <StatusBadge label={r.facilityType} tone="blue" /> },
-            { key: 'officerInCharge', label: 'Officer In Charge' },
+            {
+              key: 'facilityType',
+              label: 'Type',
+              render: (r) => <StatusBadge label={CENTRE_TYPE_LABELS[r.facilityType] || r.facilityType} tone="blue" />,
+            },
+            { key: 'officerInCharge', label: 'Medical Officer' },
             { key: 'ashaCount', label: 'ASHAs', align: 'right' },
             { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
             {
               key: 'actions',
-              label: 'Actions',
+              label: 'Action',
               render: (r) =>
                 hasPerm('ORG_MANAGE') && (
-                  <button type="button" onClick={() => toggleStatus(r)} style={mbmcBtnStyle('secondary')}>
+                  <button type="button" onClick={() => toggleStatus(r)} style={touchBtnStyle('secondary')}>
                     {r.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
                   </button>
                 ),
@@ -194,75 +230,83 @@ export function MbmcOrganisationPage() {
         />
       </Panel>
 
-      <ModalDialog open={facModal} title="Add Health Facility" onClose={() => setFacModal(false)}>
+      <ModalDialog open={facModal} title="Add Health Centre / Clinic" onClose={() => setFacModal(false)}>
         <form onSubmit={handleCreateFacility} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div>
-            <label style={labelStyle}>Facility Type *</label>
-            <select value={facForm.facilityType} onChange={(e) => setFacForm({ ...facForm, facilityType: e.target.value })} style={inputStyle}>
-              <option value="UHC">Urban Health Centre (UHC)</option>
-              <option value="UHWC">Urban Health &amp; Wellness Centre (UHWC)</option>
-              <option value="SUB_CENTRE">Health Sub-Centre</option>
-              <option value="HOSPITAL">Municipal Hospital</option>
-            </select>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+            <div>
+              <label style={labelStyle}>Centre Type *</label>
+              <select value={facForm.facilityType} onChange={(e) => setFacForm({ ...facForm, facilityType: e.target.value })} style={touchInputStyle}>
+                <option value="UHC">Urban Health Centre (UHC)</option>
+                <option value="UHWC">Urban Health &amp; Wellness Clinic (UHWC)</option>
+                <option value="SUB_CENTRE">Health Clinic / Sub-Centre</option>
+                <option value="HOSPITAL">Municipal Hospital</option>
+              </select>
+            </div>
+            <div>
+              <label style={labelStyle}>Centre Code</label>
+              <input value={facForm.code} onChange={(e) => setFacForm({ ...facForm, code: e.target.value })} placeholder="e.g. MBMC-UHC-012" style={touchInputStyle} />
+            </div>
           </div>
           <div>
-            <label style={labelStyle}>Facility Name *</label>
-            <input required value={facForm.name} onChange={(e) => setFacForm({ ...facForm, name: e.target.value })} style={inputStyle} />
+            <label style={labelStyle}>Health Centre Name *</label>
+            <input required value={facForm.name} onChange={(e) => setFacForm({ ...facForm, name: e.target.value })} style={touchInputStyle} />
           </div>
           <div>
-            <label style={labelStyle}>Official Code</label>
-            <input value={facForm.code} onChange={(e) => setFacForm({ ...facForm, code: e.target.value })} placeholder="e.g. MBMC-UHC-012" style={inputStyle} />
-          </div>
-          <div>
-            <label style={labelStyle}>Prabhag / Administrative Division</label>
-            <select value={facForm.orgUnitId} onChange={(e) => setFacForm({ ...facForm, orgUnitId: e.target.value })} style={inputStyle}>
-              <option value="">Select division</option>
-              {tree.units.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.unitType})</option>)}
+            <label style={labelStyle}>Ward / Zone</label>
+            <select value={facForm.orgUnitId} onChange={(e) => setFacForm({ ...facForm, orgUnitId: e.target.value })} style={touchInputStyle}>
+              <option value="">Select Ward or Zone</option>
+              {tree.units.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({UNIT_TYPE_LABELS[u.unitType] || u.unitType})
+                </option>
+              ))}
             </select>
           </div>
           <div>
             <label style={labelStyle}>Address</label>
-            <input value={facForm.address} onChange={(e) => setFacForm({ ...facForm, address: e.target.value })} style={inputStyle} />
+            <input value={facForm.address} onChange={(e) => setFacForm({ ...facForm, address: e.target.value })} style={touchInputStyle} />
           </div>
           <div>
-            <label style={labelStyle}>Officer In Charge</label>
-            <input value={facForm.officerInCharge} onChange={(e) => setFacForm({ ...facForm, officerInCharge: e.target.value })} style={inputStyle} />
+            <label style={labelStyle}>Medical Officer / In-Charge</label>
+            <input value={facForm.officerInCharge} onChange={(e) => setFacForm({ ...facForm, officerInCharge: e.target.value })} style={touchInputStyle} />
           </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
-            <button type="button" onClick={() => setFacModal(false)} style={mbmcBtnStyle('secondary')}>Cancel</button>
-            <button type="submit" style={mbmcBtnStyle('primary')}>Save Facility</button>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => setFacModal(false)} style={touchBtnStyle('secondary')}>Cancel</button>
+            <button type="submit" style={touchBtnStyle('primary')}>Save Health Centre</button>
           </div>
         </form>
       </ModalDialog>
 
-      <ModalDialog open={unitModal} title="Add Prabhag / Administrative Unit" onClose={() => setUnitModal(false)}>
+      <ModalDialog open={unitModal} title="Add Ward or Zone" onClose={() => setUnitModal(false)}>
         <form onSubmit={handleCreateUnit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div>
-            <label style={labelStyle}>Unit Level *</label>
-            <select value={unitForm.unitType} onChange={(e) => setUnitForm({ ...unitForm, unitType: e.target.value })} style={inputStyle}>
-              <option value="PRABHAG">Prabhag Samiti</option>
-              <option value="WARD">Administrative Ward</option>
-              <option value="ZONE">Zone</option>
-            </select>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+            <div>
+              <label style={labelStyle}>Area Type *</label>
+              <select value={unitForm.unitType} onChange={(e) => setUnitForm({ ...unitForm, unitType: e.target.value })} style={touchInputStyle}>
+                <option value="PRABHAG">Ward / Prabhag</option>
+                <option value="WARD">Local Ward</option>
+                <option value="ZONE">Zone</option>
+              </select>
+            </div>
+            <div>
+              <label style={labelStyle}>Code</label>
+              <input value={unitForm.officialCode} onChange={(e) => setUnitForm({ ...unitForm, officialCode: e.target.value })} style={touchInputStyle} />
+            </div>
           </div>
           <div>
             <label style={labelStyle}>Name *</label>
-            <input required value={unitForm.name} onChange={(e) => setUnitForm({ ...unitForm, name: e.target.value })} style={inputStyle} />
+            <input required value={unitForm.name} onChange={(e) => setUnitForm({ ...unitForm, name: e.target.value })} style={touchInputStyle} />
           </div>
           <div>
-            <label style={labelStyle}>Official Code</label>
-            <input value={unitForm.officialCode} onChange={(e) => setUnitForm({ ...unitForm, officialCode: e.target.value })} style={inputStyle} />
-          </div>
-          <div>
-            <label style={labelStyle}>Parent Unit</label>
-            <select value={unitForm.parentId} onChange={(e) => setUnitForm({ ...unitForm, parentId: e.target.value })} style={inputStyle}>
-              <option value="">Root / None</option>
+            <label style={labelStyle}>Parent Ward / Zone</label>
+            <select value={unitForm.parentId} onChange={(e) => setUnitForm({ ...unitForm, parentId: e.target.value })} style={touchInputStyle}>
+              <option value="">None (Top Level)</option>
               {tree.units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
-            <button type="button" onClick={() => setUnitModal(false)} style={mbmcBtnStyle('secondary')}>Cancel</button>
-            <button type="submit" style={mbmcBtnStyle('primary')}>Save Unit</button>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => setUnitModal(false)} style={touchBtnStyle('secondary')}>Cancel</button>
+            <button type="submit" style={touchBtnStyle('primary')}>Save Ward / Zone</button>
           </div>
         </form>
       </ModalDialog>
@@ -292,13 +336,15 @@ export function MbmcUsersPage() {
     }
   }, [toast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   async function handleCreate(e) {
     e.preventDefault();
     try {
       await mbmcApi.createUser({ ...form, facilityId: form.facilityId ? Number(form.facilityId) : null });
-      toast.success('Staff user provisioned');
+      toast.success('Officer account created');
       setCreateOpen(false);
       setForm({ username: '', fullName: '', employeeCode: '', phone: '', email: '', password: '', role: 'CHO_SUPERVISOR', facilityId: '' });
       load();
@@ -309,8 +355,8 @@ export function MbmcUsersPage() {
 
   async function toggleActive(u) {
     try {
-      await mbmcApi.updateUser(u.id, { isActive: !u.isActive, reason: 'Status changed via User Management' });
-      toast.success(`User ${u.username} ${u.isActive ? 'deactivated' : 'activated'}`);
+      await mbmcApi.updateUser(u.id, { isActive: !u.isActive, reason: 'Status changed in Officer Accounts' });
+      toast.success(`Officer ${u.username} ${u.isActive ? 'deactivated' : 'activated'}`);
       load();
     } catch (err) {
       toast.error(err.message);
@@ -322,26 +368,26 @@ export function MbmcUsersPage() {
   return (
     <div>
       <PageHeader
-        title="User & Role Management"
-        subtitle="Server-enforced RBAC with facility/geographic scoping. No shared accounts."
+        title="Officer Accounts"
+        subtitle="Manage officer logins, roles, and assigned health centres."
         actions={
           hasPerm('USER_MANAGE') && (
-            <button type="button" onClick={() => setCreateOpen(true)} style={mbmcBtnStyle('primary')}>
-              <UserPlus size={14} /> Provision Staff Account
+            <button type="button" onClick={() => setCreateOpen(true)} style={touchBtnStyle('primary')}>
+              <UserPlus size={15} /> Add Officer
             </button>
           )
         }
       />
 
       <div style={{ marginBottom: '20px' }}>
-        <Panel title="MBMC Staff Accounts" subtitle={`${users.length} accounts`} noPadding>
+        <Panel title="Officer Accounts" subtitle={`${users.length} accounts`} noPadding>
           <DataTable
             columns={[
-              { key: 'username', label: 'Username', render: (r) => <strong>{r.username}</strong> },
+              { key: 'username', label: 'Login ID', render: (r) => <strong>{r.username}</strong> },
               { key: 'fullName', label: 'Full Name' },
-              { key: 'employeeCode', label: 'Emp Code' },
+              { key: 'employeeCode', label: 'Staff Code' },
               { key: 'role', label: 'Role', render: (r) => <StatusBadge label={r.role} tone="blue" /> },
-              { key: 'facilityName', label: 'Facility Scope', render: (r) => r.facilityName || 'Department-Wide' },
+              { key: 'facilityName', label: 'Health Centre', render: (r) => r.facilityName || 'All Centres' },
               { key: 'lastLoginAt', label: 'Last Login', render: (r) => fmtDateTime(r.lastLoginAt) },
               { key: 'isActive', label: 'Status', render: (r) => <StatusBadge label={r.isActive ? 'ACTIVE' : 'INACTIVE'} /> },
               {
@@ -349,7 +395,7 @@ export function MbmcUsersPage() {
                 label: 'Action',
                 render: (r) =>
                   hasPerm('USER_MANAGE') && (
-                    <button type="button" onClick={() => toggleActive(r)} style={mbmcBtnStyle('secondary')}>
+                    <button type="button" onClick={() => toggleActive(r)} style={touchBtnStyle('secondary')}>
                       {r.isActive ? 'Deactivate' : 'Activate'}
                     </button>
                   ),
@@ -360,15 +406,15 @@ export function MbmcUsersPage() {
         </Panel>
       </div>
 
-      <Panel title="Role Permission Matrix (Server-Enforced)" subtitle="Roles determine allowed actions; facility/sector scope constrains accessible records" noPadding>
+      <Panel title="Role Access Levels" subtitle="What each officer role can view and manage" noPadding>
         <DataTable
           columns={[
-            { key: 'role', label: 'Role ID', render: (r) => <strong>{r.role}</strong> },
+            { key: 'role', label: 'Role', render: (r) => <strong>{r.role}</strong> },
             { key: 'displayName', label: 'Title' },
-            { key: 'departmentWideByDefault', label: 'Default Scope', render: (r) => (r.departmentWideByDefault ? 'Department-Wide' : 'Facility / Sector') },
+            { key: 'departmentWideByDefault', label: 'Coverage', render: (r) => (r.departmentWideByDefault ? 'All Centres' : 'Assigned Centre') },
             {
               key: 'permissions',
-              label: 'Permissions',
+              label: 'Allowed Actions',
               render: (r) => (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                   {(r.permissions || []).slice(0, 6).map((p) => (
@@ -387,45 +433,45 @@ export function MbmcUsersPage() {
         />
       </Panel>
 
-      <ModalDialog open={createOpen} title="Provision MBMC Staff User" onClose={() => setCreateOpen(false)}>
-        <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '11px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+      <ModalDialog open={createOpen} title="Add Officer Account" onClose={() => setCreateOpen(false)}>
+        <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
             <div>
-              <label style={labelStyle}>Username *</label>
-              <input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} style={inputStyle} />
+              <label style={labelStyle}>Login ID / Username *</label>
+              <input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} style={touchInputStyle} />
             </div>
             <div>
-              <label style={labelStyle}>Employee Code</label>
-              <input value={form.employeeCode} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} style={inputStyle} />
+              <label style={labelStyle}>Staff Code</label>
+              <input value={form.employeeCode} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} style={touchInputStyle} />
             </div>
           </div>
           <div>
             <label style={labelStyle}>Full Name *</label>
-            <input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} style={inputStyle} />
+            <input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} style={touchInputStyle} />
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
             <div>
               <label style={labelStyle}>Role *</label>
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} style={inputStyle}>
+              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} style={touchInputStyle}>
                 {roles.map((r) => <option key={r.role} value={r.role}>{r.displayName}</option>)}
               </select>
             </div>
             <div>
-              <label style={labelStyle}>Facility Scope (Optional)</label>
-              <select value={form.facilityId} onChange={(e) => setForm({ ...form, facilityId: e.target.value })} style={inputStyle}>
-                <option value="">Department-Wide</option>
+              <label style={labelStyle}>Health Centre (Optional)</label>
+              <select value={form.facilityId} onChange={(e) => setForm({ ...form, facilityId: e.target.value })} style={touchInputStyle}>
+                <option value="">All Centres</option>
                 {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
               </select>
             </div>
           </div>
           <div>
             <label style={labelStyle}>Initial Password (min 8 characters) *</label>
-            <input type="password" required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} style={inputStyle} />
+            <input type="password" required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} style={touchInputStyle} />
           </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
-            <button type="button" onClick={() => setCreateOpen(false)} style={mbmcBtnStyle('secondary')}>Cancel</button>
-            <button type="submit" style={mbmcBtnStyle('primary')}>
-              <ShieldCheck size={14} /> Create User
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => setCreateOpen(false)} style={touchBtnStyle('secondary')}>Cancel</button>
+            <button type="submit" style={touchBtnStyle('primary')}>
+              <ShieldCheck size={15} /> Create Account
             </button>
           </div>
         </form>

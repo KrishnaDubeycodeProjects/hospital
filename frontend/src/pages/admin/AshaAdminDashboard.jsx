@@ -270,7 +270,7 @@ export default function AshaAdminDashboard() {
                 Aarogya Flow
               </div>
               <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 500, marginTop: '2px' }}>
-                Supervisor &amp; Field Portal
+                Field &amp; Supervisor View
               </div>
             </div>
           </div>
@@ -389,7 +389,7 @@ export default function AshaAdminDashboard() {
                   navigate('/login/cho?redirect=' + encodeURIComponent('/asha-dashboard'));
                 }}
                 style={{
-                  minHeight: '40px',
+                  minHeight: '44px',
                   padding: '0 14px',
                   borderRadius: '8px',
                   border: 'none',
@@ -506,7 +506,7 @@ export default function AshaAdminDashboard() {
                     Ayushman Arogya Mandir (HWC)
                   </div>
                   <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-                    Community Health Officer Supervisor Portal
+                    Community Health Officer View
                   </div>
                 </div>
               </div>
@@ -729,26 +729,29 @@ export default function AshaAdminDashboard() {
 
                   <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px' }}>
                     <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', marginBottom: '10px' }}>
-                      Progress by Area
+                      Surveys by Area
                     </div>
-                    {workers.map((w) => (
-                      <div key={w.id} style={{ marginBottom: '10px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                          <span>{w.village} ({w.name})</span>
-                          <span>{w.surveys} surveys</span>
+                    {(() => {
+                      const maxSurveys = Math.max(1, ...workers.map((x) => x.surveys));
+                      return workers.map((w) => (
+                        <div key={w.id} style={{ marginBottom: '10px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                            <span>{w.village} ({w.name})</span>
+                            <span>{w.surveys} surveys</span>
+                          </div>
+                          <div style={{ height: '6px', backgroundColor: '#f1f5f9', borderRadius: '3px', overflow: 'hidden' }}>
+                            <div
+                              style={{
+                                height: '100%',
+                                width: `${Math.min(100, Math.round((w.surveys / maxSurveys) * 100))}%`,
+                                backgroundColor: '#0f766e',
+                                borderRadius: '3px',
+                              }}
+                            />
+                          </div>
                         </div>
-                        <div style={{ height: '6px', backgroundColor: '#f1f5f9', borderRadius: '3px', overflow: 'hidden' }}>
-                          <div
-                            style={{
-                              height: '100%',
-                              width: `${Math.min(100, (w.surveys / 35) * 100)}%`,
-                              backgroundColor: '#0f766e',
-                              borderRadius: '3px',
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
+                      ));
+                    })()}
                   </div>
                 </div>
               )}

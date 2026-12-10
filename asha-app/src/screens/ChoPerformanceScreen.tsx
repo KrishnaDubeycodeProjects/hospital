@@ -1,21 +1,15 @@
 /**
- * CHO sector performance dashboard (bottom tab "Performance").
+ * CHO sector overview & worker activity dashboard (bottom tab "Performance").
  *
- *   - Sector summary: average score, active workers, families, surveys, pending referrals, overdue tasks.
- *   - Ranked ASHA list with a 0–100 performance score, coverage, weekly activity and last-active time.
- *   - Worker detail: score breakdown, beneficiaries, task status, 14-day activity chart, recent work trail.
- *
- * Score (all from GET /api/asha/cho/workers):
- *   40% household coverage (families visited in 30 days / families)
- *   30% task completion   (done / (done + open))
- *   20% survey activity   (surveys in 30 days vs. a target of 20)
- *   10% punctuality       (penalised for overdue tasks)
+ * Shows real operational numbers from GET /api/asha/cho/workers:
+ *   - Active Workers, Families Covered, Visited (30d)
+ *   - Completed Tasks, Open Tasks, Overdue
+ *   - Pregnant Mothers, Children <= 5, Pending Referrals
+ *   - Plain filters: All, Active, With Open Tasks
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import {
-  Activity,
-  AlertTriangle,
   Baby,
   CalendarClock,
   CircleCheck,
@@ -27,8 +21,6 @@ import {
   MapPin,
   RefreshCw,
   Route,
-  TrendingUp,
-  Trophy,
   Users,
   type LucideIcon,
 } from 'lucide-react-native';
@@ -44,7 +36,6 @@ import {
   StatusPill,
   Button,
   Chips,
-  ListRow,
   Segmented,
   EmptyState,
   Sheet,
@@ -77,41 +68,23 @@ const fmtDuration = (mins?: number | null) => {
 const attendanceTone = (st?: string): Tone =>
   st === 'PRESENT' ? 'green' : st === 'OD' ? 'accent' : st === 'ABSENT' ? 'red' : 'neutral';
 
-type Filter = 'all' | 'attention' | 'top';
+type Filter = 'all' | 'active' | 'open';
 
-type Scored = ChoSectorWorker & {
-  score: number;
-  coverage: number; // 0..100
-  completion: number; // 0..100
-  activity: number; // 0..100
+type WorkerSummary = ChoSectorWorker & {
   daysIdle: number | null;
+  isActive: boolean;
 };
 
-const SURVEY_TARGET_30D = 20;
-
 const pct = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 100) : 0);
-const clamp = (n: number) => Math.max(0, Math.min(100, n));
 
-function scoreWorker(w: ChoSectorWorker): Scored {
-  const coverage = pct(w.familiesVisited30d, w.familyCount);
-  const totalTasks = w.tasksDone + w.tasksOpen;
-  const completion = totalTasks > 0 ? pct(w.tasksDone, totalTasks) : w.familyCount > 0 ? 50 : 0;
-  const activity = clamp(pct(w.surveys30d, SURVEY_TARGET_30D));
-  const punctuality = clamp(100 - w.tasksOverdue * 20);
-  const score = Math.round(coverage * 0.4 + completion * 0.3 + activity * 0.2 + punctuality * 0.1);
+function toWorkerSummary(w: ChoSectorWorker): WorkerSummary {
   const last = w.lastActive ? new Date(w.lastActive) : null;
-  const daysIdle = last && !isNaN(last.getTime()) ? Math.max(0, Math.floor((Date.now() - last.getTime()) / 86400000)) : null;
-  return { ...w, score: w.familyCount === 0 && w.surveyCount === 0 ? 0 : score, coverage, completion, activity, daysIdle };
+  const daysIdle =
+    last && !isNaN(last.getTime()) ? Math.max(0, Math.floor((Date.now() - last.getTime()) / 86400000)) : null;
+  const isActive =
+    (daysIdle != null && daysIdle <= 7) || w.attendanceStatus === 'PRESENT' || w.attendanceStatus === 'OD';
+  return { ...w, daysIdle, isActive };
 }
-
-function scoreTone(score: number): Tone {
-  if (score >= 75) return 'green';
-  if (score >= 50) return 'accent';
-  if (score >= 30) return 'amber';
-  return 'red';
-}
-
-const needsAttention = (w: Scored) => w.score < 50 || w.tasksOverdue > 0 || w.daysIdle == null || w.daysIdle > 7;
 
 export const ChoPerformanceScreen: React.FC = () => {
   const tr = useTr();
@@ -119,7 +92,7 @@ export const ChoPerformanceScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
-  const [selected, setSelected] = useState<Scored | null>(null);
+  const [selected, setSelected] = useState<WorkerSummary | null>(null);
   const { user } = useAuth();
   const { language } = useLanguage();
   const [exporting, setExporting] = useState(false);
@@ -145,41 +118,34 @@ export const ChoPerformanceScreen: React.FC = () => {
     () =>
       workers
         .filter((w) => String(w.role).toUpperCase() !== 'ANM')
-        .map(scoreWorker)
-        .sort((a, b) => b.score - a.score),
+        .map(toWorkerSummary)
+        .sort((a, b) => b.familiesVisited30d - a.familiesVisited30d || b.tasksDone - a.tasksDone || a.name.localeCompare(b.name)),
     [workers],
   );
 
   const summary = useMemo(() => {
-    const n = ashas.length;
-    const sum = (f: (w: Scored) => number) => ashas.reduce((s, w) => s + f(w), 0);
+    const sum = (f: (w: WorkerSummary) => number) => ashas.reduce((s, w) => s + f(w), 0);
     return {
-      avgScore: n ? Math.round(sum((w) => w.score) / n) : 0,
-      active7d: ashas.filter((w) => w.daysIdle != null && w.daysIdle <= 7).length,
+      activeWorkers: ashas.filter((w) => w.isActive).length,
       families: sum((w) => w.familyCount),
-      visited: sum((w) => w.familiesVisited30d),
-      surveys30d: sum((w) => w.surveys30d),
-      surveys7d: sum((w) => w.surveys7d),
-      pendingRef: sum((w) => w.pendingReferralCount),
+      visited30d: sum((w) => w.familiesVisited30d),
+      tasksDone: sum((w) => w.tasksDone),
+      tasksOpen: sum((w) => w.tasksOpen),
       overdue: sum((w) => w.tasksOverdue),
       pregnant: sum((w) => w.pregnantCount),
-      ncd: sum((w) => w.ncdCount),
       children: sum((w) => w.childCount),
-      attention: ashas.filter(needsAttention).length,
+      pendingRef: sum((w) => w.pendingReferralCount),
+      surveys30d: sum((w) => w.surveys30d),
+      withOpenTasks: ashas.filter((w) => w.tasksOpen > 0).length,
     };
   }, [ashas]);
 
   const visible =
-    filter === 'attention' ? ashas.filter(needsAttention) : filter === 'top' ? ashas.filter((w) => w.score >= 75) : ashas;
-
-  const gradeLabel = (score: number) =>
-    score >= 75
-      ? tr('Excellent', 'उत्कृष्ट')
-      : score >= 50
-      ? tr('Good', 'चांगले')
-      : score >= 30
-      ? tr('Needs improvement', 'सुधारणा हवी')
-      : tr('Weak', 'कमकुवत');
+    filter === 'active'
+      ? ashas.filter((w) => w.isActive)
+      : filter === 'open'
+      ? ashas.filter((w) => w.tasksOpen > 0)
+      : ashas;
 
   const idleLabel = (d: number | null) =>
     d == null
@@ -194,7 +160,7 @@ export const ChoPerformanceScreen: React.FC = () => {
     st === 'PRESENT'
       ? tr('Present', 'हजर')
       : st === 'OD'
-      ? tr('OD (On Duty)', 'ऑन ड्युटी (OD)')
+      ? tr('On Duty', 'ऑन ड्युटी')
       : st === 'ABSENT'
       ? tr('Absent', 'गैरहजर')
       : tr('Not marked', 'नोंद नाही');
@@ -210,7 +176,7 @@ export const ChoPerformanceScreen: React.FC = () => {
           phone: w.phone,
           families: w.familyCount,
           visited30d: w.familiesVisited30d,
-          coverage: w.coverage,
+          coverage: pct(w.familiesVisited30d, w.familyCount),
           surveys30d: w.surveys30d,
           surveys7d: w.surveys7d,
           tasksDone: w.tasksDone,
@@ -221,9 +187,9 @@ export const ChoPerformanceScreen: React.FC = () => {
           ncd: w.ncdCount,
           children: w.childCount,
           lastActive: idleLabel(w.daysIdle),
-          inactive: w.daysIdle == null || w.daysIdle > 7,
-          score: w.score,
-          grade: gradeLabel(w.score),
+          inactive: !w.isActive,
+          score: pct(w.familiesVisited30d, w.familyCount),
+          grade: '',
         })),
         {
           lang: language === 'mr' ? 'mr' : 'en',
@@ -231,10 +197,10 @@ export const ChoPerformanceScreen: React.FC = () => {
           block: user?.blockName,
           district: user?.districtName,
           generatedAt: new Date(),
-          avgScore: summary.avgScore,
-          avgGrade: gradeLabel(summary.avgScore),
-          active: `${summary.active7d}/${ashas.length}`,
-          coverage: `${pct(summary.visited, summary.families)}%`,
+          avgScore: pct(summary.visited30d, summary.families),
+          avgGrade: '',
+          active: `${summary.activeWorkers}/${ashas.length}`,
+          coverage: `${pct(summary.visited30d, summary.families)}%`,
           surveys30d: summary.surveys30d,
           pendingReferrals: summary.pendingRef,
           overdue: summary.overdue,
@@ -257,26 +223,19 @@ export const ChoPerformanceScreen: React.FC = () => {
 
   return (
     <Screen>
-      {/* ---- Sector hero ---- */}
+      {/* ---- Sector summary hero (real numbers only) ---- */}
       <View style={styles.hero}>
         <View style={styles.heroTop}>
           <View style={styles.flex}>
-            <Text style={styles.heroKicker}>{tr('Sector performance', 'सेक्टर कामगिरी')}</Text>
-            <View style={styles.heroScoreRow}>
-              <Text style={styles.heroScore}>{summary.avgScore}</Text>
-              <Text style={styles.heroScoreMax}>/100</Text>
-            </View>
-            <Text style={styles.heroSub}>
-              {tr('Average ASHA score', 'सरासरी आशा गुण')} · {gradeLabel(summary.avgScore)}
-            </Text>
+            <Text style={styles.heroKicker}>{tr('Sector Summary', 'सेक्टर सारांश')}</Text>
+            <Text style={styles.heroTitle}>{tr('Field Activity & Tasks', 'फील्ड कामकाज व कामे')}</Text>
           </View>
           <Button label={tr('Refresh', 'रिफ्रेश')} icon={RefreshCw} variant="secondary" loading={loading} onPress={load} />
         </View>
-        <ProgressBar value={summary.avgScore} track="rgba(255,255,255,0.25)" fill={color.white} />
         <View style={styles.heroStats}>
-          <HeroStat value={`${summary.active7d}/${ashas.length}`} label={tr('Active (7 days)', 'सक्रिय (7 दिवस)')} />
-          <HeroStat value={`${pct(summary.visited, summary.families)}%`} label={tr('Home coverage', 'घर व्याप्ती')} />
-          <HeroStat value={summary.surveys7d} label={tr('Surveys (7 days)', 'सर्वे (7 दिवस)')} />
+          <HeroStat value={`${summary.activeWorkers}/${ashas.length}`} label={tr('Active Workers', 'सक्रिय आशा')} />
+          <HeroStat value={summary.families} label={tr('Families Covered', 'एकूण कुटुंबे')} />
+          <HeroStat value={summary.visited30d} label={tr('Visited (30d)', 'भेटी (३० दिवस)')} />
         </View>
       </View>
 
@@ -287,49 +246,55 @@ export const ChoPerformanceScreen: React.FC = () => {
         </Card>
       ) : null}
 
-      {/* ---- KPI grid ---- */}
+      {/* ---- Real-number KPI grid ---- */}
       <View style={styles.grid}>
-        <Kpi icon={Home} tone="accent" value={summary.families} label={tr('Families', 'कुटुंबे')} />
-        <Kpi icon={ClipboardCheck} tone="green" value={summary.surveys30d} label={tr('Surveys (30 days)', 'सर्वे (30 दिवस)')} />
+        <Kpi icon={CircleCheck} tone="green" value={summary.tasksDone} label={tr('Completed Tasks', 'पूर्ण कामे')} />
         <Kpi
-          icon={Route}
-          tone={summary.pendingRef > 0 ? 'amber' : 'neutral'}
-          value={summary.pendingRef}
-          label={tr('Pending referrals', 'प्रलंबित रेफरल')}
+          icon={ClipboardCheck}
+          tone={summary.tasksOpen > 0 ? 'accent' : 'neutral'}
+          value={summary.tasksOpen}
+          label={tr('Open Tasks', 'खुली कामे')}
         />
         <Kpi
           icon={CalendarClock}
           tone={summary.overdue > 0 ? 'red' : 'neutral'}
           value={summary.overdue}
-          label={tr('Overdue tasks', 'थकीत कामे')}
+          label={tr('Overdue', 'थकीत')}
+        />
+        <Kpi icon={HeartPulse} tone="red" value={summary.pregnant} label={tr('Pregnant Mothers', 'गर्भवती माता')} />
+        <Kpi icon={Baby} tone="accent" value={summary.children} label={tr('Children <= 5', 'बालके <= ५')} />
+        <Kpi
+          icon={Route}
+          tone={summary.pendingRef > 0 ? 'amber' : 'neutral'}
+          value={summary.pendingRef}
+          label={tr('Pending Referrals', 'प्रलंबित रेफरल')}
         />
       </View>
 
-      {/* ---- Visual Beneficiary Column Chart & Worker Health Bar ---- */}
+      {/* ---- Visual Beneficiary & Tasks Charts ---- */}
       <MiniColumnChart
-        title={tr('Sector Beneficiaries', 'लाभार्थी व संदर्भ')}
+        title={tr('Priority Care Counts', 'प्राधान्य लाभार्थी संख्या')}
         data={[
-          { key: 'preg', label: tr('Pregnant', 'गर्भवती'), value: summary.pregnant, tone: 'red' },
-          { key: 'child', label: tr('Children', 'मुले'), value: summary.children, tone: 'accent' },
-          { key: 'ncd', label: tr('NCD', 'एनसीडी'), value: summary.ncd, tone: 'amber' },
-          { key: 'ref', label: tr('Referrals', 'रेफरल'), value: summary.pendingRef, tone: summary.pendingRef > 0 ? 'red' : 'green' },
+          { key: 'preg', label: tr('Pregnant Mothers', 'गर्भवती'), value: summary.pregnant, tone: 'red' },
+          { key: 'child', label: tr('Children <= 5', 'बालके <= ५'), value: summary.children, tone: 'accent' },
+          { key: 'ref', label: tr('Pending Referrals', 'प्रलंबित रेफरल'), value: summary.pendingRef, tone: summary.pendingRef > 0 ? 'amber' : 'green' },
         ]}
       />
 
       {ashas.length > 0 ? (
         <StackedBarChart
-          title={tr('Team Health', 'कार्यकर्ता गट')}
-          totalLabel={`${ashas.length}`}
+          title={tr('Tasks Overview', 'कामांची स्थिती')}
+          totalLabel={`${summary.tasksDone + summary.tasksOpen}`}
           segments={[
-            { key: 'top', label: tr('Top 75+', 'उत्तम'), value: ashas.filter((w) => w.score >= 75).length, tone: 'green', onPress: () => setFilter('top') },
-            { key: 'mid', label: tr('Good', 'चांगले'), value: ashas.filter((w) => w.score >= 50 && w.score < 75).length, tone: 'accent', onPress: () => setFilter('all') },
-            { key: 'att', label: tr('Attention', 'लक्ष द्या'), value: summary.attention, tone: 'red', onPress: () => setFilter('attention') },
+            { key: 'done', label: tr('Completed Tasks', 'पूर्ण कामे'), value: summary.tasksDone, tone: 'green', onPress: () => setFilter('all') },
+            { key: 'open', label: tr('Open Tasks', 'खुली कामे'), value: summary.tasksOpen, tone: 'accent', onPress: () => setFilter('open') },
+            { key: 'over', label: tr('Overdue', 'थकीत'), value: summary.overdue, tone: 'red', onPress: () => setFilter('open') },
           ]}
         />
       ) : null}
 
-      {/* ---- Ranked workers ---- */}
-      <SectionTitle label={tr('ASHA ranking', 'आशा क्रमवारी')} count={visible.length} />
+      {/* ---- Workers list ---- */}
+      <SectionTitle label={tr('ASHA Workers', 'आशा कार्यकर्त्या')} count={visible.length} />
       <Button
         label={tr('Download report (PDF)', 'अहवाल डाउनलोड (PDF)')}
         icon={Download}
@@ -344,94 +309,76 @@ export const ChoPerformanceScreen: React.FC = () => {
       <Segmented
         options={[
           { key: 'all', label: tr('All', 'सर्व') },
-          { key: 'attention', label: `${tr('Needs attention', 'लक्ष द्या')} (${summary.attention})` },
-          { key: 'top', label: tr('Top', 'उत्तम') },
+          { key: 'active', label: `${tr('Active', 'सक्रिय')} (${summary.activeWorkers})` },
+          { key: 'open', label: `${tr('With Open Tasks', 'खुली कामे')} (${summary.withOpenTasks})` },
         ]}
         value={filter}
         onChange={setFilter}
       />
 
       {!loading && !error && visible.length === 0 ? (
-        <EmptyState icon={Users} title={tr('No ASHAs', 'कोणतीही आशा नाही')} />
+        <EmptyState icon={Users} title={tr('No ASHA workers match this filter', 'या फिल्टरसाठी कोणतीही आशा नाही')} />
       ) : null}
 
       <View style={styles.list}>
-        {visible.map((w) => {
-          const rank = ashas.indexOf(w) + 1;
-          const tone = scoreTone(w.score);
-          const p = tonePalette(tone);
-          return (
-            <Card key={w.phone} onPress={() => setSelected(w)} accessibilityLabel={`${w.name} ${w.score}`}>
-              <View style={styles.rowHead}>
-                <View style={[styles.rank, rank <= 3 && styles.rankTop]}>
-                  {rank === 1 ? (
-                    <Trophy size={16} color={color.amber} strokeWidth={2} />
-                  ) : (
-                    <Text style={[styles.rankText, rank <= 3 && styles.rankTextTop]}>{rank}</Text>
-                  )}
-                </View>
-                <View style={styles.flex}>
-                  <Text style={text.heading} numberOfLines={1}>
-                    {w.name}
-                  </Text>
-                  <View style={styles.inline}>
-                    <MapPin size={13} color={color.muted} strokeWidth={2} />
-                    <Text style={text.caption} numberOfLines={1}>
-                      {w.villageName || '—'}
-                    </Text>
-                  </View>
-                </View>
-                <View style={[styles.scoreBadge, { backgroundColor: p.bg, borderColor: p.line }]}>
-                  <Text style={[styles.scoreBadgeNum, { color: p.fg }]}>{w.score}</Text>
-                  <Text style={[styles.scoreBadgeLbl, { color: p.text }]}>{gradeLabel(w.score)}</Text>
-                </View>
-              </View>
-
-              <ProgressBar value={w.score} fill={p.fg} />
-
-              <View style={styles.miniRow}>
-                <Mini value={`${w.coverage}%`} label={tr('Coverage', 'व्याप्ती')} />
-                <Mini value={w.surveys7d} label={tr('Surveys/week', 'सर्वे/आठवडा')} />
-                <Mini value={`${w.completion}%`} label={tr('Tasks done', 'काम पूर्ण')} />
-                <Mini value={w.tasksOverdue} label={tr('Overdue', 'थकीत')} tone={w.tasksOverdue > 0 ? 'red' : undefined} />
-              </View>
-
-              <View style={styles.footRow}>
+        {visible.map((w) => (
+          <Card key={w.phone} onPress={() => setSelected(w)} accessibilityLabel={`${w.name} ${w.familiesVisited30d} ${w.familyCount}`}>
+            <View style={styles.rowHead}>
+              <IconBadge icon={Users} tone={w.isActive ? 'green' : 'neutral'} size="md" />
+              <View style={styles.flex}>
+                <Text style={text.heading} numberOfLines={1}>
+                  {w.name}
+                </Text>
                 <View style={styles.inline}>
-                  <Clock size={13} color={w.daysIdle != null && w.daysIdle <= 2 ? color.green : color.muted} strokeWidth={2} />
-                  <Text style={[text.micro, w.daysIdle != null && w.daysIdle <= 2 && { color: color.greenText }]}>
-                    {w.firstCheckIn ? `${fmtTime(w.firstCheckIn)}–${fmtTime(w.latestTimestamp)}` : idleLabel(w.daysIdle)}
+                  <MapPin size={13} color={color.muted} strokeWidth={2} />
+                  <Text style={text.caption} numberOfLines={1}>
+                    {w.villageName || '—'}
                   </Text>
                 </View>
-                <StatusPill tone={attendanceTone(w.attendanceStatus)} label={attLabel(w.attendanceStatus)} />
-                <StatusPill
-                  tone={(w.completedFlatsToday || 0) > 0 ? 'green' : 'neutral'}
-                  label={`${w.completedFlatsToday || 0}/${w.familyCount} ${tr('Flats', 'फ्लॅट')} · ${pct(w.completedFlatsToday || 0, w.familyCount)}%`}
-                />
-                {w.pendingReferralCount > 0 ? (
-                  <StatusPill tone="amber" icon={Route} label={`${w.pendingReferralCount} ${tr('Referrals', 'रेफरल')}`} />
-                ) : null}
               </View>
-              <View style={styles.dailySubRow}>
-                <Text style={text.micro}>
-                  {tr('Duration', 'फील्ड वेळ')}: {fmtDuration(w.totalFieldMinsToday)} · {tr('Drives', 'ड्राईव्ह')}:{' '}
-                  {w.completedDrivesToday || 0} · {tr('Surveys', 'आजचे सर्वे')}: {w.completedSurveysToday || 0}
+              <StatusPill tone={attendanceTone(w.attendanceStatus)} label={attLabel(w.attendanceStatus)} />
+            </View>
+
+            <View style={styles.miniRow}>
+              <Mini value={`${w.familiesVisited30d}/${w.familyCount}`} label={tr('Visited (30d)', 'भेटी (३० दिवस)')} />
+              <Mini value={w.tasksDone} label={tr('Completed', 'पूर्ण')} tone="green" />
+              <Mini value={w.tasksOpen} label={tr('Open Tasks', 'खुली कामे')} />
+              <Mini value={w.tasksOverdue} label={tr('Overdue', 'थकीत')} tone={w.tasksOverdue > 0 ? 'red' : undefined} />
+            </View>
+
+            <View style={styles.footRow}>
+              <View style={styles.inline}>
+                <Clock size={13} color={w.daysIdle != null && w.daysIdle <= 2 ? color.green : color.muted} strokeWidth={2} />
+                <Text style={[text.micro, w.daysIdle != null && w.daysIdle <= 2 && { color: color.greenText }]}>
+                  {w.firstCheckIn ? `${fmtTime(w.firstCheckIn)}–${fmtTime(w.latestTimestamp)}` : idleLabel(w.daysIdle)}
                 </Text>
               </View>
-            </Card>
-          );
-        })}
+              <StatusPill
+                tone={(w.completedFlatsToday || 0) > 0 ? 'green' : 'neutral'}
+                label={`${w.completedFlatsToday || 0}/${w.familyCount} ${tr('Flats', 'फ्लॅट')}`}
+              />
+              {w.pendingReferralCount > 0 ? (
+                <StatusPill tone="amber" icon={Route} label={`${w.pendingReferralCount} ${tr('Referrals', 'रेफरल')}`} />
+              ) : null}
+            </View>
+            <View style={styles.dailySubRow}>
+              <Text style={text.micro}>
+                {tr('Pregnant', 'गर्भवती')}: {w.pregnantCount} · {tr('Children <= 5', 'बालके <= ५')}: {w.childCount} ·{' '}
+                {tr('Duration', 'फील्ड वेळ')}: {fmtDuration(w.totalFieldMinsToday)}
+              </Text>
+            </View>
+          </Card>
+        ))}
       </View>
 
       <WorkerSheet
         worker={selected}
         onClose={() => setSelected(null)}
-        gradeLabel={gradeLabel}
         idleLabel={idleLabel}
         attLabel={attLabel}
         onAttendanceSaved={(phone, status) => {
           setWorkers((prev) => prev.map((x) => (x.phone === phone ? { ...x, attendanceStatus: status, attendanceSource: 'MANUAL' } : x)));
-          setSelected((prev) => (prev && prev.phone === phone ? { ...prev, attendanceStatus: status, attendanceSource: 'MANUAL' } : prev));
+          setSelected((prev) => (prev && prev.phone === phone ? { ...prev, attendanceStatus: status, attendanceSource: 'MANUAL', isActive: status === 'PRESENT' || status === 'OD' || (prev.daysIdle != null && prev.daysIdle <= 7) } : prev));
         }}
       />
     </Screen>
@@ -443,13 +390,12 @@ export const ChoPerformanceScreen: React.FC = () => {
 // ---------------------------------------------------------------------------------------------
 
 const WorkerSheet: React.FC<{
-  worker: Scored | null;
+  worker: WorkerSummary | null;
   onClose: () => void;
-  gradeLabel: (s: number) => string;
   idleLabel: (d: number | null) => string;
   attLabel: (st?: string) => string;
   onAttendanceSaved: (phone: string, status: 'PRESENT' | 'OD' | 'ABSENT') => void;
-}> = ({ worker, onClose, gradeLabel, idleLabel, attLabel, onAttendanceSaved }) => {
+}> = ({ worker, onClose, idleLabel, attLabel, onAttendanceSaved }) => {
   const tr = useTr();
   const [activity, setActivity] = useState<ChoWorkerActivity | null>(null);
   const [dailyVisits, setDailyVisits] = useState<ChoDailyVisitsResponse | null>(null);
@@ -518,26 +464,11 @@ const WorkerSheet: React.FC<{
   };
 
   if (!worker) return null;
-  const tone = scoreTone(worker.score);
-  const p = tonePalette(tone);
   const maxDay = Math.max(1, ...(activity?.daily || []).map((d) => d.surveys + d.tasksDone));
 
   return (
     <Sheet visible onClose={onClose} title={worker.name} closeLabel={tr('Close', 'बंद करा')}>
       <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetBody}>
-        {/* Score */}
-        <View style={[styles.detailScore, { backgroundColor: p.bg, borderColor: p.line }]}>
-          <View>
-            <Text style={[styles.detailScoreNum, { color: p.fg }]}>{worker.score}</Text>
-            <Text style={[text.label, { color: p.text }]}>{gradeLabel(worker.score)}</Text>
-          </View>
-          <View style={[styles.flex, styles.breakdown]}>
-            <Breakdown label={tr('Home coverage', 'घर व्याप्ती')} value={worker.coverage} />
-            <Breakdown label={tr('Tasks done', 'काम पूर्ण')} value={worker.completion} />
-            <Breakdown label={tr('Survey activity', 'सर्वे क्रिया')} value={worker.activity} />
-          </View>
-        </View>
-
         <View style={styles.inline}>
           <MapPin size={14} color={color.muted} strokeWidth={2} />
           <Text style={[text.caption, styles.flex]}>{worker.villageName || '—'}</Text>
@@ -545,27 +476,28 @@ const WorkerSheet: React.FC<{
           <Text style={text.caption}>{idleLabel(worker.daysIdle)}</Text>
         </View>
 
-        {/* Work numbers */}
+        {/* Real work numbers */}
         <View style={styles.grid}>
-          <Kpi icon={Home} tone="accent" value={`${worker.completedFlatsToday || 0}/${worker.familyCount}`} label={tr('Flats today', 'आजचे फ्लॅट')} />
-          <Kpi icon={Clock} tone="green" value={fmtDuration(worker.totalFieldMinsToday)} label={tr('Field duration', 'फील्ड वेळ')} />
-          <Kpi icon={ClipboardCheck} tone="green" value={worker.completedSurveysToday || 0} label={tr('Surveys today', 'आजचे सर्वे')} />
+          <Kpi icon={Home} tone="accent" value={worker.familyCount} label={tr('Families Covered', 'एकूण कुटुंबे')} />
+          <Kpi icon={ClipboardCheck} tone="green" value={worker.familiesVisited30d} label={tr('Visited (30d)', 'भेटी (३० दिवस)')} />
+          <Kpi icon={CircleCheck} tone="green" value={worker.tasksDone} label={tr('Completed Tasks', 'पूर्ण कामे')} />
           <Kpi
             icon={CalendarClock}
             tone={worker.tasksOverdue > 0 ? 'red' : 'neutral'}
-            value={`${worker.tasksOverdue}/${worker.tasksOpen}`}
-            label={tr('Overdue / open', 'थकीत / खुले')}
+            value={`${worker.tasksOpen} / ${worker.tasksOverdue}`}
+            label={tr('Open / Overdue', 'खुली / थकीत')}
           />
         </View>
 
         {/* Attendance & Manual OD Override */}
         <Card>
           <View style={styles.inline}>
-            <Text style={[text.label, styles.flex]}>{tr('Attendance / OD', 'आजची हजेरी / OD')}</Text>
+            <Text style={[text.label, styles.flex]}>{tr('Attendance / On Duty', 'आजची हजेरी / ऑन ड्युटी')}</Text>
             <StatusPill tone={attendanceTone(worker.attendanceStatus)} label={attLabel(worker.attendanceStatus)} />
           </View>
           <Text style={text.micro}>
-            {tr('First check-in', 'चेक-इन')}: {fmtTime(worker.firstCheckIn)} · {tr('Latest', 'शेवटचा')}: {fmtTime(worker.latestTimestamp)}
+            {tr('First check-in', 'चेक-इन')}: {fmtTime(worker.firstCheckIn)} · {tr('Latest', 'शेवटचा')}: {fmtTime(worker.latestTimestamp)} ·{' '}
+            {tr('Duration', 'फील्ड वेळ')}: {fmtDuration(worker.totalFieldMinsToday)}
           </Text>
           <View style={styles.attChipsWrap}>
             <Chips
@@ -573,7 +505,7 @@ const WorkerSheet: React.FC<{
               onChange={(st) => !savingAtt && handleSetAttendance(st)}
               options={[
                 { key: 'PRESENT', label: tr('Present', 'हजर'), tone: 'green' },
-                { key: 'OD', label: tr('OD', 'ऑन ड्युटी (OD)'), tone: 'accent' },
+                { key: 'OD', label: tr('On Duty', 'ऑन ड्युटी'), tone: 'accent' },
                 { key: 'ABSENT', label: tr('Absent', 'गैरहजर'), tone: 'red' },
               ]}
             />
@@ -606,9 +538,9 @@ const WorkerSheet: React.FC<{
         )}
 
         <View style={styles.benefRow}>
-          <Benef icon={HeartPulse} tone="red" value={worker.pregnantCount} label={tr('Pregnant', 'गर्भवती')} />
-          <Benef icon={Activity} tone="amber" value={worker.ncdCount} label={tr('NCD', 'एनसीडी')} />
-          <Benef icon={Route} tone={worker.pendingReferralCount > 0 ? 'amber' : 'neutral'} value={worker.pendingReferralCount} label={tr('Pending referrals', 'प्रलंबित रेफरल')} />
+          <Benef icon={HeartPulse} tone="red" value={worker.pregnantCount} label={tr('Pregnant Mothers', 'गर्भवती माता')} />
+          <Benef icon={Baby} tone="accent" value={worker.childCount} label={tr('Children <= 5', 'बालके <= ५')} />
+          <Benef icon={Route} tone={worker.pendingReferralCount > 0 ? 'amber' : 'neutral'} value={worker.pendingReferralCount} label={tr('Pending Referrals', 'प्रलंबित रेफरल')} />
         </View>
 
         {/* 14-day chart */}
@@ -672,12 +604,6 @@ const WorkerSheet: React.FC<{
 // Small pieces
 // ---------------------------------------------------------------------------------------------
 
-const ProgressBar: React.FC<{ value: number; fill: string; track?: string }> = ({ value, fill, track = color.lineSoft }) => (
-  <View style={[styles.bar, { backgroundColor: track }]}>
-    <View style={[styles.barFill, { width: `${clamp(value)}%`, backgroundColor: fill }]} />
-  </View>
-);
-
 const HeroStat: React.FC<{ value: number | string; label: string }> = ({ value, label }) => (
   <View style={styles.heroStat}>
     <Text style={styles.heroStatVal}>{value}</Text>
@@ -724,16 +650,6 @@ const Mini: React.FC<{ value: number | string; label: string; tone?: Tone }> = (
   </View>
 );
 
-const Breakdown: React.FC<{ label: string; value: number }> = ({ label, value }) => (
-  <View style={styles.breakRow}>
-    <View style={styles.breakHead}>
-      <Text style={text.micro}>{label}</Text>
-      <Text style={[text.micro, { color: color.ink }]}>{value}%</Text>
-    </View>
-    <ProgressBar value={value} fill={tonePalette(scoreTone(value)).fg} track={color.white} />
-  </View>
-);
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
@@ -741,15 +657,12 @@ const styles = StyleSheet.create({
 
   // Hero
   hero: { backgroundColor: color.accent, borderRadius: radius.card, padding: space.lg, gap: space.md },
-  heroTop: { flexDirection: 'row', alignItems: 'flex-start', flexWrap: 'wrap', gap: space.md },
-  heroKicker: { fontSize: 13, fontWeight: '700', color: color.accentLine, lineHeight: 18 },
-  heroScoreRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, marginTop: space.xs },
-  heroScore: { fontSize: 40, fontWeight: '800', color: color.white, lineHeight: 46 },
-  heroScoreMax: { fontSize: 16, fontWeight: '700', color: color.accentLine, marginBottom: 8 },
-  heroSub: { fontSize: 13, fontWeight: '600', color: color.white, lineHeight: 18 },
+  heroTop: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.md },
+  heroKicker: { fontSize: 12, fontWeight: '700', color: color.accentLine, lineHeight: 16 },
+  heroTitle: { fontSize: 20, fontWeight: '800', color: color.white, lineHeight: 26, marginTop: 2 },
   heroStats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   heroStat: { flex: 1, minWidth: 90, backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: radius.control, padding: space.sm },
-  heroStatVal: { fontSize: 18, fontWeight: '800', color: color.white, lineHeight: 24 },
+  heroStatVal: { fontSize: 20, fontWeight: '800', color: color.white, lineHeight: 26 },
   heroStatLbl: { fontSize: 11, fontWeight: '600', color: color.accentLine, lineHeight: 15 },
 
   // KPI grid
@@ -770,22 +683,6 @@ const styles = StyleSheet.create({
 
   // Worker row
   rowHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  rank: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: color.lineSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rankTop: { backgroundColor: color.amberSoft, borderWidth: 1, borderColor: color.amberLine },
-  rankText: { fontSize: 14, fontWeight: '800', color: color.muted },
-  rankTextTop: { color: color.amberText },
-  scoreBadge: { alignItems: 'center', borderRadius: radius.control, borderWidth: 1, paddingHorizontal: space.sm, paddingVertical: 4, minWidth: 64 },
-  scoreBadgeNum: { fontSize: 20, fontWeight: '800', lineHeight: 24 },
-  scoreBadgeLbl: { fontSize: 10, fontWeight: '700', lineHeight: 14 },
-  bar: { height: 6, borderRadius: 3, overflow: 'hidden', marginTop: space.md },
-  barFill: { height: '100%', borderRadius: 3 },
   miniRow: { flexDirection: 'row', marginTop: space.md },
   mini: { flex: 1, alignItems: 'center' },
   miniLbl: { fontSize: 11, fontWeight: '600', color: color.muted, lineHeight: 15 },
@@ -807,11 +704,6 @@ const styles = StyleSheet.create({
   // Sheet
   sheetScroll: { maxHeight: 620 },
   sheetBody: { gap: space.lg, paddingBottom: space.xl },
-  detailScore: { flexDirection: 'row', alignItems: 'center', gap: space.lg, borderRadius: radius.card, borderWidth: 1, padding: space.lg },
-  detailScoreNum: { fontSize: 44, fontWeight: '800', lineHeight: 50 },
-  breakdown: { gap: space.sm },
-  breakRow: { gap: 2 },
-  breakHead: { flexDirection: 'row', justifyContent: 'space-between' },
 
   chart: { flexDirection: 'row', alignItems: 'flex-end', height: 120, gap: 3 },
   chartCol: { flex: 1, alignItems: 'center', height: '100%' },

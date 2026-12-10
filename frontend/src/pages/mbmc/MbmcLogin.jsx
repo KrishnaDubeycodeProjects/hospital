@@ -5,12 +5,12 @@ import { mbmcApi, setMbmcToken } from '../../api/mbmcClient';
 import { useToast } from '../../context/ToastContext';
 
 const DEMO_ACCOUNTS = [
-  { username: 'mho_admin', label: 'Dept Admin (MHO)', role: 'DEPT_ADMIN' },
+  { username: 'mho_admin', label: 'Medical Officer of Health', role: 'DEPT_ADMIN' },
   { username: 'mo_navghar', label: 'UHC Medical Officer (Navghar)', role: 'UHC_MEDICAL_OFFICER' },
   { username: 'prog_mch', label: 'Programme Officer (MCH)', role: 'PROGRAMME_OFFICER' },
   { username: 'accounts_mbmc', label: 'Accounts Officer', role: 'ACCOUNTS_OFFICER' },
-  { username: 'auditor_mbmc', label: 'Auditor (Read-Only)', role: 'AUDITOR' },
-  { username: 'sys_admin', label: 'System Admin', role: 'SYSTEM_ADMIN' },
+  { username: 'auditor_mbmc', label: 'Viewer', role: 'AUDITOR' },
+  { username: 'sys_admin', label: 'Admin', role: 'SYSTEM_ADMIN' },
 ];
 
 export default function MbmcLogin() {
@@ -30,12 +30,12 @@ export default function MbmcLogin() {
     setError('');
     try {
       const res = await mbmcApi.login(u, p);
-      if (!res?.token) throw new Error('Authentication token missing');
+      if (!res?.token) throw new Error('Could not complete sign in');
       setMbmcToken(res.token);
       toast.success(`Signed in as ${res.user?.fullName || u}`);
       navigate(redirect, { replace: true });
     } catch (err) {
-      setError(err.message || 'Sign in failed. Verify username and password.');
+      setError(err.message || 'Sign in failed. Check your username and password.');
     } finally {
       setLoading(false);
     }
@@ -47,28 +47,28 @@ export default function MbmcLogin() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: '#F1F5F9', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: '24px 16px' }}>
-      <div style={{ width: '100%', maxWidth: '460px', backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '28px', boxShadow: '0 10px 30px rgba(15, 23, 42, 0.06)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-          <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#475569', textDecoration: 'none' }}>
-            <ArrowLeft size={15} />
+    <div style={{ minHeight: '100dvh', backgroundColor: '#F8FAFC', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: '16px' }}>
+      <div style={{ width: '100%', maxWidth: '440px', backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '22px 20px', boxShadow: '0 4px 16px rgba(15, 23, 42, 0.05)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '8px' }}>
+          <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minHeight: '44px', padding: '0 4px', fontSize: '13.5px', fontWeight: 600, color: '#475569', textDecoration: 'none' }}>
+            <ArrowLeft size={16} />
             <span>Home</span>
           </Link>
-          <span style={{ fontSize: '11px', fontWeight: 700, color: '#0F766E', backgroundColor: '#F0FDFA', border: '1px solid #99F6E4', padding: '3px 8px', borderRadius: '9999px' }}>
-            MBMC PUBLIC HEALTH
+          <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#0F766E', backgroundColor: '#F0FDFA', border: '1px solid #99F6E4', padding: '4px 10px', borderRadius: '9999px' }}>
+            MBMC Health Control
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '18px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px' }}>
           <div style={{ width: '44px', height: '44px', borderRadius: '10px', backgroundColor: '#0F766E', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             <ShieldCheck size={24} />
           </div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: '19px', fontWeight: 800, color: '#0F172A' }}>
-              MBMC ASHA Programme Admin
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
+              Officer Sign In
             </h1>
             <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: '#64748B' }}>
-              Mira-Bhayandar Municipal Corporation · Public Health Department
+              Mira-Bhayandar Municipal Corporation · Public Health
             </p>
           </div>
         </div>
@@ -82,8 +82,8 @@ export default function MbmcLogin() {
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label htmlFor="mbmc-user" style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
-              Official Username
+            <label htmlFor="mbmc-user" style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+              Username
             </label>
             <input
               id="mbmc-user"
@@ -93,12 +93,12 @@ export default function MbmcLogin() {
               placeholder="e.g. mho_admin or mo_navghar"
               required
               autoFocus
-              style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }}
+              style={{ width: '100%', minHeight: '44px', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
             />
           </div>
 
           <div>
-            <label htmlFor="mbmc-pw" style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
+            <label htmlFor="mbmc-pw" style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
               Password
             </label>
             <div style={{ position: 'relative' }}>
@@ -109,15 +109,15 @@ export default function MbmcLogin() {
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password"
                 required
-                style={{ width: '100%', padding: '10px 40px 10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }}
+                style={{ width: '100%', minHeight: '44px', padding: '10px 48px 10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
               />
               <button
                 type="button"
                 onClick={() => setShowPw((v) => !v)}
                 aria-label="Toggle password visibility"
-                style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}
+                style={{ position: 'absolute', right: '2px', top: '50%', transform: 'translateY(-50%)', minWidth: '44px', minHeight: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}
               >
-                {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                {showPw ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
           </div>
@@ -130,8 +130,9 @@ export default function MbmcLogin() {
               color: '#FFFFFF',
               border: 'none',
               borderRadius: '8px',
-              padding: '11px 16px',
-              fontSize: '14px',
+              minHeight: '48px',
+              padding: '12px 16px',
+              fontSize: '14.5px',
               fontWeight: 700,
               cursor: loading ? 'wait' : 'pointer',
               display: 'inline-flex',
@@ -140,23 +141,23 @@ export default function MbmcLogin() {
               gap: '8px',
             }}
           >
-            <Lock size={15} />
-            <span>{loading ? 'Authenticating...' : 'Sign In to MBMC Console'}</span>
+            <Lock size={16} />
+            <span>{loading ? 'Signing in...' : 'Sign In'}</span>
           </button>
         </form>
 
-        <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #E2E8F0', fontSize: '12px', color: '#64748B' }}>
-          Field CHO / ANM?{' '}
-          <Link to="/login/cho?redirect=/mbmc" style={{ color: '#0F766E', fontWeight: 700 }}>
+        <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #E2E8F0', fontSize: '13px', color: '#64748B', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <span>CHO or ANM?</span>
+          <Link to="/login/cho?redirect=/mbmc" style={{ color: '#0F766E', fontWeight: 700, minHeight: '44px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
             Sign in with OTP
           </Link>
         </div>
 
         {import.meta.env.VITE_DEMO_MODE === 'true' && (
-          <div style={{ marginTop: '16px', padding: '12px', backgroundColor: '#F8FAFC', border: '1px dashed #CBD5E1', borderRadius: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
-              <Sparkles size={13} color="#0F766E" />
-              <span>Synthetic Demo Role Quick Sign-In (Development Only)</span>
+          <div style={{ marginTop: '14px', padding: '12px', backgroundColor: '#F8FAFC', border: '1px dashed #CBD5E1', borderRadius: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+              <Sparkles size={14} color="#0F766E" />
+              <span>Quick Sign-In</span>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
               {DEMO_ACCOUNTS.map((acc) => (
@@ -168,9 +169,10 @@ export default function MbmcLogin() {
                   style={{
                     backgroundColor: '#FFFFFF',
                     border: '1px solid #CBD5E1',
-                    borderRadius: '6px',
-                    padding: '5px 8px',
-                    fontSize: '11.5px',
+                    borderRadius: '8px',
+                    minHeight: '40px',
+                    padding: '6px 10px',
+                    fontSize: '12px',
                     fontWeight: 600,
                     color: '#0F172A',
                     cursor: 'pointer',

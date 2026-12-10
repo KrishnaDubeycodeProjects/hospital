@@ -150,8 +150,11 @@ export const mbmcApi = {
   publishAssignment: (id) => post(`/api/mbmc/assignments/${id}/publish`, {}),
   cancelAssignment: (id, reason) => post(`/api/mbmc/assignments/${id}/cancel`, { reason }),
   reassignAssignment: (id, body) => post(`/api/mbmc/assignments/${id}/reassign`, body),
+  verifyAssignment: (id, reason) => post(`/api/mbmc/assignments/${id}/verify`, reason ? { reason } : {}),
+  confirmAllAssignments: (body = {}) => post('/api/mbmc/assignments/confirm-all', body),
   listVisits: (params) => get('/api/mbmc/visits', params),
   reviewVisit: (id, decision, reason) => post(`/api/mbmc/visits/${id}/review`, { decision, reason }),
+  confirmAllVisits: (body = {}) => post('/api/mbmc/visits/confirm-all', body),
 
   // Programmes
   mchWorkspace: (facilityId) => get('/api/mbmc/programmes/mch', facilityId ? { facilityId } : undefined),
@@ -172,6 +175,8 @@ export const mbmcApi = {
   listClaims: (params) => get('/api/mbmc/incentives/claims', params),
   claimDetail: (id) => get(`/api/mbmc/incentives/claims/${id}`),
   calculateClaim: (body) => post('/api/mbmc/incentives/claims/calculate', body),
+  calculateAllClaims: (body = {}) => post('/api/mbmc/incentives/claims/calculate-all', body),
+  approveAllClaims: (body = {}) => post('/api/mbmc/incentives/claims/approve-all', body),
   transitionClaim: (id, status, reason, paidReference) =>
     post(`/api/mbmc/incentives/claims/${id}/transition`, { status, reason, paidReference }),
   inventoryOverview: (facilityId) => get('/api/mbmc/inventory', facilityId ? { facilityId } : undefined),
@@ -187,6 +192,8 @@ export const mbmcApi = {
 
   // Reports, Audit & Settings
   report: (reportKey, facilityId) => get(`/api/mbmc/reports/${reportKey}`, facilityId ? { facilityId } : undefined),
+  masterSummaryReport: (facilityId) => get('/api/mbmc/reports/master-summary', facilityId ? { facilityId } : undefined),
+  reportDrilldown: (params) => get('/api/mbmc/reports/drilldown', params),
   exportReport: (reportKey, facilityId) => post(`/api/mbmc/reports/${reportKey}/export`, {}, facilityId ? { facilityId } : undefined),
   auditLogs: (params) => get('/api/mbmc/audit', params),
   settings: () => get('/api/mbmc/settings'),

@@ -77,11 +77,92 @@ export function fmtDateTime(val, locale = 'en-IN') {
 
 export function statusTone(status) {
   const s = String(status || '').toUpperCase();
-  if (['ACTIVE', 'VERIFIED', 'COMPLETED', 'PAID', 'MO_APPROVED', 'ACCOUNTS_APPROVED', 'PRESENT', 'CAPTURED', 'NEGATIVE', 'OK'].includes(s)) return 'green';
-  if (['ASSIGNED', 'ACCEPTED', 'IN_PROGRESS', 'EXPORTED', 'PLANNED', 'SYNCED_FROM_MOBILE', 'SOURCE_REDUCED'].includes(s)) return 'blue';
-  if (['PENDING_VERIFICATION', 'DRAFT', 'DUE', 'DUE_SOON', 'ROUTINE', 'RETURNED', 'ON_LEAVE', 'TRAINING', 'DEFERRED', 'HOUSE LOCKED', 'FOLLOW-UP NEEDED', 'DEMO_RATE'].includes(s)) return 'amber';
+  if (['ACTIVE', 'VERIFIED', 'LOCATION_VERIFIED', 'GPS_CONFIRMED', 'COMPLETED', 'PAID', 'MO_APPROVED', 'ACCOUNTS_APPROVED', 'PRESENT', 'ON_DUTY', 'CAPTURED', 'NEGATIVE', 'OK', 'CLEANED', 'CONFIRMED'].includes(s)) return 'green';
+  if (['ASSIGNED', 'ACCEPTED', 'IN_PROGRESS', 'EXPORTED', 'PLANNED', 'SYNCED_FROM_MOBILE', 'SOURCE_REDUCED', 'FROM PHONE'].includes(s)) return 'blue';
+  if (['PENDING_VERIFICATION', 'WAITING REVIEW', 'DRAFT', 'DUE', 'DUE_SOON', 'ROUTINE', 'RETURNED', 'ON_LEAVE', 'TRAINING', 'DEFERRED', 'HOUSE LOCKED', 'FOLLOW-UP NEEDED', 'DEMO_RATE', 'MEDIUM'].includes(s)) return 'amber';
   if (['OVERDUE', 'MISSED', 'REJECTED', 'INACTIVE', 'CANCELLED', 'HIGH', 'URGENT', 'HIGH_RISK', 'BREEDING_DETECTED', 'ESCALATED', 'ABSENT', 'LOW_STOCK'].includes(s)) return 'red';
   return 'slate';
+}
+
+const HUMAN_STATUS_MAP = {
+  ACTIVE: 'Active',
+  PRESENT: 'Present',
+  ON_DUTY: 'On Duty',
+  ON_LEAVE: 'On Leave',
+  OFF_DUTY: 'Off Duty',
+  INACTIVE: 'Inactive',
+  TRAINING: 'Training',
+  ABSENT: 'Absent',
+  PENDING_VERIFICATION: 'Waiting Review',
+  VERIFIED: 'Confirmed',
+  LOCATION_VERIFIED: 'Location Verified',
+  GPS_CONFIRMED: 'Location Verified',
+  RETURNED: 'Sent Back',
+  REJECTED: 'Rejected',
+  ESCALATED: 'Escalated',
+  ASSIGNED: 'Assigned',
+  ACCEPTED: 'Accepted',
+  IN_PROGRESS: 'In Progress',
+  COMPLETED: 'Completed',
+  CANCELLED: 'Cancelled',
+  OVERDUE: 'Overdue',
+  DUE: 'Due',
+  DUE_SOON: 'Due Soon',
+  ROUTINE: 'Routine',
+  URGENT: 'Urgent',
+  HIGH: 'High',
+  MEDIUM: 'Medium',
+  LOW: 'Low',
+  HIGH_RISK: 'High Risk',
+  DRAFT: 'Draft',
+  MO_APPROVED: 'MO Approved',
+  ACCOUNTS_APPROVED: 'Accounts Approved',
+  PAID: 'Paid',
+  EXPORTED: 'Exported',
+  PLANNED: 'Planned',
+  SYNCED_FROM_MOBILE: 'From Phone',
+  SERVER_RECORDED: 'Web Entry',
+  BREEDING_DETECTED: 'Mosquitoes Found',
+  SOURCE_REDUCED: 'Cleaned',
+  NEGATIVE: 'Clear',
+  LOW_STOCK: 'Low Stock',
+  MATERNAL_HRP: 'High-Risk Mother',
+  OVERDUE_ASSIGNMENT: 'Overdue Work',
+  VERIFICATION: 'Pending Review',
+  INVENTORY_LOW_STOCK: 'Low Supplies',
+  HOUSEHOLD_SURVEY: 'Family Survey',
+  ANC_FOLLOWUP: 'Pregnancy Care',
+  IMMUNIZATION_DUE: 'Child Vaccination',
+  NCD_SCREENING: 'BP & Sugar Check',
+  TB_REFERRAL_FOLLOWUP: 'TB Follow-up',
+  VECTOR_CONTROL: 'Mosquito Check',
+  OUTREACH_MOBILIZATION: 'Camp / Meeting',
+  GENERAL_VISIT: 'Home Visit',
+  UHC: 'Health Centre',
+  UPHC: 'Urban Health Centre',
+  SC: 'Sub-Centre',
+  MCH: 'Maternal & Child',
+};
+
+/**
+ * Converts backend enum / ALL_CAPS_SNAKE codes into plain, officer-friendly labels.
+ */
+export function humanStatusLabel(status) {
+  if (status === 0) return '0';
+  if (status == null || status === '') return '—';
+  const raw = String(status).trim();
+  if (!raw) return '—';
+  if (/^\d+$/.test(raw)) return raw;
+  const upper = raw.toUpperCase();
+  if (HUMAN_STATUS_MAP[upper]) return HUMAN_STATUS_MAP[upper];
+  // Convert SNAKE_CASE or ALL_CAPS codes into clean Title Case; leave mixed-case phrases intact.
+  if (raw.includes('_') || (raw === upper && /[A-Z]/.test(raw))) {
+    return raw
+      .replace(/_/g, ' ')
+      .toLowerCase()
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  return raw;
 }
 
 export function sortRows(rows, sortKey, sortDir = 'asc') {

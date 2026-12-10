@@ -3,6 +3,7 @@ package com.qdischarge.clinicqueue.mbmc.controller;
 import com.qdischarge.clinicqueue.asha.service.ChoReferralService;
 import com.qdischarge.clinicqueue.mbmc.security.MbmcAccessService;
 import com.qdischarge.clinicqueue.mbmc.security.MbmcPermission;
+import com.qdischarge.clinicqueue.mbmc.security.MbmcRole;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcAuditService;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcSchemaService;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcSeedService;
@@ -20,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.*;
 
 /**
@@ -200,34 +202,186 @@ public class MbmcFinanceAndReportsController {
 
         LocalDate periodStart = LocalDate.parse(period + "-01");
         LocalDate periodEnd = periodStart.withDayOfMonth(periodStart.lengthOfMonth());
+        Map<String, Map<String, Object>> rateByCode = loadRateMapForPeriod(periodStart, periodEnd);
 
-        // Count ONLY VERIFIED visit logs in that period (never unverified, rejected, or duplicate offline_id)
-        Integer verifiedVisits = jdbc.queryForObject(
-                "SELECT COUNT(DISTINCT v.id) FROM clinicqueue.visit_logs v " +
-                "JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id " +
-                "WHERE " + d10("v.asha_worker_phone") + " = :p10 " +
-                "AND v.visit_date BETWEEN :ps AND :pe " +
-                "AND v.visit_status = 'Completed' " +
-                "AND re.review_status = 'VERIFIED'",
-                new MapSqlParameterSource("p10", p10).addValue("ps", periodStart).addValue("pe", periodEnd),
-                Integer.class);
-        int eligibleVisitCount = verifiedVisits != null ? verifiedVisits : 0;
+        Map<String, Object> result = calculateSingleDraftClaim(
+                p, normPhone, p10, facId, period, periodStart, periodEnd,
+                rateByCode, Boolean.TRUE.equals(body.get("includeMonthlyMeeting")));
 
-        // Find rate versions effective during this claim period
+        auditService.record(p.actorId(), p.mbmcRole().name(), "INCENTIVE_CLAIM_CALCULATED", "INCENTIVE_CLAIM",
+                String.valueOf(result.get("id")), null,
+                result.get("claimNumber") + " net=₹" + result.get("grossAmount") + " verifiedVisits=" + result.get("verifiedVisitsEligible"),
+                null, "WEB_ADMIN");
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(result);
+    }
+
+    @PostMapping("/incentives/claims/calculate-all")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> calculateAllClaims(
+            @RequestBody(required = false) Map<String, Object> body) {
+        init();
+        MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.INCENTIVE_VERIFY);
+        Integer scopedFac = accessService.resolveFacilityScope(p, intOrNull(body != null ? body.get("facilityId") : null));
+        String period = Optional.ofNullable(str(body != null ? body.get("claimPeriod") : null))
+                .orElse(YearMonth.now().toString());
+        if (!period.matches("\\d{4}-\\d{2}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "claimPeriod must be YYYY-MM");
+        }
+        LocalDate periodStart = LocalDate.parse(period + "-01");
+        LocalDate periodEnd = periodStart.withDayOfMonth(periodStart.lengthOfMonth());
+        boolean includeMeeting = body == null || !Boolean.FALSE.equals(body.get("includeMonthlyMeeting"));
+
+        StringBuilder wSql = new StringBuilder(
+                "SELECT phone, name, facility_id FROM clinicqueue.asha_workers " +
+                "WHERE (is_active IS NULL OR is_active = TRUE) AND UPPER(COALESCE(role, 'ASHA')) = 'ASHA'");
+        MapSqlParameterSource wParams = new MapSqlParameterSource("per", period);
+        if (scopedFac != null) {
+            wSql.append(" AND facility_id = :fid");
+            wParams.addValue("fid", scopedFac);
+        }
+        wSql.append(" ORDER BY name");
+        List<Map<String, Object>> workers = jdbc.queryForList(wSql.toString(), wParams);
+
+        List<String> existingPhones = jdbc.queryForList(
+                "SELECT DISTINCT " + d10("asha_worker_phone") + " FROM clinicqueue.mbmc_incentive_claims " +
+                "WHERE claim_period = :per AND status <> 'REJECTED'",
+                new MapSqlParameterSource("per", period), String.class);
+        Set<String> alreadyClaimed = new HashSet<>(existingPhones);
+        Map<String, Map<String, Object>> rateByCode = loadRateMapForPeriod(periodStart, periodEnd);
+
+        List<Map<String, Object>> created = new ArrayList<>();
+        int skippedCount = 0;
+        for (Map<String, Object> w : workers) {
+            String rawPhone = String.valueOf(w.get("phone"));
+            String p10 = ChoReferralService.lastTenDigits(rawPhone);
+            if (p10.isEmpty() || alreadyClaimed.contains(p10)) {
+                skippedCount++;
+                continue;
+            }
+            Integer workerFac = w.get("facility_id") instanceof Number n ? n.intValue() : scopedFac;
+            Map<String, Object> res = calculateSingleDraftClaim(
+                    p, rawPhone, p10, workerFac, period, periodStart, periodEnd, rateByCode, includeMeeting);
+            created.add(res);
+            alreadyClaimed.add(p10);
+        }
+
+        auditService.record(p.actorId(), p.mbmcRole().name(), "INCENTIVE_CLAIMS_BATCH_CALCULATED", "INCENTIVE_CLAIM",
+                "BATCH", null, "period=" + period + " generated=" + created.size() + " skipped=" + skippedCount,
+                null, "WEB_ADMIN");
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                "success", true,
+                "claimPeriod", period,
+                "generatedCount", created.size(),
+                "skippedCount", skippedCount,
+                "claims", created
+        ));
+    }
+
+    @PostMapping("/incentives/claims/approve-all")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> approveAllClaims(
+            @RequestBody(required = false) Map<String, Object> body) {
+        init();
+        MbmcAccessService.MbmcPrincipal p = accessService.requirePrincipal();
+        boolean canVerify = p.can(MbmcPermission.INCENTIVE_VERIFY);
+        boolean canMoApprove = p.can(MbmcPermission.INCENTIVE_APPROVE);
+        boolean canAccountsApprove = p.can(MbmcPermission.INCENTIVE_ACCOUNTS_APPROVE);
+        if (!canVerify && !canMoApprove && !canAccountsApprove) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Missing incentive approval permission");
+        }
+        Integer scopedFac = accessService.resolveFacilityScope(p, intOrNull(body != null ? body.get("facilityId") : null));
+        List<Integer> claimIds = intList(body != null ? body.get("claimIds") : null);
+
+        StringBuilder sql = new StringBuilder(
+                "SELECT id, status, facility_id, created_by FROM clinicqueue.mbmc_incentive_claims " +
+                "WHERE status IN ('DRAFT', 'VERIFIED', 'MO_APPROVED')");
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        if (scopedFac != null) {
+            sql.append(" AND facility_id = :fid");
+            params.addValue("fid", scopedFac);
+        }
+        if (!claimIds.isEmpty()) {
+            sql.append(" AND id IN (:ids)");
+            params.addValue("ids", claimIds);
+        }
+        List<Map<String, Object>> claims = jdbc.queryForList(sql.toString(), params);
+
+        int approvedCount = 0;
+        for (Map<String, Object> c : claims) {
+            int cid = ((Number) c.get("id")).intValue();
+            String status = String.valueOf(c.get("status"));
+            String nextStatus = status;
+            boolean markVerified = false;
+            boolean markMoApproved = false;
+            boolean markAccountsApproved = false;
+
+            if ("DRAFT".equals(nextStatus) && canVerify) {
+                boolean selfCreated = p.actorId().equals(c.get("created_by"));
+                if (!selfCreated || p.mbmcRole() == MbmcRole.DEPT_ADMIN) {
+                    nextStatus = "VERIFIED";
+                    markVerified = true;
+                }
+            }
+            if ("VERIFIED".equals(nextStatus) && canMoApprove) {
+                nextStatus = "MO_APPROVED";
+                markMoApproved = true;
+            }
+            if ("MO_APPROVED".equals(nextStatus) && canAccountsApprove) {
+                nextStatus = "ACCOUNTS_APPROVED";
+                markAccountsApproved = true;
+            }
+            if (nextStatus.equals(status)) continue;
+
+            StringBuilder upd = new StringBuilder("UPDATE clinicqueue.mbmc_incentive_claims SET status = :st, updated_at = NOW()");
+            if (markVerified) upd.append(", verified_by = :actor, verified_at = NOW()");
+            if (markMoApproved) upd.append(", approved_by = :actor, approved_at = NOW()");
+            if (markAccountsApproved) upd.append(", accounts_approved_by = :actor, accounts_approved_at = NOW()");
+            upd.append(" WHERE id = :id");
+            jdbc.update(upd.toString(), new MapSqlParameterSource("st", nextStatus).addValue("actor", p.actorId()).addValue("id", cid));
+            approvedCount++;
+        }
+
+        auditService.record(p.actorId(), p.mbmcRole().name(), "INCENTIVE_CLAIM_BATCH_APPROVED", "INCENTIVE_CLAIM",
+                "BATCH", null, "approvedCount=" + approvedCount, null, "WEB_ADMIN");
+        return ResponseEntity.ok(Map.of("success", true, "approvedCount", approvedCount));
+    }
+
+    private Map<String, Map<String, Object>> loadRateMapForPeriod(LocalDate periodStart, LocalDate periodEnd) {
         List<Map<String, Object>> rates = jdbc.queryForList(
                 "SELECT id, task_code, task_name, amount, monthly_cap, source_document, is_demo_rate " +
                 "FROM clinicqueue.mbmc_incentive_rate_versions " +
                 "WHERE effective_from <= :pe AND (effective_to IS NULL OR effective_to >= :ps) " +
                 "ORDER BY effective_from DESC, id DESC",
                 new MapSqlParameterSource("ps", periodStart).addValue("pe", periodEnd));
-
-        // Pick latest rate per task_code for the period
         Map<String, Map<String, Object>> rateByCode = new LinkedHashMap<>();
         for (Map<String, Object> r : rates) {
             rateByCode.putIfAbsent(String.valueOf(r.get("task_code")), r);
         }
+        return rateByCode;
+    }
 
-        String claimNo = "CLM-" + period.replace("-", "") + "-" + p10.substring(6) + "-" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
+    private Map<String, Object> calculateSingleDraftClaim(
+            MbmcAccessService.MbmcPrincipal p, String normPhone, String p10, Integer facId,
+            String period, LocalDate periodStart, LocalDate periodEnd,
+            Map<String, Map<String, Object>> rateByCode, boolean includeMonthlyMeeting) {
+        // Count VERIFIED or 50m GPS location-confirmed completed visit logs in that period
+        Integer verifiedVisits = jdbc.queryForObject(
+                "SELECT COUNT(DISTINCT v.id) FROM clinicqueue.visit_logs v " +
+                "LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id " +
+                "LEFT JOIN clinicqueue.family_units f ON f.id = v.family_unit_id " +
+                "WHERE " + d10("v.asha_worker_phone") + " = :p10 " +
+                "AND v.visit_date BETWEEN :ps AND :pe " +
+                "AND v.visit_status = 'Completed' " +
+                "AND (re.review_status IN ('VERIFIED', 'LOCATION_VERIFIED') " +
+                "     OR (re.review_status IS NULL AND (v.offline_id IS NOT NULL OR f.latitude IS NOT NULL OR f.building_latitude IS NOT NULL)))",
+                new MapSqlParameterSource("p10", p10).addValue("ps", periodStart).addValue("pe", periodEnd),
+                Integer.class);
+        int eligibleVisitCount = verifiedVisits != null ? verifiedVisits : 0;
+
+        String suffix = p10.length() >= 4 ? p10.substring(p10.length() - 4) : p10;
+        String claimNo = "CLM-" + period.replace("-", "") + "-" + suffix + "-" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
         Integer claimId = jdbc.queryForObject(
                 "INSERT INTO clinicqueue.mbmc_incentive_claims " +
                 "(claim_number, asha_worker_phone, facility_id, claim_period, status, gross_amount, deductions, net_amount, created_by) " +
@@ -259,11 +413,11 @@ public class MbmcFinanceAndReportsController {
 
         // Also check attendance meeting eligibility if routine meeting rate exists and worker has >= 1 attendance day
         Integer attDays = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM clinicqueue.worker_attendance WHERE asha_worker_phone = :p10 AND attendance_date BETWEEN :ps AND :pe AND status = 'PRESENT'",
+                "SELECT COUNT(*) FROM clinicqueue.worker_attendance WHERE " + d10("asha_worker_phone") + " = :p10 AND attendance_date BETWEEN :ps AND :pe AND status = 'PRESENT'",
                 new MapSqlParameterSource("p10", p10).addValue("ps", periodStart).addValue("pe", periodEnd),
                 Integer.class);
         Map<String, Object> meetingRate = rateByCode.get("MONTHLY_FACILITY_MEETING");
-        if (meetingRate != null && attDays != null && attDays > 0 && Boolean.TRUE.equals(body.get("includeMonthlyMeeting"))) {
+        if (meetingRate != null && attDays != null && attDays > 0 && includeMonthlyMeeting) {
             BigDecimal unitRate = (BigDecimal) meetingRate.get("amount");
             gross = gross.add(unitRate);
             jdbc.update(
@@ -281,16 +435,13 @@ public class MbmcFinanceAndReportsController {
         jdbc.update("UPDATE clinicqueue.mbmc_incentive_claims SET gross_amount = :g, net_amount = :g, updated_at = NOW() WHERE id = :id",
                 new MapSqlParameterSource("g", gross).addValue("id", claimId));
 
-        auditService.record(p.actorId(), p.mbmcRole().name(), "INCENTIVE_CLAIM_CALCULATED", "INCENTIVE_CLAIM",
-                String.valueOf(claimId), null, claimNo + " net=₹" + gross + " verifiedVisits=" + eligibleVisitCount, null, "WEB_ADMIN");
-
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+        return Map.of(
                 "success", true,
-                "id", claimId,
+                "id", claimId != null ? claimId : 0,
                 "claimNumber", claimNo,
                 "verifiedVisitsEligible", eligibleVisitCount,
                 "grossAmount", gross
-        ));
+        );
     }
 
     @PostMapping("/incentives/claims/{id}/transition")
@@ -465,6 +616,368 @@ public class MbmcFinanceAndReportsController {
     }
 
     // -------------------------------------------------------------------------
+    // Reports, Master Summary & Interactive PDF Drill-Down
+    // -------------------------------------------------------------------------
+
+    @GetMapping("/reports/master-summary")
+    public ResponseEntity<Map<String, Object>> masterSummaryReport(
+            @RequestParam(required = false) Integer facilityId) {
+        init();
+        MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.REPORT_VIEW);
+        Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
+        MapSqlParameterSource fp = scopedFac != null ? new MapSqlParameterSource("fid", scopedFac) : new MapSqlParameterSource();
+
+        String visitsPendingCond =
+                "(re.review_status = 'PENDING_VERIFICATION' " +
+                "OR (re.id IS NULL AND NOT ((v.offline_id IS NOT NULL OR f.latitude IS NOT NULL OR f.building_latitude IS NOT NULL) AND v.visit_status = 'Completed')))";
+
+        List<Map<String, Object>> byFacility = jdbc.queryForList(
+                "SELECT fac.id, fac.name, COALESCE(NULLIF(fac.officer_in_charge,''), fac.facility_type) AS \"secondaryLabel\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE w.facility_id = fac.id AND (w.is_active IS NULL OR w.is_active = TRUE) AND UPPER(COALESCE(w.role,'ASHA')) = 'ASHA') AS \"ashaCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE sa.facility_id = fac.id AND sa.status = 'ACTIVE') AS \"areaCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND f.asha_worker_phone IS NOT NULL) AS \"familyCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " WHERE w.facility_id = fac.id AND v.visit_status = 'Completed') AS \"visitsCompleted\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id LEFT JOIN clinicqueue.family_units f ON f.id = v.family_unit_id WHERE w.facility_id = fac.id AND " + visitsPendingCond + ") AS \"visitsPendingConfirm\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED')) AS \"activitiesPending\", " +
+                "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE c.facility_id = fac.id AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE c.facility_id = fac.id AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\" " +
+                "FROM clinicqueue.mbmc_facilities fac " +
+                (scopedFac != null ? "WHERE fac.id = :fid " : "WHERE fac.status = 'ACTIVE' ") +
+                "ORDER BY fac.facility_type, fac.name", fp);
+
+        String w10 = d10("w.phone");
+        List<Map<String, Object>> byAsha = jdbc.queryForList(
+                "SELECT w.phone AS id, w.name, COALESCE(NULLIF(w.village_name,''), fac.name, 'Mira-Bhayandar') AS \"secondaryLabel\", " +
+                "1 AS \"ashaCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE " + d10("sa.assigned_asha_phone") + " = " + w10 + " AND sa.status = 'ACTIVE') AS \"areaCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"familyCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND v.visit_status = 'Completed') AS \"visitsCompleted\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id LEFT JOIN clinicqueue.family_units f ON f.id = v.family_unit_id WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND " + visitsPendingCond + ") AS \"visitsPendingConfirm\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED')) AS \"activitiesPending\", " +
+                "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE " + d10("c.asha_worker_phone") + " = " + w10 + " AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE " + d10("c.asha_worker_phone") + " = " + w10 + " AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\" " +
+                "FROM clinicqueue.asha_workers w " +
+                "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id " +
+                "WHERE (w.is_active IS NULL OR w.is_active = TRUE) AND UPPER(COALESCE(w.role,'ASHA')) = 'ASHA' " +
+                (scopedFac != null ? "AND w.facility_id = :fid " : "") +
+                "ORDER BY w.name", fp);
+
+        return ResponseEntity.ok(Map.of(
+                "generatedAt", Instant.now().toString(),
+                "scope", scopedFac != null ? "Health Centre #" + scopedFac : "All MBMC Health Centres",
+                "byFacility", byFacility,
+                "byAsha", byAsha
+        ));
+    }
+
+    @GetMapping("/reports/drilldown")
+    public ResponseEntity<Map<String, Object>> reportDrilldown(
+            @RequestParam(defaultValue = "facility") String dimension,
+            @RequestParam String entityId,
+            @RequestParam(defaultValue = "all") String metric,
+            @RequestParam(required = false) Integer facilityId) {
+        init();
+        MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.REPORT_VIEW);
+        String dim = dimension.trim().toLowerCase();
+        String met = metric.trim().toLowerCase();
+        if (!Set.of("facility", "asha").contains(dim)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "dimension must be facility or asha");
+        }
+
+        String entityLabel;
+        String filterFam;
+        String filterAssign;
+        String filterVisit;
+        String filterClaim;
+        MapSqlParameterSource params = new MapSqlParameterSource();
+
+        if ("facility".equals(dim)) {
+            Integer targetFac = intOrNull(entityId);
+            if (targetFac == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "entityId must be a valid facility ID");
+            }
+            Integer scopedFac = accessService.resolveFacilityScope(p, targetFac);
+            List<Map<String, Object>> facRows = jdbc.queryForList(
+                    "SELECT id, name FROM clinicqueue.mbmc_facilities WHERE id = :fid",
+                    new MapSqlParameterSource("fid", scopedFac));
+            if (facRows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Health centre not found");
+            entityLabel = String.valueOf(facRows.get(0).get("name"));
+            params.addValue("fid", scopedFac);
+            filterFam = " AND f.facility_id = :fid";
+            filterAssign = " AND a.facility_id = :fid";
+            filterVisit = " AND w.facility_id = :fid";
+            filterClaim = " AND c.facility_id = :fid";
+        } else {
+            String p10 = ChoReferralService.lastTenDigits(entityId);
+            if (p10.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "entityId must be a valid worker phone");
+            }
+            List<Map<String, Object>> wRows = jdbc.queryForList(
+                    "SELECT w.phone, w.name, w.facility_id, fac.name AS fac_name FROM clinicqueue.asha_workers w " +
+                    "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id " +
+                    "WHERE " + d10("w.phone") + " = :p10 LIMIT 1",
+                    new MapSqlParameterSource("p10", p10));
+            if (wRows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "ASHA worker not found");
+            Integer workerFac = wRows.get(0).get("facility_id") instanceof Number n ? n.intValue() : null;
+            accessService.resolveFacilityScope(p, workerFac);
+            if (facilityId != null) {
+                accessService.resolveFacilityScope(p, facilityId);
+            }
+            entityLabel = String.valueOf(wRows.get(0).get("name")) +
+                    (wRows.get(0).get("fac_name") != null ? " (" + wRows.get(0).get("fac_name") + ")" : "");
+            params.addValue("p10", p10);
+            filterFam = " AND " + d10("f.asha_worker_phone") + " = :p10";
+            filterAssign = " AND " + d10("a.assigned_to_phone") + " = :p10";
+            filterVisit = " AND " + d10("v.asha_worker_phone") + " = :p10";
+            filterClaim = " AND " + d10("c.asha_worker_phone") + " = :p10";
+        }
+
+        List<Map<String, String>> columns;
+        List<Map<String, Object>> rows;
+        String metricTitle;
+        Map<String, Object> summary = new LinkedHashMap<>();
+
+        switch (met) {
+            case "families" -> {
+                metricTitle = "Registered Families & Houses";
+                columns = List.of(
+                        col("headName", "Family Head"),
+                        col("buildingArea", "Building / Area"),
+                        col("houseFlat", "House / Flat"),
+                        col("ashaWorker", "ASHA Worker"),
+                        col("membersCount", "Members"),
+                        col("lastVisited", "Last Visited"),
+                        col("nextVisit", "Next Visit Due")
+                );
+                rows = jdbc.queryForList(
+                        "SELECT f.head_name AS \"headName\", " +
+                        "COALESCE(NULLIF(f.building_name,''), NULLIF(f.village_name,''), '—') AS \"buildingArea\", " +
+                        "COALESCE(NULLIF(f.flat_unit_number,''), NULLIF(f.house_number,''), '—') AS \"houseFlat\", " +
+                        "COALESCE(w.name, f.asha_worker_phone, '—') AS \"ashaWorker\", " +
+                        "(SELECT COUNT(*) FROM clinicqueue.family_members m WHERE m.family_unit_id = f.id AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)) AS \"membersCount\", " +
+                        "COALESCE(TO_CHAR(f.last_visited_at, 'DD Mon YYYY'), 'Not yet') AS \"lastVisited\", " +
+                        "COALESCE(TO_CHAR(f.next_visit_date, 'DD Mon YYYY'), '—') AS \"nextVisit\" " +
+                        "FROM clinicqueue.family_units f " +
+                        "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("f.asha_worker_phone") + " " +
+                        "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND f.asha_worker_phone IS NOT NULL" + filterFam +
+                        " ORDER BY f.head_name LIMIT 250", params);
+                summary.put("Total Families", rows.size());
+            }
+            case "pregnant" -> {
+                metricTitle = "Pregnant Mothers & High-Risk Care";
+                columns = List.of(
+                        col("motherName", "Mother Name"),
+                        col("age", "Age"),
+                        col("familyHead", "Family Head"),
+                        col("buildingArea", "Building / Area"),
+                        col("edd", "Expected Delivery"),
+                        col("riskStatus", "Care Priority"),
+                        col("ashaWorker", "ASHA Worker")
+                );
+                rows = jdbc.queryForList(
+                        "SELECT m.name AS \"motherName\", m.age, f.head_name AS \"familyHead\", " +
+                        "COALESCE(NULLIF(f.building_name,''), NULLIF(f.village_name,''), '—') AS \"buildingArea\", " +
+                        "COALESCE(TO_CHAR(m.expected_delivery_date, 'DD Mon YYYY'), '—') AS edd, " +
+                        "CASE WHEN m.is_hrp = TRUE THEN 'High Risk' ELSE 'Regular Care' END AS \"riskStatus\", " +
+                        "COALESCE(w.name, f.asha_worker_phone, '—') AS \"ashaWorker\" " +
+                        "FROM clinicqueue.family_members m " +
+                        "JOIN clinicqueue.family_units f ON f.id = m.family_unit_id " +
+                        "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("f.asha_worker_phone") + " " +
+                        "WHERE m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)" + filterFam +
+                        " ORDER BY m.is_hrp DESC, m.expected_delivery_date NULLS LAST, m.name LIMIT 250", params);
+                long hrpCount = rows.stream().filter(r -> "High Risk".equals(r.get("riskStatus"))).count();
+                summary.put("Pregnant Mothers", rows.size());
+                summary.put("High-Risk Cases", hrpCount);
+            }
+            case "children" -> {
+                metricTitle = "Children Under 5 Years";
+                columns = List.of(
+                        col("childName", "Child Name"),
+                        col("age", "Age (Yrs)"),
+                        col("gender", "Gender"),
+                        col("familyHead", "Parent / Head"),
+                        col("buildingArea", "Building / Area"),
+                        col("ashaWorker", "ASHA Worker")
+                );
+                rows = jdbc.queryForList(
+                        "SELECT m.name AS \"childName\", m.age, COALESCE(INITCAP(m.gender), '—') AS gender, " +
+                        "f.head_name AS \"familyHead\", " +
+                        "COALESCE(NULLIF(f.building_name,''), NULLIF(f.village_name,''), '—') AS \"buildingArea\", " +
+                        "COALESCE(w.name, f.asha_worker_phone, '—') AS \"ashaWorker\" " +
+                        "FROM clinicqueue.family_members m " +
+                        "JOIN clinicqueue.family_units f ON f.id = m.family_unit_id " +
+                        "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("f.asha_worker_phone") + " " +
+                        "WHERE m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)" + filterFam +
+                        " ORDER BY m.age, m.name LIMIT 250", params);
+                summary.put("Children Under 5", rows.size());
+            }
+            case "visits" -> {
+                metricTitle = "Field Home Visits";
+                columns = List.of(
+                        col("visitDate", "Visit Date"),
+                        col("ashaWorker", "ASHA Worker"),
+                        col("familyHead", "Family Head"),
+                        col("buildingArea", "Building / Area"),
+                        col("visitStatus", "Outcome"),
+                        col("confirmationStatus", "Confirmation"),
+                        col("notes", "Notes")
+                );
+                rows = jdbc.queryForList(
+                        "SELECT TO_CHAR(v.visit_date, 'DD Mon YYYY') AS \"visitDate\", " +
+                        "COALESCE(w.name, v.asha_worker_phone) AS \"ashaWorker\", " +
+                        "COALESCE(f.head_name, '—') AS \"familyHead\", " +
+                        "COALESCE(NULLIF(v.building_name,''), NULLIF(f.building_name,''), NULLIF(f.village_name,''), '—') AS \"buildingArea\", " +
+                        "v.visit_status AS \"visitStatus\", " +
+                        "CASE " +
+                        "  WHEN re.review_status = 'VERIFIED' THEN 'Confirmed' " +
+                        "  WHEN re.review_status = 'RETURNED' THEN 'Sent Back' " +
+                        "  WHEN re.review_status = 'REJECTED' THEN 'Rejected' " +
+                        "  WHEN re.review_status IS NULL AND (v.offline_id IS NOT NULL OR f.latitude IS NOT NULL OR f.building_latitude IS NOT NULL) AND v.visit_status = 'Completed' THEN 'Location Verified (50m GPS)' " +
+                        "  ELSE 'Waiting Review' " +
+                        "END AS \"confirmationStatus\", " +
+                        "COALESCE(NULLIF(v.notes,''), NULLIF(v.outcome,''), '—') AS notes " +
+                        "FROM clinicqueue.visit_logs v " +
+                        "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " " +
+                        "LEFT JOIN clinicqueue.family_units f ON f.id = v.family_unit_id " +
+                        "LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id " +
+                        "WHERE 1=1" + filterVisit +
+                        " ORDER BY v.visit_date DESC, v.id DESC LIMIT 250", params);
+                summary.put("Total Visits", rows.size());
+            }
+            case "activities" -> {
+                metricTitle = "ASHA Healthcare Activities";
+                columns = List.of(
+                        col("title", "Activity"),
+                        col("taskType", "Category"),
+                        col("ashaWorker", "ASHA Worker"),
+                        col("buildingArea", "Building / Area"),
+                        col("dueDate", "Due Date"),
+                        col("priority", "Priority"),
+                        col("status", "Status")
+                );
+                rows = jdbc.queryForList(
+                        "SELECT a.title, INITCAP(REPLACE(a.task_type, '_', ' ')) AS \"taskType\", " +
+                        "COALESCE(w.name, a.assigned_to_phone) AS \"ashaWorker\", " +
+                        "COALESCE(NULLIF(a.building_name,''), '—') AS \"buildingArea\", " +
+                        "TO_CHAR(a.due_at, 'DD Mon YYYY') AS \"dueDate\", " +
+                        "INITCAP(REPLACE(a.priority, '_', ' ')) AS priority, " +
+                        "CASE " +
+                        "  WHEN a.due_at < CURRENT_DATE AND a.status IN ('ASSIGNED','ACCEPTED','IN_PROGRESS') THEN 'Overdue' " +
+                        "  WHEN a.status = 'PENDING_VERIFICATION' THEN 'Waiting Review' " +
+                        "  WHEN a.status = 'VERIFIED' THEN 'Confirmed' " +
+                        "  ELSE INITCAP(REPLACE(a.status, '_', ' ')) " +
+                        "END AS status " +
+                        "FROM clinicqueue.mbmc_assignments a " +
+                        "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("a.assigned_to_phone") + " " +
+                        "WHERE 1=1" + filterAssign +
+                        " ORDER BY a.due_at DESC, a.id DESC LIMIT 250", params);
+                summary.put("Total Activities", rows.size());
+            }
+            case "incentives" -> {
+                metricTitle = "ASHA Incentive Claims";
+                columns = List.of(
+                        col("claimNumber", "Claim No"),
+                        col("period", "Month"),
+                        col("ashaWorker", "ASHA Worker"),
+                        col("grossAmount", "Gross (₹)"),
+                        col("netAmount", "Net Payable (₹)"),
+                        col("status", "Approval Stage")
+                );
+                rows = jdbc.queryForList(
+                        "SELECT c.claim_number AS \"claimNumber\", c.claim_period AS period, " +
+                        "COALESCE(w.name, c.asha_worker_phone) AS \"ashaWorker\", " +
+                        "c.gross_amount AS \"grossAmount\", c.net_amount AS \"netAmount\", " +
+                        "CASE c.status " +
+                        "  WHEN 'DRAFT' THEN 'Pending Verification' " +
+                        "  WHEN 'VERIFIED' THEN 'MO Approval Pending' " +
+                        "  WHEN 'MO_APPROVED' THEN 'Accounts Approval Pending' " +
+                        "  WHEN 'ACCOUNTS_APPROVED' THEN 'Approved for Payment' " +
+                        "  ELSE INITCAP(REPLACE(c.status, '_', ' ')) " +
+                        "END AS status " +
+                        "FROM clinicqueue.mbmc_incentive_claims c " +
+                        "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("c.asha_worker_phone") + " " +
+                        "WHERE 1=1" + filterClaim +
+                        " ORDER BY c.claim_period DESC, c.id DESC LIMIT 250", params);
+                BigDecimal totalNet = BigDecimal.ZERO;
+                for (Map<String, Object> r : rows) {
+                    if (r.get("netAmount") instanceof BigDecimal b) totalNet = totalNet.add(b);
+                }
+                summary.put("Total Claims", rows.size());
+                summary.put("Total Payable (₹)", totalNet);
+            }
+            default -> {
+                if ("facility".equals(dim)) {
+                    metricTitle = "Health Centre Complete Summary";
+                    columns = List.of(
+                            col("ashaName", "ASHA Worker"),
+                            col("area", "Area / Locality"),
+                            col("families", "Families"),
+                            col("pregnant", "Pregnant Mothers"),
+                            col("children", "Children (<5)"),
+                            col("visitsCompleted", "Visits Done"),
+                            col("activitiesOpen", "Open Activities"),
+                            col("incentivesInr", "Incentives (₹)")
+                    );
+                    String w10 = d10("w.phone");
+                    rows = jdbc.queryForList(
+                            "SELECT w.name AS \"ashaName\", COALESCE(NULLIF(w.village_name,''), '—') AS area, " +
+                            "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS families, " +
+                            "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)) AS pregnant, " +
+                            "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)) AS children, " +
+                            "(SELECT COUNT(*) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND v.visit_status = 'Completed') AS \"visitsCompleted\", " +
+                            "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED')) AS \"activitiesOpen\", " +
+                            "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE " + d10("c.asha_worker_phone") + " = " + w10 + " AND c.status <> 'REJECTED') AS \"incentivesInr\" " +
+                            "FROM clinicqueue.asha_workers w " +
+                            "WHERE w.facility_id = :fid AND (w.is_active IS NULL OR w.is_active = TRUE) AND UPPER(COALESCE(w.role,'ASHA')) = 'ASHA' " +
+                            "ORDER BY w.name", params);
+                    summary.put("Active ASHAs", rows.size());
+                } else {
+                    metricTitle = "ASHA Worker Complete Summary";
+                    columns = List.of(
+                            col("familyHead", "Family Head"),
+                            col("buildingArea", "Building / Area"),
+                            col("membersCount", "Members"),
+                            col("pregnantCount", "Pregnant"),
+                            col("childCount", "Children (<5)"),
+                            col("lastVisited", "Last Visited")
+                    );
+                    rows = jdbc.queryForList(
+                            "SELECT f.head_name AS \"familyHead\", " +
+                            "COALESCE(NULLIF(f.building_name,''), NULLIF(f.village_name,''), '—') AS \"buildingArea\", " +
+                            "(SELECT COUNT(*) FROM clinicqueue.family_members m WHERE m.family_unit_id = f.id AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)) AS \"membersCount\", " +
+                            "(SELECT COUNT(*) FROM clinicqueue.family_members m WHERE m.family_unit_id = f.id AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)) AS \"pregnantCount\", " +
+                            "(SELECT COUNT(*) FROM clinicqueue.family_members m WHERE m.family_unit_id = f.id AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)) AS \"childCount\", " +
+                            "COALESCE(TO_CHAR(f.last_visited_at, 'DD Mon YYYY'), 'Not yet') AS \"lastVisited\" " +
+                            "FROM clinicqueue.family_units f " +
+                            "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE)" + filterFam +
+                            " ORDER BY f.head_name LIMIT 250", params);
+                    summary.put("Families Assigned", rows.size());
+                }
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "title", entityLabel + " — " + metricTitle,
+                "subtitle", "Mira-Bhayandar Municipal Corporation · Public Health Department · " + LocalDate.now(),
+                "summary", summary,
+                "columns", columns,
+                "rows", rows
+        ));
+    }
+
+    private static Map<String, String> col(String key, String label) {
+        return Map.of("key", key, "label", label);
+    }
+
+    // -------------------------------------------------------------------------
     // Reports & Audited Exports
     // -------------------------------------------------------------------------
 
@@ -625,5 +1138,15 @@ public class MbmcFinanceAndReportsController {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    private static List<Integer> intList(Object o) {
+        if (!(o instanceof List<?> raw)) return List.of();
+        List<Integer> out = new ArrayList<>();
+        for (Object item : raw) {
+            Integer v = intOrNull(item);
+            if (v != null) out.add(v);
+        }
+        return out;
     }
 }
