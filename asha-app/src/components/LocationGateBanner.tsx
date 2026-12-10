@@ -2,34 +2,44 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { CheckCircle2, MapPin, RefreshCw, Settings, ShieldAlert } from 'lucide-react-native';
 import { FamilyUnit, LocationEvidence } from '../types/storage';
+import * as locationService from '../services/locationService';
 import {
   FAMILY_EDIT_RADIUS_METERS,
   FamilyProximityResult,
   openDeviceLocationSettings,
   validateProximityToFamily,
 } from '../services/locationService';
+import { useOptionalOfflineData } from '../context/OfflineDataContext';
 import { color, useTr } from '../ui';
 import { SpeakButton } from './SpeakButton';
+
+type ExtendedProximityResult = FamilyProximityResult & {
+  requiresBaselineCapture?: boolean;
+};
 
 interface LocationGateBannerProps {
   family?: FamilyUnit | null;
   autoCheck?: boolean;
   onStatusChange?: (result: FamilyProximityResult | null) => void;
+  onBaselineCaptured?: (result: FamilyProximityResult) => void;
 }
 
 export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
   family,
   autoCheck = true,
   onStatusChange,
+  onBaselineCaptured,
 }) => {
   const tr = useTr();
+  const offline = useOptionalOfflineData();
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState<FamilyProximityResult | null>(null);
+  const [capturingBaseline, setCapturingBaseline] = useState(false);
+  const [result, setResult] = useState<ExtendedProximityResult | null>(null);
 
   const runCheck = useCallback(async () => {
     setChecking(true);
     try {
-      const res = await validateProximityToFamily(family?.location);
+      const res = (await validateProximityToFamily(family?.location)) as ExtendedProximityResult;
       setResult(res);
       onStatusChange?.(res);
       return res;
@@ -37,6 +47,57 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
       setChecking(false);
     }
   }, [family?.location, onStatusChange]);
+
+  const handleCaptureBaseline = useCallback(async () => {
+    setCapturingBaseline(true);
+    try {
+      const captureFn = (
+        locationService as typeof locationService & {
+          captureFamilyBaselineLocation?: () => Promise<ExtendedProximityResult>;
+        }
+      ).captureFamilyBaselineLocation;
+
+      const res: ExtendedProximityResult =
+        typeof captureFn === 'function'
+          ? await captureFn()
+          : ((await validateProximityToFamily(null)) as ExtendedProximityResult);
+
+      if (res.valid && res.currentPoint && family && offline?.updateFamily) {
+        await offline.updateFamily(
+          {
+            ...family,
+            location: res.currentPoint,
+          },
+          res.evidence
+        );
+      }
+      setResult(res);
+      onStatusChange?.(res);
+      if (res.valid) {
+        onBaselineCaptured?.(res);
+      }
+      return res;
+    } catch (e: any) {
+      const failRes: ExtendedProximityResult = {
+        valid: false,
+        requiresBaselineCapture: true,
+        permissionStatus: 'granted',
+        gpsEnabled: true,
+        errorCode: 'unavailable',
+        message:
+          e?.message ||
+          tr(
+            'Could not save baseline house location. Ensure clear sky view (accuracy ≤ 35m) and try again.',
+            'घराचे मूळ GPS ठिकाण नोंदवता आले नाही. मोकळ्या जागेत जाऊन (अचूकता ≤ 35 मी) पुन्हा प्रयत्न करा.'
+          ),
+      };
+      setResult(failRes);
+      onStatusChange?.(failRes);
+      return failRes;
+    } finally {
+      setCapturingBaseline(false);
+    }
+  }, [family, offline, onBaselineCaptured, onStatusChange, tr]);
 
   useEffect(() => {
     if (autoCheck && family) {
@@ -50,20 +111,39 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
       Number.isFinite(family.location.longitude)
   );
 
-  const message = result
+  const errCode = result?.errorCode as string | undefined;
+  const needsBaseline = Boolean(
+    !hasSavedGps || result?.requiresBaselineCapture || errCode === 'baseline_required'
+  );
+  const isMockRejected = Boolean(errCode === 'mock_location' || result?.mockDetected);
+  const isPoorAccuracy = Boolean(errCode === 'accuracy_poor');
+
+  const message = isMockRejected
+    ? result?.message ||
+      tr(
+        'Mock or simulated GPS detected. Disable fake location apps and use real device GPS.',
+        'बनावट (Mock) GPS आढळले आहे. बनावट लोकेशन अ‍ॅप बंद करून खरे GPS वापरा.'
+      )
+    : isPoorAccuracy
+    ? result?.message ||
+      tr(
+        'GPS signal accuracy is missing or poorer than 35 m. Step outside and retry.',
+        'GPS अचूकता उपलब्ध नाही किंवा ३५ मीटरपेक्षा जास्त आहे. मोकळ्या जागेत जाऊन पुन्हा प्रयत्न करा.'
+      )
+    : result
     ? result.message
     : hasSavedGps
     ? tr(
-        `Be within ${FAMILY_EDIT_RADIUS_METERS}m of this house to save changes.`,
-        `बदल जतन करण्यासाठी या घरापासून ${FAMILY_EDIT_RADIUS_METERS} मीटरच्या आत असणे आवश्यक आहे.`
+        `Be within ${FAMILY_EDIT_RADIUS_METERS}m of this house (GPS accuracy ≤ 35m) to save changes.`,
+        `बदल जतन करण्यासाठी या घरापासून ${FAMILY_EDIT_RADIUS_METERS} मीटरच्या आत (GPS अचूकता ≤ ३५ मी) असणे आवश्यक आहे.`
       )
     : tr(
-        'No saved house location yet. Your current location will be saved with this record.',
-        'या घराचे पूर्वीचे ठिकाण नोंदवलेले नाही. सध्याचे ठिकाण या नोंदीसोबत जतन केले जाईल.'
+        'Baseline house GPS location is missing. Stand at this house and tap "Capture Baseline House Location" before saving.',
+        'या घराचे मूळ GPS ठिकाण नोंदवलेले नाही. घरावर उभे राहून "घराचे मूळ ठिकाण नोंदवा" दाबा.'
       );
 
-  const isPass = result?.valid === true;
-  const isBlocked = result != null && !result.valid;
+  const isPass = result?.valid === true && !isMockRejected && !isPoorAccuracy;
+  const isBlocked = (result != null && !result.valid) || isMockRejected || isPoorAccuracy || (!result && !hasSavedGps);
 
   return (
     <View
@@ -113,9 +193,25 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
       ) : null}
 
       <View style={styles.actions}>
+        {needsBaseline && family ? (
+          <TouchableOpacity
+            onPress={handleCaptureBaseline}
+            disabled={capturingBaseline || checking}
+            style={styles.baselineBtn}
+            accessibilityRole="button"
+            accessibilityLabel={tr('Capture Baseline House Location', 'घराचे मूळ ठिकाण नोंदवा')}
+          >
+            <MapPin size={14} color={color.white} />
+            <Text style={styles.baselineText}>
+              {capturingBaseline
+                ? tr('Capturing Baseline...', 'मूळ ठिकाण घेत आहे...')
+                : tr('Capture Baseline House Location', 'घराचे मूळ ठिकाण नोंदवा')}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           onPress={runCheck}
-          disabled={checking}
+          disabled={checking || capturingBaseline}
           style={styles.retryBtn}
           accessibilityRole="button"
           accessibilityLabel={tr('Check Location', 'ठिकाण तपासा')}
@@ -212,6 +308,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.accent,
     backgroundColor: color.surface,
+  },
+  baselineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 44,
+    borderRadius: 10,
+    backgroundColor: color.accent,
+  },
+  baselineText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: color.white,
   },
   retryText: {
     fontSize: 13,

@@ -25,17 +25,20 @@ import {
 } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import {
+  DeviceSpeechRecognitionState,
   VoiceModelLang,
   VoiceModelState,
   cancelVoiceModelDownload,
   deleteVoiceModel,
   downloadVoiceModel,
   formatBytesCompact,
+  getDeviceSpeechRecognitionState,
   getSpeechRate,
   getVoiceModelState,
   initializeVoiceModels,
   openSystemVoiceSettings,
   pauseVoiceModelDownload,
+  refreshDeviceSpeechRecognition,
   refreshUsableOsVoices,
   selectPreferredVoice,
   setSpeechRate,
@@ -63,15 +66,21 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
 
   const [enState, setEnState] = useState<VoiceModelState>(() => getVoiceModelState('en'));
   const [mrState, setMrState] = useState<VoiceModelState>(() => getVoiceModelState('mr'));
+  const [mrAsr, setMrAsr] = useState<DeviceSpeechRecognitionState>(() => getDeviceSpeechRecognitionState('mr'));
+  const [enAsr, setEnAsr] = useState<DeviceSpeechRecognitionState>(() => getDeviceSpeechRecognitionState('en'));
+  const [checkingAsr, setCheckingAsr] = useState(false);
   const [rate, setRate] = useState<number>(() => getSpeechRate());
   const [confirmDelete, setConfirmDelete] = useState<VoiceModelLang | null>(null);
   const [playingSample, setPlayingSample] = useState<VoiceModelLang | null>(null);
 
   useEffect(() => {
     initializeVoiceModels().catch(() => {});
+    refreshDeviceSpeechRecognition().catch(() => {});
     const sync = () => {
       setEnState({ ...getVoiceModelState('en') });
       setMrState({ ...getVoiceModelState('mr') });
+      setMrAsr({ ...getDeviceSpeechRecognitionState('mr') });
+      setEnAsr({ ...getDeviceSpeechRecognitionState('en') });
       setRate(getSpeechRate());
     };
     sync();
@@ -131,9 +140,61 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
     );
   };
 
+  const renderAsrCard = (asr: DeviceSpeechRecognitionState) => {
+    const tone: Tone =
+      asr.availability === 'confirmed_offline'
+        ? 'green'
+        : asr.availability === 'unavailable'
+        ? 'red'
+        : 'amber';
+    const title =
+      asr.lang === 'mr'
+        ? tr('Marathi Speech Recognition (mr-IN)', 'मराठी बोलून लिहिणे (mr-IN)')
+        : tr('English Speech Recognition (en-IN)', 'इंग्रजी बोलून लिहिणे (en-IN)');
+
+    return (
+      <Card key={`asr-${asr.lang}`} tone={tone === 'green' ? 'green' : tone === 'red' ? 'red' : undefined}>
+        <View style={styles.cardHeader}>
+          <View style={styles.flexMin}>
+            <Text style={text.heading}>{title}</Text>
+            <Text style={text.caption}>
+              {tr('Device OS Speech Recognition (Android Offline ASR)', 'डिव्हाइस स्पीच रेकग्निशन (Android ऑफलाइन ASR)')}
+            </Text>
+          </View>
+          <StatusPill
+            tone={tone}
+            icon={asr.availability === 'confirmed_offline' ? CheckCircle2 : AlertTriangle}
+            label={tr(asr.statusLabelEn, asr.statusLabelMr)}
+          />
+        </View>
+        <Text style={[text.caption, { marginBottom: space.xs }]}>
+          {tr(asr.detailEn, asr.detailMr)}
+        </Text>
+        <View style={styles.metaGrid}>
+          <Text style={text.caption}>
+            {tr('Recognizer', 'रेकग्निझर')}:{' '}
+            <Text style={text.label}>
+              {asr.recognitionAvailable ? tr('Available', 'उपलब्ध') : tr('Unavailable', 'उपलब्ध नाही')}
+            </Text>
+          </Text>
+          <Text style={text.caption}>
+            {tr('On-device ASR', 'ऑन-डिव्हाइस ASR')}:{' '}
+            <Text style={text.label}>
+              {asr.offlineLocaleInstalled
+                ? tr('Installed', 'स्थापित')
+                : asr.onDeviceSupported
+                ? tr('Pack not installed', 'पॅक नाही')
+                : tr('Not confirmed', 'निश्चित नाही')}
+            </Text>
+          </Text>
+        </View>
+      </Card>
+    );
+  };
+
   const renderPackCard = (st: VoiceModelState) => {
     const isMr = st.lang === 'mr';
-    const title = isMr ? tr('Marathi Language Pack', 'मराठी भाषा पॅक') : tr('English Language Pack', 'इंग्रजी भाषा पॅक');
+    const title = isMr ? tr('Marathi Phrase & Pronunciation Pack', 'मराठी शब्दसंग्रह व उच्चार पॅक') : tr('English Phrase & Pronunciation Pack', 'इंग्रजी शब्दसंग्रह व उच्चार पॅक');
     const meta = statusMeta(st);
     const downloadedLabel = formatBytesCompact(st.bytesDownloaded);
     const totalLabel = formatBytesCompact(st.totalBytes);
@@ -167,11 +228,13 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           <Text style={text.caption}>
             {tr('Phrase pack', 'शब्द पॅक')}:{' '}
             <Text style={text.label}>
-              {st.status === 'ready' ? tr('Downloaded', 'डाउनलोड झाले') : tr('Not downloaded', 'डाउनलोड नाही')}
+              {st.status === 'ready'
+                ? `${tr('Verified', 'तपासलेले')}${st.lexicon ? ` (${Object.keys(st.lexicon).length} ${tr('terms', 'शब्द')})` : ''}`
+                : tr('Not downloaded', 'डाउनलोड नाही')}
             </Text>
           </Text>
           <Text style={text.caption}>
-            {tr('Device speech voices', 'फोनमधील आवाज')}:{' '}
+            {tr('Device TTS voices', 'फोनमधील आवाज')}:{' '}
             <Text style={text.label}>
               {hasOsVoice
                 ? `${st.osTtsVoices.length} ${tr('available', 'उपलब्ध')}`
@@ -462,15 +525,51 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
           />
         </Card>
 
-        <SectionTitle label={tr('Phrase Packs & Device Voices', 'भाषा पॅक आणि फोन आवाज')} />
+        <SectionTitle label={tr('App EN/MR Phrase & Pronunciation Packs', 'अ‍ॅप इंग्रजी/मराठी शब्दसंग्रह व उच्चार पॅक')} />
         <Text style={text.caption}>
           {tr(
-            'Audio is spoken using your phone speech voices. Downloading a language pack adds offline health phrases and pronunciation help.',
-            'बोलण्यासाठी फोनमधील आवाज वापरला जातो. भाषा पॅक डाउनलोड केल्यास आरोग्य शब्द आणि उच्चार मदत ऑफलाइन मिळते.'
+            'Provides offline clinical phrase lookup, abbreviation expansions, and verification. Audio playback uses your installed phone TTS voices.',
+            'हे पॅक ऑफलाइन आरोग्य शब्दसंग्रह, संक्षेप आणि उच्चार मदत देते. आवाज वाचनासाठी फोनमधील TTS आवाज वापरले जातात.'
           )}
         </Text>
         {renderPackCard(mrState)}
         {renderPackCard(enState)}
+
+        <SectionTitle label={tr('Device Speech Recognition (Android Offline ASR)', 'डिव्हाइस बोलून लिहिणे (Android Offline ASR)')} />
+        <Text style={text.caption}>
+          {tr(
+            'Voice typing (speech-to-text) depends on the Android OS speech recognizer and installed offline speech packs — separate from the app phrase pack above.',
+            'बोलून लिहिणे (Speech-to-Text) फोनच्या Android स्पीच इंजिनवर आणि ऑफलाइन स्पीच पॅकवर अवलंबून असते — हे वरील शब्दसंग्रह पॅकपेक्षा वेगळे आहे.'
+          )}
+        </Text>
+        {renderAsrCard(mrAsr)}
+        {renderAsrCard(enAsr)}
+        <View style={styles.actionRow}>
+          <View style={styles.btnCol}>
+            <Button
+              label={checkingAsr ? tr('Checking Device ASR…', 'तपासत आहे…') : tr('Re-check Device ASR', 'डिव्हाइस ASR तपासा')}
+              icon={RotateCcw}
+              variant="secondary"
+              disabled={checkingAsr}
+              onPress={async () => {
+                setCheckingAsr(true);
+                try {
+                  await refreshDeviceSpeechRecognition();
+                } finally {
+                  setCheckingAsr(false);
+                }
+              }}
+            />
+          </View>
+          <View style={styles.btnCol}>
+            <Button
+              label={tr('Android Voice Settings', 'Android आवाज सेटिंग्ज')}
+              icon={Settings}
+              variant="secondary"
+              onPress={() => openSystemVoiceSettings()}
+            />
+          </View>
+        </View>
       </Screen>
     </View>
   );

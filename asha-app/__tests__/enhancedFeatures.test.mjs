@@ -247,9 +247,9 @@ test('Pregnancy timeline tracks milestones, avoids auto-HRP diagnosis, and trans
   assert.equal(activePreg.phase, 'ACTIVE_PREGNANCY');
   assert.equal(activePreg.formallyHighRisk, false); // never auto-diagnosed
   assert.ok(activePreg.screeningAlerts.length > 0);
-  assert.equal(activePreg.requiredMilestonesCount, 4);
+  assert.equal(activePreg.requiredMilestonesCount, 7);
   assert.equal(activePreg.completedMilestonesCount, 1);
-  assert.equal(activePreg.pendingMilestonesCount, 3);
+  assert.equal(activePreg.pendingMilestonesCount, 6);
   assert.equal(activePreg.priorityLevel, 'Urgent');
 
   // Delivered case transitions cleanly to POSTNATAL HBNC timeline
@@ -854,7 +854,243 @@ test('voiceModelManager truthfully describes offline phrase & pronunciation lexi
     assert.equal(afterMr.percent, 100);
     assert.equal(afterMr.bytesDownloaded, packPayload.length);
     assert.equal(afterMr.lexicon.ANC, 'प्रसूतीपूर्व तपासणी');
+    assert.equal(vmm.lookupVoicePackPhrase('mr', 'anc'), 'प्रसूतीपूर्व तपासणी');
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6. Clinical Correctness A/B/C, HepB 24h, Calendar Months, Legacy Verification & ASR Separation
+// ---------------------------------------------------------------------------
+
+test('Clinical A: Suspected High-Risk Screening Alert never sets formal isHrp=true and raises screeningAlerts', () => {
+  const today = new Date('2026-06-15T00:00:00Z');
+  const tl = generatePregnancyTimeline(
+    {
+      id: 'm-hrp-alert',
+      name: 'Savita',
+      isPregnant: true,
+      lmpDate: '2026-01-10',
+      isHrp: false,
+      screeningAlert: true,
+      pregnancyCare: {
+        screeningAlert: true,
+        highRiskFactors: ['Suspected High-Risk Screening Alert'],
+      },
+    },
+    today
+  );
+  assert.equal(tl.formallyHighRisk, false);
+  assert.ok(tl.screeningAlerts.some((a) => a.en.includes('Suspected High-Risk Screening Alert')));
+  assert.equal(tl.priorityLevel, 'Urgent');
+
+  // Verify ASHA cannot directly set isHrp in FamilyDetailScreen or PregnancyCareModal
+  const pregModalSrc = fs.readFileSync(path.join(SRC_ROOT, 'components/PregnancyCareModal.tsx'), 'utf8');
+  const famDetailSrc = fs.readFileSync(path.join(SRC_ROOT, 'screens/FamilyDetailScreen.tsx'), 'utf8');
+  assert.ok(pregModalSrc.includes('canAuthoriseHrp'));
+  assert.ok(pregModalSrc.includes('Suspected High-Risk Screening Alert'));
+  assert.ok(famDetailSrc.includes('canAuthoriseHrp'));
+  assert.ok(famDetailSrc.includes('Suspected High-Risk Screening Alert'));
+});
+
+test('Clinical B: Postnatal timeline NEVER defaults missing deliveryDate to today and preserves explicit ISO PNC completion dates', () => {
+  const today = new Date('2026-06-15T00:00:00Z');
+
+  const missingDeliveryDate = generatePregnancyTimeline(
+    {
+      id: 'm-pnc-missing',
+      name: 'Rekha',
+      isPregnant: false,
+      deliveryOutcome: 'live_birth',
+      deliveryDate: undefined,
+    },
+    today
+  );
+  assert.equal(missingDeliveryDate.phase, 'POSTNATAL');
+  assert.equal(missingDeliveryDate.datesReliable, false);
+  assert.equal(missingDeliveryDate.deliveryDateIso, null);
+  assert.ok(missingDeliveryDate.verificationIssueEn?.includes('Record Verification Required'));
+  assert.ok(missingDeliveryDate.verificationIssueEn?.includes('Enter actual delivery date before scheduling HBNC visits'));
+  assert.equal(missingDeliveryDate.priorityLevel, 'Urgent');
+  assert.ok(missingDeliveryDate.milestones.every((m) => m.dueDateIso === null));
+  assert.ok(missingDeliveryDate.milestones.every((m) => m.status === 'Record Verification Required'));
+
+  // With valid deliveryDate and explicit ISO pncVisits completion date
+  const validPostnatal = generatePregnancyTimeline(
+    {
+      id: 'm-pnc-valid',
+      name: 'Meera',
+      isPregnant: false,
+      deliveryOutcome: 'live_birth',
+      deliveryDate: '2026-06-01',
+      pregnancyCare: {
+        pncDays: [3, 7],
+        pncVisits: {
+          '3': { status: 'Given', date: '2026-06-04' },
+        },
+      },
+    },
+    today
+  );
+  assert.equal(validPostnatal.phase, 'POSTNATAL');
+  assert.equal(validPostnatal.datesReliable, true);
+  assert.equal(validPostnatal.milestones.find((m) => m.id === 'PNC-D3')?.completedDateIso, '2026-06-04');
+  // Legacy pncDays without explicit completion date does NOT fabricate a completion date
+  assert.equal(validPostnatal.milestones.find((m) => m.id === 'PNC-D7')?.completedDateIso, null);
+});
+
+test('Clinical C: HepB-Birth 24h window, calendar month math, legacy Given verification, and pregnancy Td milestones', () => {
+  // 1. HepB-Birth 24-hour window
+  const hepB = OFFICIAL_UIP_SCHEDULE.find((d) => d.key === 'HepB-Birth');
+  assert.equal(hepB?.windowEndAgeDays, 1);
+  assert.equal(hepB?.maxAgeDays, 1);
+
+  // 2. Legacy vaccines[key] === 'Given' without date/facility -> Record Verification Required (authorisedRecord=false)
+  const today = new Date('2026-06-15T00:00:00Z');
+  const legacyChild = generateChildImmunisationTimeline(
+    { id: 'c-leg', name: 'Rohan', dob: '2026-02-01' },
+    {
+      id: 'v-leg',
+      familyUnitId: 'f1',
+      childMemberId: 'c-leg',
+      childName: 'Rohan',
+      fatherName: 'Raj',
+      gender: 'Male',
+      dob: '2026-02-01',
+      ageMonths: 4,
+      vaccines: { BCG: 'Given', 'Penta-1': 'Given' },
+      updatedAt: today.toISOString(),
+    },
+    today
+  );
+  const legBcg = legacyChild.doses.find((d) => d.key === 'BCG');
+  const legPenta = legacyChild.doses.find((d) => d.key === 'Penta-1');
+  assert.equal(legBcg?.status, 'Record Verification Required');
+  assert.equal(legBcg?.authorisedRecord, false);
+  assert.equal(legPenta?.status, 'Record Verification Required');
+  assert.equal(legPenta?.authorisedRecord, false);
+
+  // 3. True calendar month math (addMonths with clamping instead of 270 / 30*months fixed days)
+  const may31Child = generateChildImmunisationTimeline(
+    { id: 'c-cal', name: 'Isha', dob: '2025-05-31' },
+    null,
+    new Date('2026-03-10T00:00:00Z')
+  );
+  // 9 months from 2025-05-31 = 2026-02-28 (NOT 2026-02-25 from +270 days!)
+  assert.equal(may31Child.doses.find((d) => d.key === 'MR-1')?.dueDateIso, '28/02/2026');
+  assert.equal(may31Child.doses.find((d) => d.key === 'Vitamin-A-1')?.dueDateIso, '28/02/2026');
+  // 16 months from 2025-05-31 = 2026-09-30
+  assert.equal(may31Child.doses.find((d) => d.key === 'MR-2')?.dueDateIso, '30/09/2026');
+  // 60 months from 2025-05-31 = 2030-05-31 (NOT 2030-05-30 from +1825 days!)
+  assert.equal(may31Child.doses.find((d) => d.key === 'Vitamin-A-9')?.dueDateIso, '31/05/2030');
+
+  // 4. Pregnancy Td-1, Td-2, and Td-Booster milestones with due dates and completion tracking
+  const pregTd = generatePregnancyTimeline(
+    {
+      id: 'm-td',
+      name: 'Sneha',
+      isPregnant: true,
+      lmpDate: '2026-01-01',
+      pregnancyRegistrationDate: '2026-03-01',
+      pregnancyCare: {
+        tdVisits: {
+          'Td-1': { status: 'Given', date: '2026-03-05' },
+        },
+      },
+    },
+    new Date('2026-04-10T00:00:00Z')
+  );
+  const td1 = pregTd.milestones.find((m) => m.id === 'Td-1');
+  const td2 = pregTd.milestones.find((m) => m.id === 'Td-2');
+  const tdB = pregTd.milestones.find((m) => m.id === 'Td-Booster');
+  assert.ok(td1 && td2 && tdB);
+  assert.equal(td1.status, 'Completed');
+  assert.equal(td1.completedDateIso, '2026-03-05');
+  assert.equal(td2.dueDateIso, '02/04/2026'); // 28 days after Td-1
+  assert.equal(td2.status, 'Due');
+  assert.ok(tdB.dueDateIso != null);
+});
+
+test('Voice ASR separation distinguishes App Phrase Pack from Device Speech Recognition (Android Offline ASR)', async () => {
+  const asyncDisk = new Map();
+  const secureDisk = new Map();
+  const rt = loadRuntimeWithSecureStore(asyncDisk, secureDisk, 'android');
+
+  let mockAvailable = true;
+  let mockOnDevice = true;
+  let mockInstalled = ['en-IN'];
+
+  const customSpeechRec = {
+    ExpoSpeechRecognitionModule: {
+      isRecognitionAvailable: () => mockAvailable,
+      supportsOnDeviceRecognition: () => mockOnDevice,
+      getSpeechRecognitionServices: () => ['com.google.android.as'],
+      getSupportedLocales: async () => ({
+        locales: ['en-IN', 'mr-IN'],
+        installedLocales: mockInstalled,
+      }),
+    },
+    useSpeechRecognitionEvent: () => {},
+  };
+
+  // Load voiceModelManager with Android expo-speech-recognition mock
+  const fullPath = path.join(SRC_ROOT, 'voice/voiceModelManager.ts');
+  const compiled = ts.transpileModule(fs.readFileSync(fullPath, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+  }).outputText;
+  const mod = { exports: {} };
+  vm.runInNewContext(compiled, {
+    module: mod,
+    exports: mod.exports,
+    require: (spec) => {
+      if (spec === 'expo-speech-recognition') return customSpeechRec;
+      if (spec === '@react-native-async-storage/async-storage') return { default: rt.asyncStorage, __esModule: true };
+      if (spec === '@react-native-community/netinfo') {
+        return { __esModule: true, default: { fetch: async () => ({ isConnected: true }), addEventListener: () => () => {} } };
+      }
+      if (spec === 'expo-speech') return { VoiceQuality: { Enhanced: 'Enhanced' }, getAvailableVoicesAsync: async () => [] };
+      if (spec === 'react-native') return { Platform: { OS: 'android', Version: 33 }, Linking: { openSettings: async () => {}, sendIntent: async () => {} } };
+      if (spec.startsWith('../api/syncApi')) return { BACKEND_BASE_URL: 'http://localhost:8080' };
+      return require(spec);
+    },
+    __dirname: path.dirname(fullPath),
+    __filename: fullPath,
+    console,
+    process,
+    Date,
+    Math,
+  });
+  const vmm = mod.exports;
+
+  // Case 1: en-IN installed offline, mr-IN NOT installed offline
+  await vmm.refreshDeviceSpeechRecognition();
+  assert.equal(vmm.getDeviceSpeechRecognitionState('en').availability, 'confirmed_offline');
+  assert.equal(vmm.getDeviceSpeechRecognitionState('mr').availability, 'requires_offline_pack');
+  assert.ok(vmm.getDeviceSpeechRecognitionState('mr').detailEn.includes('physical device verification'));
+
+  // Case 2: mr-IN installed offline
+  mockInstalled = ['en-IN', 'mr-IN'];
+  await vmm.refreshDeviceSpeechRecognition('mr');
+  assert.equal(vmm.getDeviceSpeechRecognitionState('mr').availability, 'confirmed_offline');
+
+  // Case 3: recognition unavailable
+  mockAvailable = false;
+  await vmm.refreshDeviceSpeechRecognition('mr');
+  assert.equal(vmm.getDeviceSpeechRecognitionState('mr').availability, 'unavailable');
+
+  // Verify App.tsx locks navigation inside forced password gate and modals do not reuse stale proximity
+  const appSrc = fs.readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('if (mustChangePassword) return true;'));
+  assert.ok(/if\s*\(mustChangePassword\)\s*\{\s*return\s*\(/.test(appSrc));
+
+  for (const rel of [
+    'components/ChildVaccinationModal.tsx',
+    'components/PregnancyCareModal.tsx',
+    'components/VisitLogSheet.tsx',
+    'screens/FamilyDetailScreen.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(SRC_ROOT, rel), 'utf8');
+    assert.ok(!/proximity\?\.valid\s*\?\s*proximity/.test(src), `Stale proximity reuse found in ${rel}`);
   }
 });

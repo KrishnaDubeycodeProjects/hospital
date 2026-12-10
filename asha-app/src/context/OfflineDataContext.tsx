@@ -46,9 +46,12 @@ interface OfflineDataContextType {
   lastSyncResult: SyncResult | null;
   refreshData: () => Promise<void>;
   addBuilding: (building: Omit<BuildingRecord, 'id' | 'createdAt' | 'updatedAt'>) => Promise<BuildingRecord>;
-  addFamily: (family: Omit<FamilyUnit, 'id' | 'updatedAt'>) => Promise<FamilyUnit>;
+  addFamily: (
+    family: Omit<FamilyUnit, 'id' | 'updatedAt'>,
+    locationEvidence?: LocationEvidence
+  ) => Promise<FamilyUnit>;
   updateFamily: (family: FamilyUnit, locationEvidence?: LocationEvidence) => Promise<FamilyUnit>;
-  deleteFamily: (id: string) => Promise<void>;
+  deleteFamily: (id: string, locationEvidence?: LocationEvidence) => Promise<void>;
   addMember: (
     member: Omit<FamilyMember, 'id' | 'updatedAt'>,
     locationEvidence?: LocationEvidence
@@ -62,13 +65,16 @@ interface OfflineDataContextType {
       expectedDeliveryDate?: string;
       isHrp?: boolean;
       hrpRecordedBy?: string;
+      hrpReviewedBy?: string;
+      screeningAlert?: boolean;
+      screeningAlertAt?: string;
       deliveryDate?: string;
       deliveryOutcome?: DeliveryOutcome;
       pregnancyCare?: PregnancyCareRecord;
     },
     locationEvidence?: LocationEvidence
   ) => Promise<void>;
-  deleteMember: (memberId: string) => Promise<void>;
+  deleteMember: (memberId: string, locationEvidence?: LocationEvidence) => Promise<void>;
   submitSurvey: (
     survey: Omit<SurveyResponse, 'id' | 'createdAt' | 'syncedToAnm'>,
     locationEvidence?: LocationEvidence
@@ -111,7 +117,11 @@ interface OfflineDataContextType {
     reason?: string,
     memberName?: string
   ) => Promise<{ task: any; family: any; syncedOnline: boolean }>;
-  markFamilyVisited: (familyId: string, priority: '7days' | '15days' | '30days') => Promise<void>;
+  markFamilyVisited: (
+    familyId: string,
+    priority: '7days' | '15days' | '30days',
+    locationEvidence?: LocationEvidence
+  ) => Promise<void>;
   logVisit: (input: {
     familyUnitId?: string;
     familyMemberId?: string;
@@ -425,9 +435,10 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const addFamily = async (
-    family: Omit<FamilyUnit, 'id' | 'updatedAt'>
+    family: Omit<FamilyUnit, 'id' | 'updatedAt'>,
+    locationEvidence?: LocationEvidence
   ): Promise<FamilyUnit> => {
-    const created = await OfflineStorageService.saveFamily(family);
+    const created = await OfflineStorageService.saveFamily(family, locationEvidence);
     await refreshData();
     syncIfOnline().catch(() => {});
     return created;
@@ -443,8 +454,11 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     return updated;
   };
 
-  const deleteFamily = async (id: string): Promise<void> => {
-    await OfflineStorageService.deleteFamily(id);
+  const deleteFamily = async (id: string, locationEvidence?: LocationEvidence): Promise<void> => {
+    const storageWithEvidence = OfflineStorageService as typeof OfflineStorageService & {
+      deleteFamily: (famId: string, evidence?: LocationEvidence) => Promise<void>;
+    };
+    await storageWithEvidence.deleteFamily(id, locationEvidence);
     await refreshData();
     syncIfOnline().catch(() => {});
   };
@@ -459,8 +473,11 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     return created;
   };
 
-  const deleteMember = async (memberId: string): Promise<void> => {
-    await OfflineStorageService.deleteMember(memberId);
+  const deleteMember = async (memberId: string, locationEvidence?: LocationEvidence): Promise<void> => {
+    const storageWithEvidence = OfflineStorageService as typeof OfflineStorageService & {
+      deleteMember: (mId: string, evidence?: LocationEvidence) => Promise<void>;
+    };
+    await storageWithEvidence.deleteMember(memberId, locationEvidence);
     await refreshData();
     syncIfOnline().catch(() => {});
   };
@@ -580,6 +597,9 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       expectedDeliveryDate?: string;
       isHrp?: boolean;
       hrpRecordedBy?: string;
+      hrpReviewedBy?: string;
+      screeningAlert?: boolean;
+      screeningAlertAt?: string;
       deliveryDate?: string;
       deliveryOutcome?: DeliveryOutcome;
       pregnancyCare?: PregnancyCareRecord;
@@ -600,6 +620,9 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
               ...(patch.expectedDeliveryDate !== undefined ? { expectedDeliveryDate: patch.expectedDeliveryDate } : {}),
               ...(patch.isHrp !== undefined ? { isHrp: patch.isHrp } : {}),
               ...(patch.hrpRecordedBy !== undefined ? { hrpRecordedBy: patch.hrpRecordedBy } : {}),
+              ...(patch.hrpReviewedBy !== undefined ? { hrpReviewedBy: patch.hrpReviewedBy } : {}),
+              ...(patch.screeningAlert !== undefined ? { screeningAlert: patch.screeningAlert } : {}),
+              ...(patch.screeningAlertAt !== undefined ? { screeningAlertAt: patch.screeningAlertAt } : {}),
               ...(patch.deliveryDate !== undefined ? { deliveryDate: patch.deliveryDate } : {}),
               ...(patch.deliveryOutcome !== undefined ? { deliveryOutcome: patch.deliveryOutcome } : {}),
               ...(patch.pregnancyCare !== undefined
@@ -640,7 +663,8 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const markFamilyVisited = async (
     familyId: string,
-    priority: '7days' | '15days' | '30days'
+    priority: '7days' | '15days' | '30days',
+    locationEvidence?: LocationEvidence
   ) => {
     const existingFamily = families.find((f) => f.id === familyId);
     if (!existingFamily) return;
@@ -657,7 +681,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
       updatedAt: new Date().toISOString(),
     };
 
-    await OfflineStorageService.saveFamily(updated);
+    await OfflineStorageService.saveFamily(updated, locationEvidence);
     await refreshData();
     syncIfOnline().catch(() => {});
   };
@@ -835,3 +859,5 @@ export const useOfflineData = () => {
   }
   return context;
 };
+
+export const useOptionalOfflineData = () => useContext(OfflineDataContext);

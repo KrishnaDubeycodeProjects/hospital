@@ -7,7 +7,6 @@ import {
   StatusBar,
   Platform,
   BackHandler,
-  Modal,
   KeyboardAvoidingView,
   ScrollView,
 } from 'react-native';
@@ -107,9 +106,10 @@ const MainAppContent: React.FC = () => {
   const pop = useCallback(() => setStack((st) => st.slice(0, -1)), []);
   const reset = useCallback(() => setStack([]), []);
 
-  // Android hardware back pops the sub-screen stack first.
+  // Android hardware back pops the sub-screen stack first, or locks inside password-change gate.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (mustChangePassword) return true;
       // A screen with unsaved work (e.g. a half-filled survey) decides for itself.
       if (runBackGuard()) return true;
       if (stack.length > 0) {
@@ -123,7 +123,7 @@ const MainAppContent: React.FC = () => {
       return false;
     });
     return () => sub.remove();
-  }, [stack, activeTab, pop, user.role]);
+  }, [mustChangePassword, stack, activeTab, pop, user.role]);
 
   const handleTabChange = (tab: TabKey) => {
     setActiveTab(tab);
@@ -329,31 +329,13 @@ const MainAppContent: React.FC = () => {
     meetings: failedSyncCount + pendingSyncCount || undefined,
   };
 
-  return (
-    <View style={styles.outerContainer}>
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-        {!isSubScreen && <Header />}
-        {!isFormFilling && <FailedSyncBar />}
-        {/* Voice model banner with live byte/MB/% progress and direct link to Voice Settings */}
-        <VoicePackBanner onOpenVoiceSettings={() => push('voiceSettings')} />
-
-        <View style={styles.body}>{top ? renderSubScreen(top) : renderTabRoot()}</View>
-
-        {!isFormFilling && (
-          <BottomNav
-            role={user.role}
-            activeTab={activeTab}
-            onTabChange={handleTabChange}
-            onNearbyPress={() => push('nearby')}
-            badges={badges}
-          />
-        )}
-
-        {/* Forced password update on next login when a temporary password was issued */}
-        <Modal visible={Boolean(mustChangePassword)} transparent animationType="fade">
+  if (mustChangePassword) {
+    return (
+      <View style={styles.outerContainer}>
+        <SafeAreaView style={styles.safeArea}>
+          <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
           <KeyboardAvoidingView
-            style={styles.tempModalOverlay}
+            style={styles.forcedPwdGate}
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           >
             <ScrollView
@@ -402,7 +384,31 @@ const MainAppContent: React.FC = () => {
               </View>
             </ScrollView>
           </KeyboardAvoidingView>
-        </Modal>
+        </SafeAreaView>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.outerContainer}>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        {!isSubScreen && <Header />}
+        {!isFormFilling && <FailedSyncBar />}
+        {/* Voice model banner with live byte/MB/% progress and direct link to Voice Settings */}
+        <VoicePackBanner onOpenVoiceSettings={() => push('voiceSettings')} />
+
+        <View style={styles.body}>{top ? renderSubScreen(top) : renderTabRoot()}</View>
+
+        {!isFormFilling && (
+          <BottomNav
+            role={user.role}
+            activeTab={activeTab}
+            onTabChange={handleTabChange}
+            onNearbyPress={() => push('nearby')}
+            badges={badges}
+          />
+        )}
 
         {/* Routes native speech events to whichever mic is listening (no popup). */}
         <DictationEventBridge />
@@ -496,6 +502,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   body: {
+    flex: 1,
+    backgroundColor: color.canvas,
+  },
+  forcedPwdGate: {
     flex: 1,
     backgroundColor: color.canvas,
   },

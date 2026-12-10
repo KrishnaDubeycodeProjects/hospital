@@ -71,6 +71,29 @@ export interface VoiceModelState {
   lexicon?: Record<string, string>;
 }
 
+export type DeviceAsrAvailability =
+  | 'confirmed_offline'
+  | 'requires_offline_pack'
+  | 'online_only'
+  | 'requires_device_verification'
+  | 'unavailable';
+
+export interface DeviceSpeechRecognitionState {
+  lang: VoiceModelLang;
+  locale: 'en-IN' | 'mr-IN';
+  recognitionAvailable: boolean;
+  onDeviceSupported: boolean;
+  offlineLocaleInstalled: boolean;
+  localeSupported: boolean;
+  availability: DeviceAsrAvailability;
+  servicePackages: string[];
+  statusLabelEn: string;
+  statusLabelMr: string;
+  detailEn: string;
+  detailMr: string;
+  checkedAt?: string;
+}
+
 const META_KEY = (lang: VoiceModelLang) => `@asha_voice_model_meta_v2_${lang}`;
 const RESUME_KEY = (lang: VoiceModelLang) => `@asha_voice_model_resume_v2_${lang}`;
 const VOICE_PREF_KEY = (lang: VoiceModelLang) => `@asha_voice_selected_id_v2_${lang}`;
@@ -144,6 +167,31 @@ const store: Record<VoiceModelLang, VoiceModelState> = {
   mr: initialModelState('mr'),
 };
 
+function initialAsrState(lang: VoiceModelLang): DeviceSpeechRecognitionState {
+  const locale = lang === 'mr' ? 'mr-IN' : 'en-IN';
+  const langLabelEn = lang === 'mr' ? 'Marathi' : 'English';
+  const langLabelMr = lang === 'mr' ? 'मराठी' : 'इंग्रजी';
+  return {
+    lang,
+    locale,
+    recognitionAvailable: false,
+    onDeviceSupported: false,
+    offlineLocaleInstalled: false,
+    localeSupported: false,
+    availability: 'requires_device_verification',
+    servicePackages: [],
+    statusLabelEn: 'Requires Device Verification',
+    statusLabelMr: 'डिव्हाइस तपासणी आवश्यक',
+    detailEn: `On-device offline ${langLabelEn} (${locale}) ASR is not yet verified on this device. Requires Android offline speech pack and physical device verification.`,
+    detailMr: `या फोनवर ऑफलाइन ${langLabelMr} (${locale}) बोलून लिहिण्याची सुविधा अद्याप तपासलेली नाही. Android ऑफलाइन स्पीच पॅक व प्रत्यक्ष फोनवर तपासणी आवश्यक आहे.`,
+  };
+}
+
+const asrStore: Record<VoiceModelLang, DeviceSpeechRecognitionState> = {
+  en: initialAsrState('en'),
+  mr: initialAsrState('mr'),
+};
+
 let speechRate = 0.9;
 const listeners = new Set<() => void>();
 const activeResumables = new Map<VoiceModelLang, any>();
@@ -176,6 +224,177 @@ function setModelState(lang: VoiceModelLang, patch: Partial<VoiceModelState>, fo
 
 export function getVoiceModelState(lang: VoiceModelLang): VoiceModelState {
   return store[lang];
+}
+
+export function getDeviceSpeechRecognitionState(lang: VoiceModelLang): DeviceSpeechRecognitionState {
+  return asrStore[lang];
+}
+
+export function lookupVoicePackPhrase(lang: VoiceModelLang, term: string): string | null {
+  const lexicon = store[lang]?.lexicon;
+  if (!lexicon || !term) return null;
+  if (Object.prototype.hasOwnProperty.call(lexicon, term)) return lexicon[term];
+  const lower = term.trim().toLowerCase();
+  for (const [k, v] of Object.entries(lexicon)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return null;
+}
+
+function getSpeechRecognitionModule(): typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('expo-speech-recognition')?.ExpoSpeechRecognitionModule || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshDeviceSpeechRecognition(
+  targetLang?: VoiceModelLang
+): Promise<DeviceSpeechRecognitionState> {
+  const langs: VoiceModelLang[] = targetLang ? [targetLang] : ['mr', 'en'];
+  const checkedAt = new Date().toISOString();
+
+  if (Platform.OS === 'web') {
+    const webRec =
+      typeof window !== 'undefined' &&
+      ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);
+    for (const lang of langs) {
+      const locale = lang === 'mr' ? 'mr-IN' : 'en-IN';
+      const langLabelEn = lang === 'mr' ? 'Marathi' : 'English';
+      const langLabelMr = lang === 'mr' ? 'मराठी' : 'इंग्रजी';
+      asrStore[lang] = {
+        lang,
+        locale,
+        recognitionAvailable: webRec,
+        onDeviceSupported: false,
+        offlineLocaleInstalled: false,
+        localeSupported: webRec,
+        availability: webRec ? 'requires_device_verification' : 'unavailable',
+        servicePackages: [],
+        statusLabelEn: webRec ? 'Web Speech Only (Offline Unverified)' : 'Unavailable in Browser',
+        statusLabelMr: webRec ? 'फक्त वेब स्पीच (ऑफलाइन तपासणी नाही)' : 'ब्राउझरमध्ये उपलब्ध नाही',
+        detailEn: webRec
+          ? `Browser dictation uses web speech services, not Android offline ASR. Offline ${langLabelEn} (${locale}) ASR requires Android offline speech pack + physical device verification.`
+          : `Speech recognition is unavailable in this browser. Offline ${langLabelEn} (${locale}) ASR requires Android offline speech pack + physical device verification.`,
+        detailMr: webRec
+          ? `ब्राउझरमधील बोलून लिहिणे वेब सेवेवर चालते. ऑफलाइन ${langLabelMr} (${locale}) ASR साठी Android ऑफलाइन स्पीच पॅक व प्रत्यक्ष फोनवर तपासणी आवश्यक आहे.`
+          : `या ब्राउझरमध्ये बोलून लिहिण्याची सेवा उपलब्ध नाही. ऑफलाइन ${langLabelMr} (${locale}) ASR साठी Android ऑफलाइन स्पीच पॅक आवश्यक आहे.`,
+        checkedAt,
+      };
+    }
+    emit(true);
+    return asrStore[langs[0]];
+  }
+
+  const mod = getSpeechRecognitionModule();
+  let recognitionAvailable = false;
+  let onDeviceSupported = false;
+  let servicePackages: string[] = [];
+  const installedSet = new Set<string>();
+  const supportedSet = new Set<string>();
+
+  if (mod) {
+    try {
+      recognitionAvailable =
+        typeof mod.isRecognitionAvailable === 'function' ? Boolean(mod.isRecognitionAvailable()) : false;
+    } catch {
+      recognitionAvailable = false;
+    }
+    try {
+      onDeviceSupported =
+        typeof mod.supportsOnDeviceRecognition === 'function'
+          ? Boolean(mod.supportsOnDeviceRecognition())
+          : false;
+    } catch {
+      onDeviceSupported = false;
+    }
+    try {
+      if (typeof mod.getSpeechRecognitionServices === 'function') {
+        servicePackages = (mod.getSpeechRecognitionServices() || []).map((s: string) => String(s));
+      }
+    } catch {}
+    const candidates: (string | undefined)[] = [undefined, 'com.google.android.as', 'com.google.android.tts'];
+    for (const pkg of candidates) {
+      try {
+        if (typeof mod.getSupportedLocales === 'function') {
+          const res = await mod.getSupportedLocales(pkg ? { androidRecognitionServicePackage: pkg } : {});
+          for (const l of res?.installedLocales || []) installedSet.add(norm(l));
+          for (const l of res?.locales || []) supportedSet.add(norm(l));
+        }
+      } catch {}
+    }
+  }
+
+  const hasLocale = (set: Set<string>, lang: VoiceModelLang) =>
+    set.has(`${lang}-in`) || Array.from(set).some((item) => baseOf(item) === lang);
+
+  for (const lang of langs) {
+    const locale = lang === 'mr' ? 'mr-IN' : 'en-IN';
+    const langLabelEn = lang === 'mr' ? 'Marathi' : 'English';
+    const langLabelMr = lang === 'mr' ? 'मराठी' : 'इंग्रजी';
+    const offlineLocaleInstalled = hasLocale(installedSet, lang);
+    const localeSupported = offlineLocaleInstalled || hasLocale(supportedSet, lang);
+
+    let availability: DeviceAsrAvailability;
+    let statusLabelEn: string;
+    let statusLabelMr: string;
+    let detailEn: string;
+    let detailMr: string;
+
+    if (!mod || !recognitionAvailable) {
+      availability = 'unavailable';
+      statusLabelEn = 'Unavailable';
+      statusLabelMr = 'उपलब्ध नाही';
+      detailEn = `Device speech recognition service is unavailable on this device for ${langLabelEn} (${locale}).`;
+      detailMr = `या फोनवर ${langLabelMr} (${locale}) साठी बोलून लिहिण्याची सेवा उपलब्ध नाही.`;
+    } else if (onDeviceSupported && offlineLocaleInstalled) {
+      availability = 'confirmed_offline';
+      statusLabelEn = 'Confirmed Available (Offline)';
+      statusLabelMr = 'ऑफलाइन उपलब्ध (पडताळलेले)';
+      detailEn = `On-device offline ${langLabelEn} (${locale}) ASR is confirmed installed and available on this device.`;
+      detailMr = `या फोनवर ऑफलाइन ${langLabelMr} (${locale}) बोलून लिहिणे उपलब्ध व स्थापित असल्याचे निश्चित झाले आहे.`;
+    } else if (onDeviceSupported && !offlineLocaleInstalled) {
+      availability = 'requires_offline_pack';
+      statusLabelEn = 'Android Offline Pack Required';
+      statusLabelMr = 'Android ऑफलाइन पॅक आवश्यक';
+      detailEn = `On-device offline ${langLabelEn} (${locale}) ASR is not installed yet. Requires Android offline speech pack download + physical device verification.`;
+      detailMr = `ऑफलाइन ${langLabelMr} (${locale}) स्पीच पॅक अद्याप स्थापित नाही. Android ऑफलाइन स्पीच पॅक डाउनलोड करून प्रत्यक्ष फोनवर तपासणे आवश्यक आहे.`;
+    } else if (localeSupported) {
+      availability = 'online_only';
+      statusLabelEn = 'Online Only (Offline ASR Unavailable)';
+      statusLabelMr = 'फक्त ऑनलाइन (ऑफलाइन ASR नाही)';
+      detailEn = `On-device offline ${langLabelEn} (${locale}) ASR is unavailable on this OS/speech service; requires internet or Android 13+ offline speech pack + physical device verification.`;
+      detailMr = `या फोनवर ऑफलाइन ${langLabelMr} (${locale}) ASR उपलब्ध नाही; इंटरनेट किंवा Android 13+ ऑफलाइन स्पीच पॅक व प्रत्यक्ष डिव्हाइस तपासणी आवश्यक आहे.`;
+    } else {
+      availability = 'requires_device_verification';
+      statusLabelEn = 'Unavailable / Needs Device Verification';
+      statusLabelMr = 'उपलब्ध नाही / डिव्हाइस तपासणी आवश्यक';
+      detailEn = `On-device offline ${langLabelEn} (${locale}) ASR could not be confirmed; requires Android offline speech pack + physical device verification.`;
+      detailMr = `ऑफलाइन ${langLabelMr} (${locale}) ASR निश्चित होऊ शकले नाही; Android ऑफलाइन स्पीच पॅक व प्रत्यक्ष डिव्हाइस तपासणी आवश्यक आहे.`;
+    }
+
+    asrStore[lang] = {
+      lang,
+      locale,
+      recognitionAvailable,
+      onDeviceSupported,
+      offlineLocaleInstalled,
+      localeSupported,
+      availability,
+      servicePackages,
+      statusLabelEn,
+      statusLabelMr,
+      detailEn,
+      detailMr,
+      checkedAt,
+    };
+  }
+
+  emit(true);
+  return asrStore[langs[0]];
 }
 
 export function getSpeechRate(): number {
@@ -384,6 +603,7 @@ export async function initializeVoiceModels(): Promise<void> {
     } catch {}
     await refreshUsableOsVoices(lang);
   }
+  await refreshDeviceSpeechRecognition().catch(() => {});
 }
 
 async function fetchManifestModel(lang: VoiceModelLang): Promise<{

@@ -25,6 +25,7 @@ import {
   FamilyMember,
   PregnancyCareRecord,
 } from '../types/storage';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import {
@@ -32,7 +33,7 @@ import {
   validateProximityToFamily,
 } from '../services/locationService';
 import { generatePregnancyTimeline } from '../services/clinicalPriority';
-import { calculateEdd, formatClinicalDate, parseClinicalDate } from '../services/maternalMath';
+import { calculateEdd, parseClinicalDate, toIsoDate } from '../services/maternalMath';
 import { color, useTr } from '../ui';
 import { LocationGateBanner } from './LocationGateBanner';
 import { SpeakButton } from './SpeakButton';
@@ -52,8 +53,6 @@ const DELIVERY_OUTCOMES: { key: DeliveryOutcome; labelEn: string; labelMr: strin
 ];
 
 const QUICK_CARE_ITEMS: { code: string; nameEn: string; nameMr: string }[] = [
-  { code: 'Td-1', nameEn: 'Td Dose 1', nameMr: 'टीडी डोस १' },
-  { code: 'Td-2', nameEn: 'Td Dose 2', nameMr: 'टीडी डोस २' },
   { code: 'IFA', nameEn: 'IFA Tablets', nameMr: 'आयएफए गोळ्या' },
   { code: 'Calcium', nameEn: 'Calcium Tablets', nameMr: 'कॅल्शियम गोळ्या' },
   { code: 'USG', nameEn: 'Ultrasound (USG)', nameMr: 'सोनोग्राफी (USG)' },
@@ -61,14 +60,24 @@ const QUICK_CARE_ITEMS: { code: string; nameEn: string; nameMr: string }[] = [
   { code: 'Blood Sugar', nameEn: 'GDM Blood Sugar', nameMr: 'रक्तातील साखर' },
 ];
 
+const TD_MILESTONE_IDS = ['Td-1', 'Td-2', 'Td-Booster'] as const;
+
+function isStrictIsoDate(val: string): boolean {
+  const s = val.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  return parseClinicalDate(s) != null;
+}
+
 export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
   visible,
   member,
   onClose,
 }) => {
   const tr = useTr();
+  const { user } = useAuth();
+  const canAuthoriseHrp = user?.role === 'CHO' || user?.role === 'ANM';
   const { language } = useLanguage();
-  const { members, families, updatePregnancyCare } = useOfflineData();
+  const { members, families, updatePregnancyCare, createReferralToCho } = useOfflineData();
 
   const liveMember = useMemo(() => {
     if (!member) return null;
@@ -91,13 +100,18 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
   const [eddInput, setEddInput] = useState('');
   const [formalHrp, setFormalHrp] = useState(false);
   const [hrpRecordedBy, setHrpRecordedBy] = useState('');
+  const [screeningAlert, setScreeningAlert] = useState(false);
+  const [ancChecked, setAncChecked] = useState<Record<number, boolean>>({});
   const [ancDates, setAncDates] = useState<Record<number, string>>({});
+  const [tdChecked, setTdChecked] = useState<Record<string, boolean>>({});
+  const [tdDates, setTdDates] = useState<Record<string, string>>({});
   const [ancHb, setAncHb] = useState('');
   const [ancBp, setAncBp] = useState('');
   const [referralNote, setReferralNote] = useState('');
   const [deliveryDate, setDeliveryDate] = useState('');
   const [deliveryOutcome, setDeliveryOutcome] = useState<DeliveryOutcome | undefined>(undefined);
   const [pncDays, setPncDays] = useState<number[]>([]);
+  const [pncDates, setPncDates] = useState<Record<number, string>>({});
   const [careTags, setCareTags] = useState<Record<string, CareTagStatus>>({});
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -110,14 +124,49 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
     setEddInput(liveMember.expectedDeliveryDate || '');
     setFormalHrp(Boolean(liveMember.isHrp));
     setHrpRecordedBy(liveMember.hrpRecordedBy || '');
+    setScreeningAlert(
+      Boolean(
+        liveMember.screeningAlert ||
+          liveMember.pregnancyCare?.screeningAlert ||
+          liveMember.pregnancyCare?.careTags?.screeningAlert === 'Given' ||
+          (liveMember.pregnancyCare?.highRiskFactors && liveMember.pregnancyCare.highRiskFactors.length > 0)
+      )
+    );
+    const ancDoneMap: Record<number, boolean> = {};
     const map: Record<number, string> = {};
     for (const v of liveMember.pregnancyCare?.ancVisits || []) {
-      map[v.visitNumber] = v.date;
+      ancDoneMap[v.visitNumber] = true;
+      map[v.visitNumber] = toIsoDate(v.date) || v.date || '';
     }
+    setAncChecked(ancDoneMap);
     setAncDates(map);
-    setDeliveryDate(liveMember.deliveryDate || '');
+
+    const tdDoneMap: Record<string, boolean> = {};
+    const tdDateMap: Record<string, string> = {};
+    const storedTd = liveMember.pregnancyCare?.tdVisits || {};
+    for (const tdId of TD_MILESTONE_IDS) {
+      const rec = storedTd[tdId];
+      const tag = liveMember.pregnancyCare?.careTags?.[tdId] || liveMember.pregnancyCare?.tags?.[tdId];
+      if (rec?.status === 'Given' || tag === 'Given') {
+        tdDoneMap[tdId] = true;
+        tdDateMap[tdId] = rec?.date ? toIsoDate(rec.date) || rec.date : '';
+      }
+    }
+    setTdChecked(tdDoneMap);
+    setTdDates(tdDateMap);
+
+    setDeliveryDate(liveMember.deliveryDate || liveMember.pregnancyCare?.outcomeDate || '');
     setDeliveryOutcome(liveMember.deliveryOutcome);
     setPncDays(liveMember.pregnancyCare?.pncDays || []);
+    const pncDateMap: Record<number, string> = {};
+    const storedPnc = liveMember.pregnancyCare?.pncVisits || {};
+    for (const day of [3, 7, 14, 21, 28, 42]) {
+      const rec = storedPnc[String(day)] || storedPnc[`D${day}`] || storedPnc[`PNC-D${day}`];
+      if (rec?.date) {
+        pncDateMap[day] = toIsoDate(rec.date) || rec.date;
+      }
+    }
+    setPncDates(pncDateMap);
     setCareTags(liveMember.pregnancyCare?.careTags || {});
   }, [liveMember?.id, visible]);
 
@@ -127,17 +176,19 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
     setLmpInput(val);
     const parsed = parseClinicalDate(val);
     if (parsed) {
-      setEddInput(formatClinicalDate(calculateEdd(parsed)));
+      setEddInput(toIsoDate(calculateEdd(parsed)) || '');
     }
   };
 
   const toggleAncDone = (num: 1 | 2 | 3 | 4) => {
-    setAncDates((prev) => {
-      const next = { ...prev };
-      if (next[num]) delete next[num];
-      else next[num] = formatClinicalDate(new Date());
-      return next;
+    setAncChecked((prev) => {
+      const nextOn = !prev[num];
+      return { ...prev, [num]: nextOn };
     });
+  };
+
+  const toggleTdDone = (tdId: string) => {
+    setTdChecked((prev) => ({ ...prev, [tdId]: !prev[tdId] }));
   };
 
   const togglePncDay = (day: number) => {
@@ -155,7 +206,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
 
   const handleSave = async () => {
     setError('');
-    if (formalHrp && !hrpRecordedBy.trim()) {
+    if (canAuthoriseHrp && formalHrp && !hrpRecordedBy.trim()) {
       setError(
         tr(
           'High-risk pregnancy status can only be saved with the authorising clinician / ANM / CHO name.',
@@ -165,11 +216,64 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
       return;
     }
 
+    // Validate completion ISO dates for checked ANC, Td, and PNC milestones
+    for (const num of [1, 2, 3, 4] as const) {
+      if (ancChecked[num] && !isStrictIsoDate(ancDates[num] || '')) {
+        setError(
+          tr(
+            `Enter actual completion date (YYYY-MM-DD) for ANC-${num}.`,
+            `ANC-${num} पूर्ण झाल्याची खरी तारीख (YYYY-MM-DD) नोंदवा.`
+          )
+        );
+        return;
+      }
+    }
+    for (const tdId of TD_MILESTONE_IDS) {
+      if (tdChecked[tdId] && !isStrictIsoDate(tdDates[tdId] || '')) {
+        setError(
+          tr(
+            `Enter actual completion date (YYYY-MM-DD) for ${tdId}.`,
+            `${tdId} दिल्याची खरी तारीख (YYYY-MM-DD) नोंदवा.`
+          )
+        );
+        return;
+      }
+    }
+    for (const day of pncDays) {
+      if (!isStrictIsoDate(pncDates[day] || '')) {
+        setError(
+          tr(
+            `Enter actual completion date (YYYY-MM-DD) for HBNC Day ${day}.`,
+            `HBNC दिवस ${day} पूर्ण झाल्याची खरी तारीख (YYYY-MM-DD) नोंदवा.`
+          )
+        );
+        return;
+      }
+    }
+
+    if (deliveryDate.trim() && !parseClinicalDate(deliveryDate.trim())) {
+      setError(
+        tr(
+          'Enter a valid delivery date (YYYY-MM-DD).',
+          'कृपया प्रसूतीची योग्य तारीख (YYYY-MM-DD) नोंदवा.'
+        )
+      );
+      return;
+    }
+    if (deliveryOutcome && !deliveryDate.trim()) {
+      setError(
+        tr(
+          'Record Verification Required: Enter actual delivery date before scheduling HBNC visits.',
+          'नोंद पडताळणी आवश्यक: HBNC गृहभेटींचे वेळापत्रक ठरवण्यापूर्वी प्रसूतीची खरी तारीख नोंदवा.'
+        )
+      );
+      return;
+    }
+
     setSaving(true);
     try {
-      const locCheck = proximity?.valid
-        ? proximity
-        : await validateProximityToFamily(family?.location);
+      // Fresh per-mutation GPS validation at exact submit time (never reuse cached proximity)
+      const locCheck = await validateProximityToFamily(family?.location);
       setProximity(locCheck);
       if (!locCheck.valid) {
         // Draft stays untouched!
@@ -177,15 +281,16 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
         return;
       }
 
+      const nowIso = new Date().toISOString();
       const existingVisits = [...(liveMember.pregnancyCare?.ancVisits || [])];
       const byNum = new Map(existingVisits.map((v) => [v.visitNumber, v]));
       ([1, 2, 3, 4] as const).forEach((num) => {
-        if (ancDates[num]) {
+        if (ancChecked[num] && ancDates[num]?.trim()) {
           const prev = byNum.get(num);
           byNum.set(num, {
             ...(prev || {}),
             visitNumber: num,
-            date: ancDates[num],
+            date: ancDates[num].trim(),
             ...(num === 1 || !prev
               ? {
                   ...(ancHb.trim() ? { hb: Number(ancHb) } : {}),
@@ -204,21 +309,56 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
         }
       });
 
-      const hasDelivered = Boolean(deliveryOutcome || deliveryDate.trim());
+      const nextTdVisits: Record<string, { status: CareTagStatus; date?: string }> = {};
+      const nextCareTags: Record<string, CareTagStatus> = { ...careTags };
+      for (const tdId of TD_MILESTONE_IDS) {
+        if (tdChecked[tdId] && tdDates[tdId]?.trim()) {
+          nextTdVisits[tdId] = { status: 'Given', date: tdDates[tdId].trim() };
+          nextCareTags[tdId] = 'Given';
+        } else {
+          delete nextCareTags[tdId];
+        }
+      }
+
+      const nextPncVisits: Record<string, { status: CareTagStatus; date?: string }> = {};
+      for (const day of pncDays) {
+        nextPncVisits[String(day)] = { status: 'Given', date: pncDates[day].trim() };
+      }
+
+      const normalizedDeliveryDate = deliveryDate.trim()
+        ? toIsoDate(deliveryDate.trim()) || deliveryDate.trim()
+        : undefined;
+      const hasDelivered = Boolean(deliveryOutcome || normalizedDeliveryDate);
+      const prevHighRisk = (liveMember.pregnancyCare?.highRiskFactors || []).filter(
+        (f) => f !== 'Suspected High-Risk Screening Alert'
+      );
+      if (screeningAlert) {
+        prevHighRisk.push('Suspected High-Risk Screening Alert');
+      }
+
       const nextCare: PregnancyCareRecord = {
         ...(liveMember.pregnancyCare || {}),
-        careTags,
+        careTags: nextCareTags,
         ancVisits: Array.from(byNum.values()),
+        tdVisits: nextTdVisits,
         pncDays,
+        pncVisits: nextPncVisits,
+        screeningAlert,
+        screeningAlertAt: screeningAlert ? liveMember.pregnancyCare?.screeningAlertAt || nowIso : undefined,
+        highRiskFactors: prevHighRisk.length > 0 ? prevHighRisk : undefined,
         outcome:
           deliveryOutcome === 'live_birth' || deliveryOutcome === 'stillbirth'
             ? 'Delivered'
             : deliveryOutcome === 'miscarriage' || deliveryOutcome === 'abortion'
             ? 'Abortion'
             : 'Ongoing',
-        outcomeDate: deliveryDate.trim() || undefined,
-        updatedAt: new Date().toISOString(),
+        outcomeDate: normalizedDeliveryDate,
+        updatedAt: nowIso,
       };
+
+      const wasAlertActive = Boolean(
+        liveMember.screeningAlert || liveMember.pregnancyCare?.screeningAlert
+      );
 
       await updatePregnancyCare(
         liveMember.id,
@@ -227,14 +367,35 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
           pregnancyRegistrationDate: regDate.trim() || undefined,
           lmpDate: lmpInput.trim() || undefined,
           expectedDeliveryDate: eddInput.trim() || undefined,
-          isHrp: formalHrp,
-          hrpRecordedBy: formalHrp ? hrpRecordedBy.trim() : undefined,
-          deliveryDate: deliveryDate.trim() || undefined,
+          ...(canAuthoriseHrp
+            ? {
+                isHrp: formalHrp,
+                hrpRecordedBy: formalHrp ? hrpRecordedBy.trim() : undefined,
+                hrpReviewedBy: user?.name || user?.role,
+              }
+            : {}),
+          screeningAlert,
+          screeningAlertAt: screeningAlert ? liveMember.screeningAlertAt || nowIso : undefined,
+          deliveryDate: normalizedDeliveryDate,
           deliveryOutcome,
           pregnancyCare: nextCare,
         },
         locCheck.evidence
       );
+
+      if (screeningAlert && !wasAlertActive) {
+        await createReferralToCho({
+          familyUnitId: liveMember.familyUnitId,
+          familyMemberId: liveMember.id,
+          name: liveMember.name,
+          phone: liveMember.phone,
+          houseNumber: family?.houseNumber,
+          villageName: family?.areaName || family?.villageName,
+          reason:
+            referralNote.trim() ||
+            'Suspected High-Risk Pregnancy Screening Alert (ANM/CHO review required)',
+        });
+      }
 
       onClose();
     } catch (e: any) {
@@ -322,13 +483,16 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                 <SpeakButton id={`preg-progress-${liveMember.id}`} text={progressSpeech} />
               </View>
               <StepProgressTrack
-                steps={timeline.milestones.slice(0, 6).map((m, idx) => ({
+                steps={timeline.milestones.slice(0, 7).map((m) => ({
                   key: m.id,
-                  label: timeline.phase === 'POSTNATAL' ? m.id.replace('PNC-', '') : `ANC ${idx + 1}`,
+                  label:
+                    timeline.phase === 'POSTNATAL'
+                      ? m.id.replace('PNC-', '')
+                      : m.id.replace('ANC-', 'ANC '),
                   status:
                     m.status === 'Completed'
                       ? 'done'
-                      : m.status === 'Overdue'
+                      : m.status === 'Overdue' || m.status === 'Record Verification Required'
                       ? 'overdue'
                       : m.status === 'Due'
                       ? 'active'
@@ -342,6 +506,16 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                 </Text>
               ) : null}
             </View>
+
+            {/* Verification Alert (e.g. missing delivery date on postnatal record) */}
+            {timeline.verificationIssueEn ? (
+              <View style={styles.alertBox}>
+                <ShieldAlert size={16} color="#B91C1C" />
+                <Text style={[styles.alertText, { color: color.redText, fontWeight: '700' }]}>
+                  {tr(timeline.verificationIssueEn, timeline.verificationIssueMr || timeline.verificationIssueEn)}
+                </Text>
+              </View>
+            ) : null}
 
             {/* Screening Alerts (Distinct from formal HRP diagnosis) */}
             {timeline.screeningAlerts.map((alert, i) => (
@@ -383,68 +557,143 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
               />
             </View>
 
-            {/* Formally Recorded HRP */}
+            {/* Read-only Formal HRP + Suspected High-Risk Screening Alert Toggle */}
             <View style={styles.cardBox}>
-              <TouchableOpacity onPress={() => setFormalHrp(!formalHrp)} style={styles.checkRow}>
-                <View style={[styles.checkbox, formalHrp && styles.checkboxDanger]}>
-                  {formalHrp ? <Check size={14} color="#FFF" /> : null}
+              <Text style={styles.checkTitle}>
+                {tr('Formal High-Risk Pregnancy (HRP) Status', 'अधिकृत उच्च-जोखीम गर्भधारणा (HRP) स्थिती')}
+              </Text>
+              <Text style={styles.checkSub}>
+                {liveMember.isHrp
+                  ? tr(
+                      `Formally diagnosed HRP${liveMember.hrpRecordedBy ? ` (${liveMember.hrpRecordedBy})` : ''}.`,
+                      `अधिकृत HRP नोंदवलेले${liveMember.hrpRecordedBy ? ` (${liveMember.hrpRecordedBy})` : ''}.`
+                    )
+                  : tr(
+                      'Not formally diagnosed as HRP. Only CHO / ANM can authorise formal HRP status.',
+                      'अधिकृत HRP नोंदवलेले नाही. केवळ CHO / ANM अधिकृत HRP नोंदवू शकतात.'
+                    )}
+              </Text>
+
+              {canAuthoriseHrp ? (
+                <>
+                  <TouchableOpacity onPress={() => setFormalHrp(!formalHrp)} style={styles.checkRow}>
+                    <View style={[styles.checkbox, formalHrp && styles.checkboxDanger]}>
+                      {formalHrp ? <Check size={14} color="#FFF" /> : null}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.checkTitle}>
+                        {tr('Authorise Formal HRP Status (CHO / ANM)', 'अधिकृत HRP स्थिती प्रमाणित करा (CHO / ANM)')}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                  {formalHrp ? (
+                    <TextInput
+                      value={hrpRecordedBy}
+                      onChangeText={setHrpRecordedBy}
+                      placeholder={tr('Recorded by (Doctor / CHO / ANM name)', 'प्रमाणित करणाऱ्या डॉक्टर / ANM चे नाव')}
+                      style={styles.input}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+
+              <TouchableOpacity onPress={() => setScreeningAlert(!screeningAlert)} style={styles.checkRow}>
+                <View style={[styles.checkbox, screeningAlert && styles.checkboxWarn]}>
+                  {screeningAlert ? <Check size={14} color="#FFF" /> : null}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.checkTitle}>
-                    {tr('Formally Recorded High-Risk Pregnancy (HRP)', 'अधिकृत नोंदवलेली उच्च-जोखीम गर्भधारणा (HRP)')}
+                    {tr('Suspected High-Risk Screening Alert', 'उच्च-जोखीम संशय तपासणी इशारा')}
                   </Text>
                   <Text style={styles.checkSub}>
                     {tr(
-                      'Select only if diagnosed & documented by an ANM / Medical Officer.',
-                      'केवळ ANM किंवा वैद्यकीय अधिकाऱ्यांनी प्रमाणित केल्यास निवडा.'
+                      'Creates an ANM/CHO review referral without setting formal HRP diagnosis.',
+                      'अधिकृत HRP न लावता ANM/CHO तपासणीसाठी संदर्भ इशारा पाठवते.'
                     )}
                   </Text>
                 </View>
               </TouchableOpacity>
-              {formalHrp ? (
-                <TextInput
-                  value={hrpRecordedBy}
-                  onChangeText={setHrpRecordedBy}
-                  placeholder={tr('Recorded by (Doctor / CHO / ANM name)', 'प्रमाणित करणाऱ्या डॉक्टर / ANM चे नाव')}
-                  style={styles.input}
-                />
-              ) : null}
             </View>
 
             {/* Milestones Checklist */}
             <Text style={styles.sectionTitle}>
               {timeline.phase === 'POSTNATAL'
                 ? tr('Postnatal Care (HBNC) Visits', 'प्रसूतीपश्चात गृहभेट टप्पे')
-                : tr('ANC Care Milestones', 'प्रसूतीपूर्व तपासणी टप्पे (ANC)')}
+                : tr('ANC & Td Care Milestones', 'प्रसूतीपूर्व व टीडी तपासणी टप्पे')}
             </Text>
 
             {timeline.phase !== 'POSTNATAL' ? (
               <View style={{ gap: 8 }}>
-                {timeline.milestones.map((ms, idx) => {
-                  const num = (idx + 1) as 1 | 2 | 3 | 4;
-                  const doneDate = ancDates[num];
-                  return (
-                    <TouchableOpacity
-                      key={ms.id}
-                      onPress={() => toggleAncDone(num)}
-                      style={[styles.msCard, doneDate && styles.msCardDone]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.msTitle}>{tr(ms.titleEn, ms.titleMr)}</Text>
-                        <Text style={styles.msSub}>
-                          {doneDate
-                            ? `${tr('Completed:', 'पूर्ण:')} ${doneDate}`
-                            : `${tr(ms.windowLabelEn, ms.windowLabelMr)}${
-                                ms.dueDateIso ? ` • ${tr('Due', 'देय')}: ${ms.dueDateIso}` : ''
-                              } • ${ms.status}`}
-                        </Text>
+                {timeline.milestones
+                  .filter((ms) => ms.id.startsWith('ANC-'))
+                  .map((ms, idx) => {
+                    const num = (idx + 1) as 1 | 2 | 3 | 4;
+                    const checked = Boolean(ancChecked[num]);
+                    const doneDate = ancDates[num] || '';
+                    return (
+                      <View key={ms.id} style={[styles.msCardCol, checked && styles.msCardDone]}>
+                        <TouchableOpacity onPress={() => toggleAncDone(num)} style={styles.msTopRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.msTitle}>{tr(ms.titleEn, ms.titleMr)}</Text>
+                            <Text style={styles.msSub}>
+                              {checked && doneDate
+                                ? `${tr('Completed:', 'पूर्ण:')} ${doneDate}`
+                                : `${tr(ms.windowLabelEn, ms.windowLabelMr)}${
+                                    ms.dueDateIso ? ` • ${tr('Due', 'देय')}: ${ms.dueDateIso}` : ''
+                                  } • ${ms.status}`}
+                            </Text>
+                          </View>
+                          <View style={[styles.checkbox, checked && styles.checkboxOk]}>
+                            {checked ? <Check size={14} color="#FFF" /> : null}
+                          </View>
+                        </TouchableOpacity>
+                        {checked ? (
+                          <TextInput
+                            value={doneDate}
+                            onChangeText={(v) => setAncDates((prev) => ({ ...prev, [num]: v }))}
+                            placeholder={tr('Completed Date (YYYY-MM-DD)', 'पूर्ण तारीख (YYYY-MM-DD)')}
+                            style={styles.input}
+                          />
+                        ) : null}
                       </View>
-                      <View style={[styles.checkbox, doneDate && styles.checkboxOk]}>
-                        {doneDate ? <Check size={14} color="#FFF" /> : null}
+                    );
+                  })}
+
+                <Text style={styles.sectionTitle}>{tr('Maternal Td Vaccination Milestones', 'माता टीडी लसीकरण टप्पे')}</Text>
+                {timeline.milestones
+                  .filter((ms) => ms.id.startsWith('Td-'))
+                  .map((ms) => {
+                    const checked = Boolean(tdChecked[ms.id]);
+                    const doneDate = tdDates[ms.id] || '';
+                    return (
+                      <View key={ms.id} style={[styles.msCardCol, checked && styles.msCardDone]}>
+                        <TouchableOpacity onPress={() => toggleTdDone(ms.id)} style={styles.msTopRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.msTitle}>{tr(ms.titleEn, ms.titleMr)}</Text>
+                            <Text style={styles.msSub}>
+                              {checked && doneDate
+                                ? `${tr('Completed:', 'पूर्ण:')} ${doneDate}`
+                                : `${tr(ms.windowLabelEn, ms.windowLabelMr)}${
+                                    ms.dueDateIso ? ` • ${tr('Due', 'देय')}: ${ms.dueDateIso}` : ''
+                                  } • ${ms.status}`}
+                            </Text>
+                          </View>
+                          <View style={[styles.checkbox, checked && styles.checkboxOk]}>
+                            {checked ? <Check size={14} color="#FFF" /> : null}
+                          </View>
+                        </TouchableOpacity>
+                        {checked ? (
+                          <TextInput
+                            value={doneDate}
+                            onChangeText={(v) => setTdDates((prev) => ({ ...prev, [ms.id]: v }))}
+                            placeholder={tr('Completed Date (YYYY-MM-DD)', 'पूर्ण तारीख (YYYY-MM-DD)')}
+                            style={styles.input}
+                          />
+                        ) : null}
                       </View>
-                    </TouchableOpacity>
-                  );
-                })}
+                    );
+                  })}
+
                 <View style={styles.row2}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.lbl}>{tr('Latest Hb (g/dL)', 'नवीनतम हिमोग्लोबिन')}</Text>
@@ -468,21 +717,36 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                 </View>
               </View>
             ) : (
-              <View style={styles.pncWrap}>
-                {([3, 7, 14, 21, 28, 42] as const).map((day) => {
-                  const active = pncDays.includes(day);
-                  return (
-                    <TouchableOpacity
-                      key={day}
-                      onPress={() => togglePncDay(day)}
-                      style={[styles.pncChip, active && styles.pncChipOn]}
-                    >
-                      <Text style={[styles.pncText, active && { color: '#FFF' }]}>
-                        {tr(`Day ${day}`, `दिवस ${day}`)}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View style={{ gap: 8 }}>
+                <View style={styles.pncWrap}>
+                  {([3, 7, 14, 21, 28, 42] as const).map((day) => {
+                    const active = pncDays.includes(day);
+                    return (
+                      <TouchableOpacity
+                        key={day}
+                        onPress={() => togglePncDay(day)}
+                        style={[styles.pncChip, active && styles.pncChipOn]}
+                      >
+                        <Text style={[styles.pncText, active && { color: '#FFF' }]}>
+                          {tr(`Day ${day}`, `दिवस ${day}`)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                {pncDays.map((day) => (
+                  <View key={`pnc-date-${day}`}>
+                    <Text style={styles.lbl}>
+                      {tr(`Day ${day} Visit Completed Date (YYYY-MM-DD)`, `दिवस ${day} भेट पूर्ण तारीख (YYYY-MM-DD)`)}
+                    </Text>
+                    <TextInput
+                      value={pncDates[day] || ''}
+                      onChangeText={(v) => setPncDates((prev) => ({ ...prev, [day]: v }))}
+                      placeholder="YYYY-MM-DD"
+                      style={styles.input}
+                    />
+                  </View>
+                ))}
               </View>
             )}
 
@@ -640,9 +904,24 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   checkboxDanger: { borderColor: color.red, backgroundColor: color.red },
+  checkboxWarn: { borderColor: color.amber, backgroundColor: color.amber },
   checkboxOk: { borderColor: color.green, backgroundColor: color.green },
   checkTitle: { fontSize: 13, fontWeight: '700', color: color.ink, lineHeight: 19 },
   checkSub: { fontSize: 12, color: color.muted, marginTop: 2, lineHeight: 17 },
+  msCardCol: {
+    borderWidth: 1,
+    borderColor: color.line,
+    borderRadius: 10,
+    padding: 12,
+    gap: 8,
+    backgroundColor: color.surface,
+  },
+  msTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 40,
+  },
   msCard: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -54,6 +54,94 @@ function finish(session: Session) {
 export const speechLocale = (language: string) =>
   language === 'mr' ? 'mr-IN' : 'en-IN';
 
+export interface DeviceAsrInspection {
+  locale: 'en-IN' | 'mr-IN';
+  recognitionAvailable: boolean;
+  onDeviceSupported: boolean;
+  offlineLocaleInstalled: boolean;
+  localeSupported: boolean;
+  status: 'confirmed_offline' | 'requires_offline_pack' | 'online_only' | 'requires_device_verification' | 'unavailable';
+}
+
+/**
+ * Inspects real device speech recognition capability via ExpoSpeechRecognitionModule
+ * (distinct from the app's offline EN/MR phrase & pronunciation pack).
+ */
+export async function inspectDeviceAsrSupport(language: string): Promise<DeviceAsrInspection> {
+  const locale = speechLocale(language) as 'en-IN' | 'mr-IN';
+  const base = locale.split('-')[0];
+  let recognitionAvailable = false;
+  let onDeviceSupported = false;
+  let offlineLocaleInstalled = false;
+  let localeSupported = false;
+
+  try {
+    recognitionAvailable =
+      typeof ExpoSpeechRecognitionModule.isRecognitionAvailable === 'function'
+        ? Boolean(ExpoSpeechRecognitionModule.isRecognitionAvailable())
+        : false;
+  } catch {
+    recognitionAvailable = false;
+  }
+
+  if (!recognitionAvailable) {
+    return {
+      locale,
+      recognitionAvailable: false,
+      onDeviceSupported: false,
+      offlineLocaleInstalled: false,
+      localeSupported: false,
+      status: 'unavailable',
+    };
+  }
+
+  try {
+    onDeviceSupported =
+      typeof ExpoSpeechRecognitionModule.supportsOnDeviceRecognition === 'function'
+        ? Boolean(ExpoSpeechRecognitionModule.supportsOnDeviceRecognition())
+        : false;
+  } catch {
+    onDeviceSupported = false;
+  }
+
+  const norm = (l: string) => String(l || '').replace('_', '-').toLowerCase();
+  const matches = (list: string[] | undefined) =>
+    (list || []).some((item) => {
+      const n = norm(item);
+      return n === norm(locale) || n.split('-')[0] === base;
+    });
+
+  for (const pkg of [undefined, 'com.google.android.as', 'com.google.android.tts'] as (string | undefined)[]) {
+    try {
+      if (typeof ExpoSpeechRecognitionModule.getSupportedLocales === 'function') {
+        const res = await ExpoSpeechRecognitionModule.getSupportedLocales(
+          pkg ? { androidRecognitionServicePackage: pkg } : {}
+        );
+        if (matches(res?.installedLocales)) offlineLocaleInstalled = true;
+        if (matches(res?.locales) || matches(res?.installedLocales)) localeSupported = true;
+      }
+    } catch {}
+  }
+
+  const status: DeviceAsrInspection['status'] =
+    onDeviceSupported && offlineLocaleInstalled
+      ? 'confirmed_offline'
+      : onDeviceSupported
+      ? 'requires_offline_pack'
+      : localeSupported
+      ? 'online_only'
+      : 'requires_device_verification';
+
+  return {
+    locale,
+    recognitionAvailable,
+    onDeviceSupported,
+    offlineLocaleInstalled,
+    localeSupported,
+    status,
+  };
+}
+
 export const Dictation = {
   /** Start listening for a field. Returns the session id. */
   start(lang: string, handlers: DictationHandlers): number {
@@ -102,8 +190,8 @@ export const Dictation = {
           return;
         }
 
-        // The speech model for the worker's language must be fully on the phone first.
-        // Missing → ask to download; downloading → say so. Never start a half-working recognizer.
+        // Check Android OS offline speech recognition (ASR) availability separately from app phrase packs.
+        // Missing → ask to download system offline speech pack; downloading → say so.
         let pack = getVoicePackState(lang);
         if (pack !== 'downloading' && pack !== 'scheduled' && pack !== 'ready') {
           try {

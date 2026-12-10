@@ -154,9 +154,8 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
 
     setSaving(true);
     try {
-      const locCheck = proximity?.valid
-        ? proximity
-        : await validateProximityToFamily(family?.location);
+      // Always perform a fresh per-mutation GPS validation (never reuse cached mount proximity)
+      const locCheck = await validateProximityToFamily(family?.location);
       setProximity(locCheck);
       if (!locCheck.valid) {
         // Preserve draft edits without clearing inputs!

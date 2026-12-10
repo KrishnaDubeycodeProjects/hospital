@@ -23,7 +23,7 @@ import {
   VisitLog,
 } from '../types/storage';
 import { formatBuildingLabel } from './locationHeatmap';
-import { calculateEdd, formatClinicalDate, parseClinicalDate } from './maternalMath';
+import { calculateEdd, formatClinicalDate, parseClinicalDate, toIsoDate } from './maternalMath';
 
 export type HealthcarePriorityLevel = 'Urgent' | 'Due' | 'Upcoming' | 'Routine';
 
@@ -64,6 +64,8 @@ export interface UipScheduleEntry {
   dueAgeDays: number;
   windowEndAgeDays: number;
   maxAgeDays?: number;
+  dueAgeMonths?: number;
+  windowEndAgeMonths?: number;
   officialSchedule: true;
   configurableLocalApproval?: boolean;
   localProgramNoteEn?: string;
@@ -115,7 +117,12 @@ export interface ChildImmunisationTimeline {
   priorityLevel: HealthcarePriorityLevel;
 }
 
-export type MilestoneStatus = 'Completed' | 'Due' | 'Overdue' | 'Upcoming';
+export type MilestoneStatus =
+  | 'Completed'
+  | 'Due'
+  | 'Overdue'
+  | 'Upcoming'
+  | 'Record Verification Required';
 
 export interface PregnancyMilestone {
   id: string;
@@ -141,6 +148,8 @@ export interface PregnancyTimelineSummary {
   deliveryOutcome?: FamilyMember['deliveryOutcome'];
   gestationalWeeks: number | null;
   datesReliable: boolean;
+  verificationIssueEn?: string;
+  verificationIssueMr?: string;
   formallyHighRisk: boolean;
   hrpRecordedBy?: string;
   screeningAlerts: { en: string; mr: string }[];
@@ -214,8 +223,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeEn: 'At Birth (within 24 hrs)',
     scheduledAgeMr: 'जन्मावेळी (२४ तासांत)',
     dueAgeDays: 0,
-    windowEndAgeDays: 2,
-    maxAgeDays: 2,
+    windowEndAgeDays: 1,
+    maxAgeDays: 1,
     officialSchedule: true,
   },
   {
@@ -379,6 +388,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    dueAgeMonths: 9,
+    windowEndAgeMonths: 10,
     maxAgeDays: 1825,
     officialSchedule: true,
   },
@@ -391,6 +402,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    dueAgeMonths: 9,
+    windowEndAgeMonths: 10,
     maxAgeDays: 1825,
     officialSchedule: true,
   },
@@ -403,6 +416,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    dueAgeMonths: 9,
+    windowEndAgeMonths: 10,
     maxAgeDays: 730,
     officialSchedule: true,
   },
@@ -416,6 +431,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    dueAgeMonths: 9,
+    windowEndAgeMonths: 10,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -428,6 +445,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '९ महिने',
     dueAgeDays: 270,
     windowEndAgeDays: 300,
+    dueAgeMonths: 9,
+    windowEndAgeMonths: 10,
     maxAgeDays: 5475,
     officialSchedule: true,
     configurableLocalApproval: true,
@@ -444,6 +463,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६–२४ महिने',
     dueAgeDays: 480,
     windowEndAgeDays: 730,
+    dueAgeMonths: 16,
+    windowEndAgeMonths: 24,
     maxAgeDays: 1825,
     officialSchedule: true,
   },
@@ -456,6 +477,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६–२४ महिने',
     dueAgeDays: 480,
     windowEndAgeDays: 730,
+    dueAgeMonths: 16,
+    windowEndAgeMonths: 24,
     maxAgeDays: 2555,
     officialSchedule: true,
   },
@@ -468,6 +491,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६–२४ महिने',
     dueAgeDays: 480,
     windowEndAgeDays: 730,
+    dueAgeMonths: 16,
+    windowEndAgeMonths: 24,
     maxAgeDays: 1825,
     officialSchedule: true,
   },
@@ -480,6 +505,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६–२४ महिने',
     dueAgeDays: 480,
     windowEndAgeDays: 730,
+    dueAgeMonths: 16,
+    windowEndAgeMonths: 24,
     maxAgeDays: 5475,
     officialSchedule: true,
     configurableLocalApproval: true,
@@ -496,6 +523,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६–१८ महिने',
     dueAgeDays: 480,
     windowEndAgeDays: 570,
+    dueAgeMonths: 16,
+    windowEndAgeMonths: 18,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -509,6 +538,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '२४ महिने (२ वर्षे)',
     dueAgeDays: 730,
     windowEndAgeDays: 760,
+    dueAgeMonths: 24,
+    windowEndAgeMonths: 25,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -522,6 +553,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '३० महिने (२.५ वर्षे)',
     dueAgeDays: 912,
     windowEndAgeDays: 942,
+    dueAgeMonths: 30,
+    windowEndAgeMonths: 31,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -535,6 +568,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '३६ महिने (३ वर्षे)',
     dueAgeDays: 1095,
     windowEndAgeDays: 1125,
+    dueAgeMonths: 36,
+    windowEndAgeMonths: 37,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -548,6 +583,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '४२ महिने (३.५ वर्षे)',
     dueAgeDays: 1277,
     windowEndAgeDays: 1307,
+    dueAgeMonths: 42,
+    windowEndAgeMonths: 43,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -561,6 +598,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '४८ महिने (४ वर्षे)',
     dueAgeDays: 1460,
     windowEndAgeDays: 1490,
+    dueAgeMonths: 48,
+    windowEndAgeMonths: 49,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -574,6 +613,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '५४ महिने (४.५ वर्षे)',
     dueAgeDays: 1642,
     windowEndAgeDays: 1672,
+    dueAgeMonths: 54,
+    windowEndAgeMonths: 55,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -587,6 +628,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '६० महिने (५ वर्षे)',
     dueAgeDays: 1825,
     windowEndAgeDays: 1855,
+    dueAgeMonths: 60,
+    windowEndAgeMonths: 61,
     maxAgeDays: 1855,
     officialSchedule: true,
   },
@@ -599,6 +642,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '५–६ वर्षे',
     dueAgeDays: 1825,
     windowEndAgeDays: 2190,
+    dueAgeMonths: 60,
+    windowEndAgeMonths: 72,
     maxAgeDays: 2555,
     officialSchedule: true,
   },
@@ -612,6 +657,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१० वर्षे',
     dueAgeDays: 3650,
     windowEndAgeDays: 4015,
+    dueAgeMonths: 120,
+    windowEndAgeMonths: 132,
     officialSchedule: true,
   },
   {
@@ -624,6 +671,8 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
     scheduledAgeMr: '१६ वर्षे',
     dueAgeDays: 5840,
     windowEndAgeDays: 6205,
+    dueAgeMonths: 192,
+    windowEndAgeMonths: 204,
     officialSchedule: true,
   },
 ];
@@ -631,7 +680,25 @@ export const OFFICIAL_UIP_SCHEDULE: readonly UipScheduleEntry[] = [
 const MS_PER_DAY = 86400000;
 
 function addDays(date: Date, days: number): Date {
-  return new Date(date.getTime() + days * MS_PER_DAY);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+/** True calendar month addition with end-of-month clamping (e.g. Jan 31 + 1m -> Feb 28/29). */
+export function addMonths(date: Date, months: number): Date {
+  const targetMonth = date.getMonth() + months;
+  const probe = new Date(date.getFullYear(), targetMonth, 1);
+  const lastDayOfTarget = new Date(probe.getFullYear(), probe.getMonth() + 1, 0).getDate();
+  return new Date(probe.getFullYear(), probe.getMonth(), Math.min(date.getDate(), lastDayOfTarget));
+}
+
+function computeEntryDueDate(dobDate: Date, entry: UipScheduleEntry): Date {
+  return entry.dueAgeMonths != null ? addMonths(dobDate, entry.dueAgeMonths) : addDays(dobDate, entry.dueAgeDays);
+}
+
+function computeEntryWindowEndDate(dobDate: Date, entry: UipScheduleEntry): Date {
+  return entry.windowEndAgeMonths != null
+    ? addMonths(dobDate, entry.windowEndAgeMonths)
+    : addDays(dobDate, entry.windowEndAgeDays);
 }
 
 function diffDays(later: Date, earlier: Date): number {
@@ -648,7 +715,22 @@ function readExistingDose(
   const keys = [entry.key, ...(entry.legacyKeys || [])];
   for (const k of keys) {
     if (doseRecords && doseRecords[k]) {
-      return doseRecords[k];
+      const rec = doseRecords[k];
+      if (
+        rec.status === 'Administered' &&
+        !rec.administeredDate &&
+        !rec.facilityOrProvider &&
+        !rec.facility &&
+        !rec.provider &&
+        rec.authorisedRecord !== true
+      ) {
+        return {
+          ...rec,
+          status: 'Record Verification Required',
+          authorisedRecord: false,
+        };
+      }
+      return rec;
     }
   }
   for (const k of keys) {
@@ -656,8 +738,9 @@ function readExistingDose(
     if (leg === 'Given') {
       return {
         vaccineKey: entry.key,
-        status: 'Administered',
-        authorisedRecord: true,
+        status: 'Record Verification Required',
+        authorisedRecord: false,
+        notes: 'Legacy "Given" record without administration date or facility — verify MCP card',
       };
     }
     if (leg === 'Not Given') {
@@ -702,8 +785,8 @@ export function generateChildImmunisationTimeline(
     const awaitingLocalApproval = Boolean(
       entry.configurableLocalApproval && !options?.jeEndemicApproved
     );
-    const dueDate = dobReliable && dobDate ? addDays(dobDate, entry.dueAgeDays) : null;
-    const windowEnd = dobReliable && dobDate ? addDays(dobDate, entry.windowEndAgeDays) : null;
+    const dueDate = dobReliable && dobDate ? computeEntryDueDate(dobDate, entry) : null;
+    const windowEnd = dobReliable && dobDate ? computeEntryWindowEndDate(dobDate, entry) : null;
     const dueDateIso = dueDate ? formatClinicalDate(dueDate) : null;
     const windowEndDateIso = windowEnd ? formatClinicalDate(windowEnd) : null;
     const actualDateObj = existing?.administeredDate ? parseClinicalDate(existing.administeredDate) : null;
@@ -728,7 +811,10 @@ export function generateChildImmunisationTimeline(
       }
     } else if (existing?.status === 'Administered' && existing.authorisedRecord !== false) {
       status = 'Administered';
-    } else if (existing?.status === 'Record Verification Required') {
+    } else if (
+      existing?.status === 'Record Verification Required' ||
+      (existing?.status === 'Administered' && existing.authorisedRecord === false)
+    ) {
       status = 'Record Verification Required';
     } else if (existing?.status === 'Deferred') {
       status = 'Deferred';
@@ -756,7 +842,7 @@ export function generateChildImmunisationTimeline(
 
     const nextEntry = OFFICIAL_UIP_SCHEDULE[idx + 1];
     const nextDueIso =
-      nextEntry && dobReliable && dobDate ? formatClinicalDate(addDays(dobDate, nextEntry.dueAgeDays)) : null;
+      nextEntry && dobReliable && dobDate ? formatClinicalDate(computeEntryDueDate(dobDate, nextEntry)) : null;
 
     return {
       key: entry.key,
@@ -867,13 +953,31 @@ export function generatePregnancyTimeline(
   const isPostnatal = Boolean(deliveryDate || deliveryOutcome);
   const gestationalWeeks =
     !isPostnatal && lmpDate ? Math.max(0, Math.min(44, Math.floor(diffDays(todayMidnight, lmpDate) / 7))) : null;
-  const datesReliable = Boolean(lmpDate || eddDate || deliveryDate);
+  const datesReliable = isPostnatal ? Boolean(deliveryDate) : Boolean(lmpDate || eddDate);
+  let verificationIssueEn: string | undefined;
+  let verificationIssueMr: string | undefined;
+  if (isPostnatal && !deliveryDate) {
+    verificationIssueEn = 'Record Verification Required: Enter actual delivery date before scheduling HBNC visits';
+    verificationIssueMr = 'नोंद पडताळणी आवश्यक: HBNC गृहभेटींचे वेळापत्रक ठरवण्यापूर्वी प्रसूतीची खरी तारीख नोंदवा';
+  }
 
   // Formal clinician-recorded HRP status only (never auto-diagnosed).
   const formallyHighRisk = Boolean(member.isHrp);
 
   // Separate screening alerts for ASHA/ANM referral without mutating formal HRP status.
   const screeningAlerts: { en: string; mr: string }[] = [];
+  const hasSuspectedScreeningAlert = Boolean(
+    (care as any)?.screeningAlert ||
+      care?.careTags?.screeningAlert === 'Given' ||
+      care?.tags?.screeningAlert === 'Given' ||
+      (care?.highRiskFactors && care.highRiskFactors.length > 0)
+  );
+  if (hasSuspectedScreeningAlert) {
+    screeningAlerts.push({
+      en: 'Suspected High-Risk Screening Alert — ANM/CHO review required',
+      mr: 'उच्च-जोखीम संशय तपासणी इशारा — ANM/CHO तपासणी आवश्यक',
+    });
+  }
   for (const v of care?.ancVisits || []) {
     if (v.hb != null && Number(v.hb) > 0 && Number(v.hb) < 11) {
       screeningAlerts.push({
@@ -972,22 +1076,115 @@ export function generatePregnancyTimeline(
         windowLabelEn: def.winEn,
         windowLabelMr: def.winMr,
         dueDateIso: dueDate ? formatClinicalDate(dueDate) : null,
-        completedDateIso: done?.date || null,
+        completedDateIso: done?.date ? toIsoDate(done.date) || done.date : null,
+        status,
+        daysOverdue,
+      });
+    }
+
+    // Maternal Td-1, Td-2, and Td-Booster milestones
+    const tdVisits = ((care as any)?.tdVisits || {}) as Record<string, { status?: string; date?: string }>;
+    const td1Record = tdVisits['Td-1'];
+    const td1DoneDate = td1Record?.date ? parseClinicalDate(td1Record.date) : null;
+    const tdDefs: {
+      id: 'Td-1' | 'Td-2' | 'Td-Booster';
+      titleEn: string;
+      titleMr: string;
+      winEn: string;
+      winMr: string;
+      dueDate: Date | null;
+      winEnd: Date | null;
+    }[] = [
+      {
+        id: 'Td-1',
+        titleEn: 'Maternal Td-1 Vaccination',
+        titleMr: 'माता टीडी-१ लसीकरण',
+        winEn: 'Early pregnancy / at registration',
+        winMr: 'गर्भधारणेच्या सुरुवातीस / नोंदणीवेळी',
+        dueDate:
+          regDate ||
+          (lmpDate ? addDays(lmpDate, 10 * 7) : eddDate ? addDays(eddDate, -30 * 7) : null),
+        winEnd: lmpDate ? addDays(lmpDate, 16 * 7) : eddDate ? addDays(eddDate, -24 * 7) : null,
+      },
+      {
+        id: 'Td-2',
+        titleEn: 'Maternal Td-2 Vaccination (4 weeks after Td-1)',
+        titleMr: 'माता टीडी-२ लसीकरण (टीडी-१ नंतर ४ आठवड्यांनी)',
+        winEn: '4 weeks after Td-1',
+        winMr: 'टीडी-१ नंतर ४ आठवड्यांनी',
+        dueDate: td1DoneDate
+          ? addDays(td1DoneDate, 28)
+          : lmpDate
+          ? addDays(lmpDate, 14 * 7)
+          : eddDate
+          ? addDays(eddDate, -26 * 7)
+          : null,
+        winEnd: td1DoneDate
+          ? addDays(td1DoneDate, 42)
+          : lmpDate
+          ? addDays(lmpDate, 24 * 7)
+          : eddDate
+          ? addDays(eddDate, -16 * 7)
+          : null,
+      },
+      {
+        id: 'Td-Booster',
+        titleEn: 'Maternal Td-Booster (if 2 doses received within 3 yrs)',
+        titleMr: 'माता टीडी-बुस्टर (मागील ३ वर्षांत २ डोस घेतले असल्यास)',
+        winEn: 'Single dose in early pregnancy',
+        winMr: 'सुरुवातीच्या गर्भधारणेतील एक बुस्टर डोस',
+        dueDate:
+          regDate ||
+          (lmpDate ? addDays(lmpDate, 12 * 7) : eddDate ? addDays(eddDate, -28 * 7) : null),
+        winEnd: lmpDate ? addDays(lmpDate, 20 * 7) : eddDate ? addDays(eddDate, -20 * 7) : null,
+      },
+    ];
+
+    for (const td of tdDefs) {
+      const tdRec = tdVisits[td.id];
+      const tagStatus = care?.careTags?.[td.id] || care?.tags?.[td.id];
+      const isDone = tdRec?.status === 'Given' || tagStatus === 'Given';
+      let status: MilestoneStatus = 'Upcoming';
+      let daysOverdue = 0;
+      if (isDone) {
+        status = 'Completed';
+      } else if (td.winEnd && diffDays(todayMidnight, td.winEnd) > 0) {
+        status = 'Overdue';
+        daysOverdue = diffDays(todayMidnight, td.winEnd);
+      } else if (td.dueDate && diffDays(todayMidnight, td.dueDate) >= -14) {
+        status = 'Due';
+      }
+
+      milestones.push({
+        id: td.id,
+        phase: 'ANC',
+        titleEn: td.titleEn,
+        titleMr: td.titleMr,
+        windowLabelEn: td.winEn,
+        windowLabelMr: td.winMr,
+        dueDateIso: td.dueDate ? formatClinicalDate(td.dueDate) : null,
+        completedDateIso: isDone && tdRec?.date ? toIsoDate(tdRec.date) || tdRec.date : null,
         status,
         daysOverdue,
       });
     }
   } else {
     const pncDone = new Set((care?.pncDays || []).map((d) => Number(d)));
-    const pncAnchor = deliveryDate || todayMidnight;
+    const pncVisitsMap = care?.pncVisits || {};
     const pncDays = [3, 7, 14, 21, 28, 42] as const;
     for (const dayNum of pncDays) {
-      const due = addDays(pncAnchor, dayNum);
-      const completed = pncDone.has(dayNum);
+      const pncEntry =
+        pncVisitsMap[String(dayNum)] || pncVisitsMap[`D${dayNum}`] || pncVisitsMap[`PNC-D${dayNum}`];
+      const completed = pncEntry?.status === 'Given' || pncDone.has(dayNum);
+      const completedDateIso =
+        completed && pncEntry?.date ? toIsoDate(pncEntry.date) || pncEntry.date : null;
+      const due = deliveryDate ? addDays(deliveryDate, dayNum) : null;
       let status: MilestoneStatus = 'Upcoming';
       let daysOverdue = 0;
       if (completed) {
         status = 'Completed';
+      } else if (!due) {
+        status = 'Record Verification Required';
       } else if (diffDays(todayMidnight, due) > 2) {
         status = 'Overdue';
         daysOverdue = diffDays(todayMidnight, due);
@@ -1001,8 +1198,8 @@ export function generatePregnancyTimeline(
         titleMr: `प्रसूतीपश्चात गृहभेट — दिवस ${dayNum}`,
         windowLabelEn: `Day ${dayNum} after delivery`,
         windowLabelMr: `प्रसूतीनंतर दिवस ${dayNum}`,
-        dueDateIso: formatClinicalDate(due),
-        completedDateIso: completed ? formatClinicalDate(due) : null,
+        dueDateIso: due ? formatClinicalDate(due) : null,
+        completedDateIso,
         status,
         daysOverdue,
       });
@@ -1014,8 +1211,10 @@ export function generatePregnancyTimeline(
   const pendingCount = Math.max(0, requiredCount - completedCount);
   const overdueCount = milestones.filter((m) => m.status === 'Overdue').length;
   const dueCount = milestones.filter((m) => m.status === 'Due').length;
+  const verificationCount = milestones.filter((m) => m.status === 'Record Verification Required').length;
 
   const nextActionMilestone =
+    milestones.find((m) => m.status === 'Record Verification Required') ||
     milestones.find((m) => m.status === 'Overdue') ||
     milestones.find((m) => m.status === 'Due') ||
     milestones.find((m) => m.status === 'Upcoming') ||
@@ -1025,7 +1224,7 @@ export function generatePregnancyTimeline(
   const daysToNextMs = nextMsDue ? diffDays(nextMsDue, todayMidnight) : null;
 
   const priorityLevel: HealthcarePriorityLevel =
-    formallyHighRisk || overdueCount > 0 || screeningAlerts.length > 0
+    formallyHighRisk || overdueCount > 0 || screeningAlerts.length > 0 || verificationCount > 0 || (isPostnatal && !datesReliable)
       ? 'Urgent'
       : dueCount > 0
       ? 'Due'
@@ -1044,6 +1243,8 @@ export function generatePregnancyTimeline(
     deliveryOutcome,
     gestationalWeeks,
     datesReliable,
+    verificationIssueEn,
+    verificationIssueMr,
     formallyHighRisk,
     hrpRecordedBy: member.hrpRecordedBy,
     screeningAlerts,
@@ -1175,7 +1376,14 @@ export function computeMyPriorities(input: {
       reasonEnParts.push(`Screening alert (refer for review): ${tl.screeningAlerts[0].en}`);
       reasonMrParts.push(`तपासणी इशारा (डॉक्टरांना दाखवा): ${tl.screeningAlerts[0].mr}`);
     }
-    if (nextMs && nextMs.status === 'Overdue') {
+    if (tl.verificationIssueEn) {
+      reasonEnParts.push(tl.verificationIssueEn);
+      reasonMrParts.push(tl.verificationIssueMr || tl.verificationIssueEn);
+    }
+    if (nextMs && nextMs.status === 'Record Verification Required') {
+      reasonEnParts.push(`${nextMs.titleEn} — verification required`);
+      reasonMrParts.push(`${nextMs.titleMr} — पडताळणी आवश्यक`);
+    } else if (nextMs && nextMs.status === 'Overdue') {
       reasonEnParts.push(`${nextMs.titleEn} overdue by ${daysOverdue} days`);
       reasonMrParts.push(`${nextMs.titleMr} (${daysOverdue} दिवस थकीत)`);
     } else if (nextMs && nextMs.status === 'Due') {
@@ -1205,13 +1413,17 @@ export function computeMyPriorities(input: {
       reasonEn: reasonEnParts.join(' • ') || 'Maternal check-up scheduled',
       reasonMr: reasonMrParts.join(' • ') || 'मातृत्व तपासणी नियोजित',
       requiredActionEn:
-        tl.screeningAlerts.length > 0 && !tl.formallyHighRisk
+        tl.verificationIssueEn
+          ? 'Enter actual delivery date before scheduling HBNC visits'
+          : tl.screeningAlerts.length > 0 && !tl.formallyHighRisk
           ? 'Refer to ANM/doctor and update pregnancy card'
           : nextMs
           ? `Open card: ${nextMs.titleEn}`
           : 'Open pregnancy care card',
       requiredActionMr:
-        tl.screeningAlerts.length > 0 && !tl.formallyHighRisk
+        tl.verificationIssueMr
+          ? 'HBNC गृहभेटींचे वेळापत्रक ठरवण्यापूर्वी प्रसूतीची खरी तारीख नोंदवा'
+          : tl.screeningAlerts.length > 0 && !tl.formallyHighRisk
           ? 'ANM/डॉक्टरांकडे पाठवा आणि कार्ड अद्ययावत करा'
           : nextMs
           ? `कार्ड उघडा: ${nextMs.titleMr}`
