@@ -1365,3 +1365,16 @@ test('locationService prefers NativeModules.NativeGps and PermissionsAndroid on 
   assert.equal(nativeCalls, 1);
   assert.equal(expoLocationRequired, false);
 });
+
+test('BuildingPriorityGrid removes U/D code chips and FamiliesScreen uses in-tree overlay + Save Building GPS flow', () => {
+  const gridSrc = fs.readFileSync(path.join(SRC_ROOT, 'components/BuildingPriorityGrid.tsx'), 'utf8');
+  assert.equal(gridSrc.includes('countChip'), false);
+  assert.equal(gridSrc.includes('·D${'), false);
+
+  const famSrc = fs.readFileSync(path.join(SRC_ROOT, 'screens/FamiliesScreen.tsx'), 'utf8');
+  assert.equal(famSrc.includes('<Modal'), false);
+  assert.equal(famSrc.includes('handleSaveBuildingOnly'), true);
+  assert.equal(famSrc.includes('setBackGuard'), true);
+  assert.equal(famSrc.includes('selectedExistingBuilding.location ?'), true);
+  assert.equal(famSrc.includes('promptPermission: true'), true);
+});

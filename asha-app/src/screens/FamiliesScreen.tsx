@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -19,6 +18,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { setBackGuard } from '../navigation/backGuard';
 import {
   ArrowLeft,
   Building2,
@@ -151,6 +151,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
   const [newRationCardType, setNewRationCardType] = useState<FamilyUnit['rationCardType'] | undefined>(undefined);
   const [newRationCardNumber, setNewRationCardNumber] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [buildingSavedNotice, setBuildingSavedNotice] = useState<string | null>(null);
+  const [savingBuildingOnly, setSavingBuildingOnly] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -158,6 +160,18 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
       setShowAddModal(true);
     }
   }, [autoOpenCreate]);
+
+  useEffect(() => {
+    if (!showAddModal) {
+      setBackGuard(null);
+      return;
+    }
+    setBackGuard(() => {
+      setShowAddModal(false);
+      return true;
+    });
+    return () => setBackGuard(null);
+  }, [showAddModal]);
 
   const startVoiceSearch = () => {
     if (isListening) {
@@ -198,6 +212,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     setNewRationCardType(undefined);
     setNewRationCardNumber('');
     setFormError(null);
+    setBuildingSavedNotice(null);
   };
 
   const openWizard = () => {
@@ -207,17 +222,38 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
 
   const captureBuildingLocation = async () => {
     setFormError(null);
+    setBuildingSavedNotice(null);
     setCapturingBuildingGps(true);
     try {
-      const res = await acquireCurrentLocation({ requireHighAccuracy: true });
+      let res = await acquireCurrentLocation({ requireHighAccuracy: true, promptPermission: true });
+      if (
+        (!res.ok || !res.point || !Number.isFinite(res.point.accuracy) || (res.point.accuracy ?? 0) > 150) &&
+        res.errorCode !== 'permission_denied' &&
+        res.errorCode !== 'permission_blocked' &&
+        res.errorCode !== 'gps_disabled' &&
+        !res.point?.mocked
+      ) {
+        const balanced = await acquireCurrentLocation({ requireHighAccuracy: false, promptPermission: true });
+        if (balanced.ok && balanced.point && !balanced.point.mocked) {
+          res = balanced;
+        }
+      }
       const pt = res.point;
-      const poorAcc = !pt || pt.accuracy == null || !Number.isFinite(pt.accuracy) || pt.accuracy <= 0 || pt.accuracy > 35;
+      const poorAcc =
+        !pt ||
+        pt.accuracy == null ||
+        !Number.isFinite(pt.accuracy) ||
+        pt.accuracy <= 0 ||
+        pt.accuracy > 150;
       if (!res.ok || !pt || pt.mocked || poorAcc) {
         const msg = pt?.mocked
           ? tr('Mock GPS detected. Disable fake location apps and retry.', 'बनावट GPS आढळले. ते बंद करून पुन्हा प्रयत्न करा.')
           : poorAcc && res.ok
-          ? tr('GPS accuracy must be ≤ 35m. Step outside and retry.', 'GPS अचूकता ≤ ३५ मी असणे आवश्यक आहे. मोकळ्या जागेत जाऊन पुन्हा प्रयत्न करा.')
-          : res.message || tr('Location failed', 'ठिकाण मिळाले नाही');
+          ? tr(
+              'GPS accuracy must be ≤ 150m to pinpoint the building. Step outside and retry.',
+              'इमारतीचे ठिकाण निश्चित करण्यासाठी GPS अचूकता ≤ १५० मी असणे आवश्यक आहे. बाहेर जाऊन पुन्हा प्रयत्न करा.'
+            )
+          : res.message || tr('Location unavailable. Please enable GPS and retry.', 'ठिकाण उपलब्ध नाही. कृपया GPS सुरू करून पुन्हा प्रयत्न करा.');
         setBuildingGpsState({ ...res, ok: false, message: msg });
         setCapturedBuildingGps(null);
         setFormError(msg);
@@ -225,6 +261,11 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         setBuildingGpsState(res);
         setCapturedBuildingGps(pt);
       }
+    } catch (e: any) {
+      const msg = e?.message || tr('Could not acquire building location.', 'इमारतीचे ठिकाण मिळवता आले नाही.');
+      setBuildingGpsState({ ok: false, permissionStatus: 'denied', gpsEnabled: false, errorCode: 'unavailable', message: msg });
+      setCapturedBuildingGps(null);
+      setFormError(msg);
     } finally {
       setCapturingBuildingGps(false);
     }
@@ -234,7 +275,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     setFormError(null);
     setCapturingFamilyGps(true);
     try {
-      const res = await acquireCurrentLocation({ requireHighAccuracy: true });
+      const res = await acquireCurrentLocation({ requireHighAccuracy: true, promptPermission: true });
       const pt = res.point;
       const poorAcc = !pt || pt.accuracy == null || !Number.isFinite(pt.accuracy) || pt.accuracy <= 0 || pt.accuracy > 35;
       if (!res.ok || !pt || pt.mocked || poorAcc) {
@@ -250,6 +291,11 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         setFamilyGpsState(res);
         setCapturedFamilyGps(pt);
       }
+    } catch (e: any) {
+      const msg = e?.message || tr('Could not acquire household location.', 'घराचे ठिकाण मिळवता आले नाही.');
+      setFamilyGpsState({ ok: false, permissionStatus: 'denied', gpsEnabled: false, errorCode: 'unavailable', message: msg });
+      setCapturedFamilyGps(null);
+      setFormError(msg);
     } finally {
       setCapturingFamilyGps(false);
     }
@@ -260,14 +306,111 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     [buildings, selectedExistingBuildingId]
   );
 
+  const validateNewBuildingInputs = (): string | null => {
+    const area = newAreaName.trim();
+    const bldg = newBuildingName.trim();
+    if (!area) {
+      return tr('Please enter an Area / Locality name', 'कृपया परिसर / क्षेत्राचे नाव लिहा');
+    }
+    const bErr = validateBuildingName(bldg, tr);
+    if (bErr) return bErr;
+    if (!bldg) {
+      return newClusterType === 'SLUM_CLUSTER'
+        ? tr('Please enter slum cluster / chawl name', 'कृपया वस्ती गट / चाळीचे नाव लिहा')
+        : newClusterType === 'STREET'
+        ? tr('Please enter street / lane name', 'कृपया गल्ली / रस्त्याचे नाव लिहा')
+        : tr('Please enter building / wing identifier', 'कृपया इमारत / घर क्रमांक लिहा');
+    }
+    const wErr = validateWing(newWing, tr);
+    if (wErr) return wErr;
+    if (!capturedBuildingGps) {
+      return tr(
+        'Please capture the building GPS location first.',
+        'कृपया आधी इमारतीचे GPS ठिकाण घ्या.'
+      );
+    }
+    return null;
+  };
+
+  const handleSaveBuildingOnly = async () => {
+    setFormError(null);
+    setBuildingSavedNotice(null);
+    if (selectedExistingBuilding) {
+      if (!capturedBuildingGps) {
+        if (selectedExistingBuilding.location) {
+          setBuildingSavedNotice(
+            tr('Building location is already saved.', 'इमारतीचे ठिकाण आधीपासून जतन आहे.')
+          );
+          return;
+        }
+        setFormError(tr('Capture building GPS before saving.', 'जतन करण्यापूर्वी इमारतीचे GPS घ्या.'));
+        return;
+      }
+      setSavingBuildingOnly(true);
+      try {
+        const updated = await addBuilding({
+          id: selectedExistingBuilding.id,
+          areaName: selectedExistingBuilding.areaName,
+          clusterType: selectedExistingBuilding.clusterType,
+          clusterName: selectedExistingBuilding.clusterName,
+          buildingName: selectedExistingBuilding.buildingName,
+          wing: selectedExistingBuilding.wing,
+          location: capturedBuildingGps,
+          ashaWorkerPhone: selectedExistingBuilding.ashaWorkerPhone || user?.phone || getStorageWorkerPhone(),
+        });
+        setSelectedExistingBuildingId(updated.id);
+        setBuildingSavedNotice(
+          tr(
+            'Building location saved! You can close or add families inside.',
+            'इमारतीचे ठिकाण जतन झाले! आता तुम्ही बंद करू शकता किंवा कुटुंबे जोडू शकता.'
+          )
+        );
+      } catch (e: any) {
+        setFormError(e?.message || tr('Could not save building location.', 'इमारतीचे ठिकाण जतन करता आले नाही.'));
+      } finally {
+        setSavingBuildingOnly(false);
+      }
+      return;
+    }
+
+    const err = validateNewBuildingInputs();
+    if (err) {
+      setFormError(err);
+      return;
+    }
+    setSavingBuildingOnly(true);
+    try {
+      const saved = await addBuilding({
+        areaName: newAreaName.trim(),
+        clusterType: newClusterType,
+        clusterName: newClusterName.trim() || newBuildingName.trim(),
+        buildingName: newBuildingName.trim(),
+        wing: newWing.trim() || undefined,
+        location: capturedBuildingGps!,
+        ashaWorkerPhone: user?.phone || getStorageWorkerPhone(),
+      });
+      setSelectedExistingBuildingId(saved.id);
+      setBuildingSavedNotice(
+        tr(
+          'Building saved! You can close or tap Next to add families.',
+          'इमारत जतन झाली! आता बंद करा किंवा कुटुंब जोडण्यासाठी पुढे जा.'
+        )
+      );
+    } catch (e: any) {
+      setFormError(e?.message || tr('Could not save building.', 'इमारत जतन करता आली नाही.'));
+    } finally {
+      setSavingBuildingOnly(false);
+    }
+  };
+
   const handleStep1Continue = () => {
     setFormError(null);
     if (selectedExistingBuilding) {
-      if (!selectedExistingBuilding.location) {
+      if (!selectedExistingBuilding.location && !capturedBuildingGps) {
         setFormError(
           tr(
-            'Selected building has no saved location yet. Save its location before continuing.',
-            'निवडलेल्या इमारतीचे ठिकाण अजून नोंदवलेले नाही. पुढे जाण्यापूर्वी ठिकाण जतन करा.'
+            'Selected building has no saved location yet. Capture its GPS before continuing.',
+            'निवडलेल्या इमारतीचे ठिकाण अजून नोंदवलेले नाही. पुढे जाण्यापूर्वी GPS ठिकाण घ्या.'
           )
         );
         return;
@@ -276,39 +419,9 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
       return;
     }
 
-    const area = newAreaName.trim();
-    const bldg = newBuildingName.trim();
-    if (!area) {
-      setFormError(tr('Please enter an Area / Locality name', 'कृपया परिसर / क्षेत्राचे नाव लिहा'));
-      return;
-    }
-    const bErr = validateBuildingName(bldg, tr);
-    if (bErr) {
-      setFormError(bErr);
-      return;
-    }
-    if (!bldg) {
-      setFormError(
-        newClusterType === 'SLUM_CLUSTER'
-          ? tr('Please enter slum cluster / chawl name', 'कृपया वस्ती गट / चाळीचे नाव लिहा')
-          : newClusterType === 'STREET'
-          ? tr('Please enter street / lane name', 'कृपया गल्ली / रस्त्याचे नाव लिहा')
-          : tr('Please enter building / wing identifier', 'कृपया इमारत / घर क्रमांक लिहा')
-      );
-      return;
-    }
-    const wErr = validateWing(newWing, tr);
-    if (wErr) {
-      setFormError(wErr);
-      return;
-    }
-    if (!capturedBuildingGps) {
-      setFormError(
-        tr(
-          'Please save the building or cluster location before adding families.',
-          'कुटुंब जोडण्यापूर्वी इमारत किंवा वस्तीचे ठिकाण जतन करा.'
-        )
-      );
+    const err = validateNewBuildingInputs();
+    if (err) {
+      setFormError(err);
       return;
     }
     setWizardStep(2);
@@ -361,6 +474,18 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
       }
 
       let buildingRecord = selectedExistingBuilding;
+      if (buildingRecord && !buildingRecord.location && capturedBuildingGps) {
+        buildingRecord = await addBuilding({
+          id: buildingRecord.id,
+          areaName: buildingRecord.areaName,
+          clusterType: buildingRecord.clusterType,
+          clusterName: buildingRecord.clusterName,
+          buildingName: buildingRecord.buildingName,
+          wing: buildingRecord.wing,
+          location: capturedBuildingGps,
+          ashaWorkerPhone: buildingRecord.ashaWorkerPhone || user?.phone || getStorageWorkerPhone(),
+        });
+      }
       if (!buildingRecord) {
         if (!capturedBuildingGps) {
           setFormError(
@@ -890,14 +1015,15 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         />
       )}
 
-      {/* Structured Family & Building Creation Modal */}
-      <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={() => setShowAddModal(false)}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalWrap}
-        >
-          <Pressable style={styles.scrim} onPress={() => setShowAddModal(false)} />
-          <View style={styles.sheet}>
+      {/* Structured Family & Building Creation Overlay (in-tree to prevent Android Dialog crashes) */}
+      {showAddModal ? (
+        <View style={styles.modalOverlay}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.modalWrap}
+          >
+            <Pressable style={styles.scrim} onPress={() => setShowAddModal(false)} />
+            <View style={styles.sheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <Text style={[text.title, styles.sheetTitleText]}>
@@ -937,7 +1063,13 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                           return (
                             <TouchableOpacity
                               key={b.id}
-                              onPress={() => setSelectedExistingBuildingId(active ? '' : b.id)}
+                              onPress={() => {
+                                setSelectedExistingBuildingId(active ? '' : b.id);
+                                setCapturedBuildingGps(null);
+                                setBuildingGpsState(null);
+                                setBuildingSavedNotice(null);
+                                setFormError(null);
+                              }}
                               style={[styles.bldgPickChip, active && styles.bldgPickChipOn]}
                             >
                               <Text style={[styles.bldgPickText, active && { color: color.white }]}>
@@ -1047,8 +1179,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                             )}
                             <Text style={styles.gpsBtnText}>
                               {capturedBuildingGps
-                                ? tr('Update Building Location', 'इमारतीचे ठिकाण पुन्हा घ्या')
-                                : tr('Save Building Location', 'इमारतीचे ठिकाण घ्या')}
+                                ? tr('Update Building GPS', 'इमारतीचे GPS पुन्हा घ्या')
+                                : tr('Capture Building GPS', 'इमारतीचे GPS घ्या')}
                             </Text>
                           </TouchableOpacity>
                           {buildingGpsState?.errorCode === 'permission_denied' ||
@@ -1063,21 +1195,95 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                       </View>
                     </>
                   ) : (
-                    <Card tone="green">
+                    <View style={styles.gpsBox}>
                       <Text style={text.label}>
                         {formatBuildingLabel(selectedExistingBuilding)} · {selectedExistingBuilding.areaName}
                       </Text>
-                      <Text style={text.caption}>
-                        {tr('Building Location:', 'इमारतीचे ठिकाण:')} {selectedExistingBuilding.location.latitude.toFixed(5)},{' '}
-                        {selectedExistingBuilding.location.longitude.toFixed(5)}
-                      </Text>
-                    </Card>
+                      {selectedExistingBuilding.location ? (
+                        <View style={styles.gpsCaptured}>
+                          <CheckCircle2 size={16} color="#15803D" />
+                          <Text style={styles.gpsOkText}>
+                            {tr('Saved GPS:', 'जतन GPS:')} {selectedExistingBuilding.location.latitude.toFixed(5)},{' '}
+                            {selectedExistingBuilding.location.longitude.toFixed(5)}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={styles.gpsErr}>
+                          <ShieldAlert size={16} color="#B91C1C" />
+                          <Text style={styles.gpsErrText}>
+                            {tr('No building GPS saved yet. Capture below.', 'इमारतीचे GPS अजून नोंदवलेले नाही. खाली घ्या.')}
+                          </Text>
+                        </View>
+                      )}
+                      {capturedBuildingGps ? (
+                        <View style={styles.gpsCaptured}>
+                          <CheckCircle2 size={16} color="#15803D" />
+                          <Text style={styles.gpsOkText}>
+                            {tr('Captured GPS:', 'घेतलेले GPS:')} {capturedBuildingGps.latitude.toFixed(5)},{' '}
+                            {capturedBuildingGps.longitude.toFixed(5)} ({Math.round(capturedBuildingGps.accuracy || 0)}m)
+                          </Text>
+                        </View>
+                      ) : null}
+                      {buildingGpsState && !buildingGpsState.ok ? (
+                        <View style={styles.gpsErr}>
+                          <ShieldAlert size={16} color="#B91C1C" />
+                          <Text style={styles.gpsErrText}>
+                            {buildingGpsState.message || tr('Location unavailable', 'ठिकाण उपलब्ध नाही')}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <View style={styles.twoCol}>
+                        <TouchableOpacity
+                          onPress={captureBuildingLocation}
+                          disabled={capturingBuildingGps}
+                          style={styles.gpsBtn}
+                        >
+                          {capturingBuildingGps ? (
+                            <ActivityIndicator size="small" color={color.white} />
+                          ) : (
+                            <RefreshCw size={15} color={color.white} />
+                          )}
+                          <Text style={styles.gpsBtnText}>
+                            {selectedExistingBuilding.location || capturedBuildingGps
+                              ? tr('Update Building GPS', 'इमारतीचे GPS बदला')
+                              : tr('Capture Building GPS', 'इमारतीचे GPS घ्या')}
+                          </Text>
+                        </TouchableOpacity>
+                        {buildingGpsState?.errorCode === 'permission_denied' ||
+                        buildingGpsState?.errorCode === 'permission_blocked' ||
+                        buildingGpsState?.errorCode === 'gps_disabled' ? (
+                          <TouchableOpacity onPress={() => openDeviceLocationSettings()} style={styles.settingsBtn}>
+                            <Settings size={15} color={color.ink} />
+                            <Text style={styles.settingsText}>{tr('Settings', 'सेटिंग्ज')}</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    </View>
                   )}
+
+                  {buildingSavedNotice ? (
+                    <Card tone="green">
+                      <Text style={[text.label, { color: '#166534' }]}>{buildingSavedNotice}</Text>
+                    </Card>
+                  ) : null}
 
                   {formError ? (
                     <Card tone="red">
                       <Text style={[text.label, { color: color.redText }]}>{formError}</Text>
                     </Card>
+                  ) : null}
+
+                  {(!selectedExistingBuilding || capturedBuildingGps) ? (
+                    <Button
+                      variant="secondary"
+                      label={
+                        selectedExistingBuilding
+                          ? tr('Save Building GPS', 'इमारतीचे GPS जतन करा')
+                          : tr('Save Building', 'इमारत जतन करा')
+                      }
+                      loading={savingBuildingOnly}
+                      onPress={handleSaveBuildingOnly}
+                    />
                   ) : null}
 
                   <Button label={tr('Next: Add Family Inside Building', 'पुढे: इमारतीतील कुटुंब जोडा')} onPress={handleStep1Continue} />
@@ -1119,22 +1325,32 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                         </Text>
                       </View>
                     ) : null}
-                    <TouchableOpacity
-                      onPress={captureFamilyLocation}
-                      disabled={capturingFamilyGps}
-                      style={styles.gpsBtn}
-                    >
-                      {capturingFamilyGps ? (
-                        <ActivityIndicator size="small" color={color.white} />
-                      ) : (
-                        <RefreshCw size={15} color={color.white} />
-                      )}
-                      <Text style={styles.gpsBtnText}>
-                        {capturedFamilyGps
-                          ? tr('Update Household Location', 'घराचे ठिकाण पुन्हा घ्या')
-                          : tr('Save Household Location', 'घराचे ठिकाण घ्या')}
-                      </Text>
-                    </TouchableOpacity>
+                    <View style={styles.twoCol}>
+                      <TouchableOpacity
+                        onPress={captureFamilyLocation}
+                        disabled={capturingFamilyGps}
+                        style={styles.gpsBtn}
+                      >
+                        {capturingFamilyGps ? (
+                          <ActivityIndicator size="small" color={color.white} />
+                        ) : (
+                          <RefreshCw size={15} color={color.white} />
+                        )}
+                        <Text style={styles.gpsBtnText}>
+                          {capturedFamilyGps
+                            ? tr('Update Household Location', 'घराचे ठिकाण पुन्हा घ्या')
+                            : tr('Capture Household Location', 'घराचे ठिकाण घ्या')}
+                        </Text>
+                      </TouchableOpacity>
+                      {familyGpsState?.errorCode === 'permission_denied' ||
+                      familyGpsState?.errorCode === 'permission_blocked' ||
+                      familyGpsState?.errorCode === 'gps_disabled' ? (
+                        <TouchableOpacity onPress={() => openDeviceLocationSettings()} style={styles.settingsBtn}>
+                          <Settings size={15} color={color.ink} />
+                          <Text style={styles.settingsText}>{tr('Settings', 'सेटिंग्ज')}</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
                   </View>
 
                   <Field
@@ -1236,8 +1452,9 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
               )}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+          </KeyboardAvoidingView>
+        </View>
+      ) : null}
     </View>
   );
 };
@@ -1304,6 +1521,7 @@ const styles = StyleSheet.create({
   memberChip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, borderWidth: 1, borderColor: color.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   memberChipText: { fontSize: 13, fontWeight: '600', color: color.ink },
   matchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: space.md, paddingVertical: 10, borderTopWidth: 1, borderTopColor: color.line, backgroundColor: color.canvas },
+  modalOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 50, elevation: 16 },
   modalWrap: { flex: 1, justifyContent: 'flex-end' },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15,23,42,0.45)' },
   sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '90%', marginTop: 'auto' },

@@ -381,13 +381,12 @@ export const BuildingPriorityGrid: React.FC<BuildingPriorityGridProps> = ({
           <View key={rIdx} style={styles.matrixRow}>
             {rowItems.map((b) => {
               const hs = HEAT_STYLE[b.tier];
-              const urgentPlusDue = b.urgentCount + b.dueCount;
               return (
                 <Pressable
                   key={b.key}
                   onPress={() => setSelectedKey(b.key)}
                   accessibilityRole="button"
-                  accessibilityLabel={`${b.label}: ${b.urgentCount} urgent, ${b.dueCount} due, ${b.totalFamilies} houses`}
+                  accessibilityLabel={`${b.label}: ${b.totalFamilies}`}
                   style={({ pressed }) => [
                     styles.box,
                     compactMode && styles.boxCompact,
@@ -399,17 +398,6 @@ export const BuildingPriorityGrid: React.FC<BuildingPriorityGridProps> = ({
                     {b.label}
                   </Text>
                   <View style={styles.boxFooter}>
-                    <View style={[styles.countChip, { backgroundColor: hs.badgeBg }]}>
-                      <Text style={[styles.countChipText, tabularNum, { color: hs.badgeText }]} numberOfLines={1}>
-                        {b.urgentCount > 0
-                          ? `U${b.urgentCount}${b.dueCount > 0 ? `·D${b.dueCount}` : ''}`
-                          : b.dueCount > 0
-                          ? `D${b.dueCount}`
-                          : urgentPlusDue === 0
-                          ? '✓'
-                          : `${urgentPlusDue}`}
-                      </Text>
-                    </View>
                     <View style={styles.houseCountRow}>
                       <Users size={10} color={hs.meta} strokeWidth={2.2} />
                       <Text style={[styles.boxHouses, tabularNum, { color: hs.meta }]}>{b.totalFamilies}</Text>
@@ -467,16 +455,9 @@ const styles = StyleSheet.create({
   boxFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 3,
+    justifyContent: 'flex-end',
     marginTop: 3,
   },
-  countChip: {
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 5,
-  },
-  countChipText: { fontSize: 10, fontWeight: '800' },
   houseCountRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   boxHouses: { fontSize: 10, fontWeight: '700' },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },

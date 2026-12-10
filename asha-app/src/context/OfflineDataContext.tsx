@@ -48,7 +48,7 @@ interface OfflineDataContextType {
   isOnline: boolean;
   lastSyncResult: SyncResult | null;
   refreshData: () => Promise<void>;
-  addBuilding: (building: Omit<BuildingRecord, 'id' | 'createdAt' | 'updatedAt'>) => Promise<BuildingRecord>;
+  addBuilding: (building: Omit<BuildingRecord, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => Promise<BuildingRecord>;
   addFamily: (
     family: Omit<FamilyUnit, 'id' | 'updatedAt'>,
     locationEvidence?: LocationEvidence
@@ -430,7 +430,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [refreshData, autoSync]);
 
   const addBuilding = async (
-    building: Omit<BuildingRecord, 'id' | 'createdAt' | 'updatedAt'>
+    building: Omit<BuildingRecord, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
   ): Promise<BuildingRecord> => {
     const created = await OfflineStorageService.saveBuilding(building);
     await refreshData();
