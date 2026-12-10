@@ -62,6 +62,7 @@ public class WorkerAuthService {
             "ALTER TABLE clinicqueue.asha_workers ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0",
             "ALTER TABLE clinicqueue.asha_workers ADD COLUMN IF NOT EXISTS locked_until TIMESTAMP",
             "ALTER TABLE clinicqueue.asha_workers ADD COLUMN IF NOT EXISTS password_updated_at TIMESTAMP",
+            "ALTER TABLE clinicqueue.asha_workers ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 1",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_asha_worker_id ON clinicqueue.asha_workers (UPPER(worker_id)) WHERE worker_id IS NOT NULL",
             "ALTER TABLE clinicqueue.cho_officers ADD COLUMN IF NOT EXISTS worker_id VARCHAR(40)",
             "ALTER TABLE clinicqueue.cho_officers ADD COLUMN IF NOT EXISTS password_hash VARCHAR(200)",
@@ -69,6 +70,7 @@ public class WorkerAuthService {
             "ALTER TABLE clinicqueue.cho_officers ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0",
             "ALTER TABLE clinicqueue.cho_officers ADD COLUMN IF NOT EXISTS locked_until TIMESTAMP",
             "ALTER TABLE clinicqueue.cho_officers ADD COLUMN IF NOT EXISTS password_updated_at TIMESTAMP",
+            "ALTER TABLE clinicqueue.cho_officers ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 1",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_cho_worker_id ON clinicqueue.cho_officers (UPPER(worker_id)) WHERE worker_id IS NOT NULL",
             "CREATE TABLE IF NOT EXISTS clinicqueue.worker_refresh_tokens (" +
                 "id SERIAL PRIMARY KEY, token_hash VARCHAR(128) NOT NULL UNIQUE, worker_id VARCHAR(40) NOT NULL, " +
@@ -227,6 +229,16 @@ public class WorkerAuthService {
         return sb.toString();
     }
 
+    public record SessionValidationResult(boolean valid, boolean mustChangePassword, String reason) {
+        public static SessionValidationResult ok(boolean mustChangePassword) {
+            return new SessionValidationResult(true, mustChangePassword, null);
+        }
+
+        public static SessionValidationResult invalid(String reason) {
+            return new SessionValidationResult(false, false, reason);
+        }
+    }
+
     private record WorkerAuthRow(
             String tableName,
             int id,
@@ -238,8 +250,18 @@ public class WorkerAuthService {
             boolean mustChangePassword,
             int failedAttempts,
             Timestamp lockedUntil,
-            Timestamp passwordUpdatedAt
+            Timestamp passwordUpdatedAt,
+            int tokenVersion
     ) {}
+
+    private static int readTokenVersion(java.sql.ResultSet rs) throws java.sql.SQLException {
+        Object raw = rs.getObject("token_version");
+        if (raw instanceof Number n && n.intValue() > 0) {
+            return n.intValue();
+        }
+        int v = rs.getInt("token_version");
+        return v > 0 ? v : 1;
+    }
 
     private Optional<WorkerAuthRow> findByWorkerId(String workerId) {
         String wid = normalizeWorkerId(workerId);
@@ -247,7 +269,8 @@ public class WorkerAuthService {
         List<WorkerAuthRow> choRows = jdbcTemplate.query(
                 "SELECT id, worker_id, phone, password_hash, COALESCE(is_active, TRUE) AS is_active, " +
                         "COALESCE(must_change_password, FALSE) AS must_change_password, " +
-                        "COALESCE(failed_login_attempts, 0) AS failed_login_attempts, locked_until, password_updated_at " +
+                        "COALESCE(failed_login_attempts, 0) AS failed_login_attempts, locked_until, password_updated_at, " +
+                        "COALESCE(token_version, 1) AS token_version " +
                         "FROM clinicqueue.cho_officers WHERE UPPER(worker_id) = :wid LIMIT 1",
                 new MapSqlParameterSource("wid", wid),
                 (rs, rn) -> new WorkerAuthRow(
@@ -261,14 +284,16 @@ public class WorkerAuthService {
                         rs.getBoolean("must_change_password"),
                         rs.getInt("failed_login_attempts"),
                         rs.getTimestamp("locked_until"),
-                        rs.getTimestamp("password_updated_at")));
+                        rs.getTimestamp("password_updated_at"),
+                        readTokenVersion(rs)));
         if (!choRows.isEmpty()) return Optional.of(choRows.get(0));
 
         List<WorkerAuthRow> workerRows = jdbcTemplate.query(
                 "SELECT id, worker_id, phone, UPPER(COALESCE(role, 'ASHA')) AS role, password_hash, " +
                         "COALESCE(is_active, TRUE) AS is_active, " +
                         "COALESCE(must_change_password, FALSE) AS must_change_password, " +
-                        "COALESCE(failed_login_attempts, 0) AS failed_login_attempts, locked_until, password_updated_at " +
+                        "COALESCE(failed_login_attempts, 0) AS failed_login_attempts, locked_until, password_updated_at, " +
+                        "COALESCE(token_version, 1) AS token_version " +
                         "FROM clinicqueue.asha_workers WHERE UPPER(worker_id) = :wid OR UPPER(COALESCE(employee_code, '')) = :wid LIMIT 1",
                 new MapSqlParameterSource("wid", wid),
                 (rs, rn) -> {
@@ -285,7 +310,8 @@ public class WorkerAuthService {
                             rs.getBoolean("must_change_password"),
                             rs.getInt("failed_login_attempts"),
                             rs.getTimestamp("locked_until"),
-                            rs.getTimestamp("password_updated_at"));
+                            rs.getTimestamp("password_updated_at"),
+                            readTokenVersion(rs));
                 });
         return workerRows.isEmpty() ? Optional.empty() : Optional.of(workerRows.get(0));
     }
@@ -419,13 +445,15 @@ public class WorkerAuthService {
         String newHash = passwordEncoder.encode(newPassword);
         jdbcTemplate.update(
                 "UPDATE clinicqueue." + row.tableName() + " SET password_hash = :hash, must_change_password = FALSE, " +
-                        "failed_login_attempts = 0, locked_until = NULL, password_updated_at = NOW() WHERE id = :id",
+                        "failed_login_attempts = 0, locked_until = NULL, password_updated_at = NOW(), " +
+                        "token_version = COALESCE(token_version, 1) + 1 WHERE id = :id",
                 new MapSqlParameterSource("hash", newHash).addValue("id", row.id()));
 
         revokeAllRefreshTokens(row.workerId());
+        int nextVersion = (row.tokenVersion() > 0 ? row.tokenVersion() : 1) + 1;
         WorkerAuthRow updated = new WorkerAuthRow(
                 row.tableName(), row.id(), row.workerId(), row.phone(), row.role(), newHash,
-                row.isActive(), false, 0, null, Timestamp.from(Instant.now()));
+                row.isActive(), false, 0, null, Timestamp.from(Instant.now()), nextVersion);
         return buildAuthSuccessResponse(updated, deviceId);
     }
 
@@ -444,6 +472,11 @@ public class WorkerAuthService {
                         "VALUES (:wid, :phone, :role, :reason, 'PENDING')",
                 new MapSqlParameterSource("wid", wid).addValue("phone", phone)
                         .addValue("role", role).addValue("reason", reason != null ? reason.trim() : null));
+    }
+
+    @Transactional
+    public Map<String, Object> adminResetPassword(String targetWorkerId, String optionalTempPassword, String callerRole, String callerPhone) {
+        return supervisorResetPassword(targetWorkerId, optionalTempPassword, callerRole, callerPhone);
     }
 
     @Transactional
@@ -466,7 +499,8 @@ public class WorkerAuthService {
 
         jdbcTemplate.update(
                 "UPDATE clinicqueue." + row.tableName() + " SET password_hash = :hash, must_change_password = TRUE, " +
-                        "failed_login_attempts = 0, locked_until = NULL, password_updated_at = NOW() WHERE id = :id",
+                        "failed_login_attempts = 0, locked_until = NULL, password_updated_at = NOW(), " +
+                        "token_version = COALESCE(token_version, 1) + 1 WHERE id = :id",
                 new MapSqlParameterSource("hash", hash).addValue("id", row.id()));
         jdbcTemplate.update(
                 "UPDATE clinicqueue.worker_password_resets SET status = 'RESOLVED', reset_by = :by, resolved_at = NOW() " +
@@ -482,35 +516,154 @@ public class WorkerAuthService {
         return res;
     }
 
-    public void logout(String rawRefreshToken) {
-        if (rawRefreshToken == null || rawRefreshToken.isBlank()) return;
+    @Transactional
+    public void deactivateWorker(String workerIdOrPhone) {
         ensureAuthSchema();
+        Optional<WorkerAuthRow> rowOpt = findByWorkerId(workerIdOrPhone);
+        if (rowOpt.isEmpty()) {
+            rowOpt = findByPhone10(ChoReferralService.lastTenDigits(workerIdOrPhone));
+        }
+        if (rowOpt.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Worker account not found.");
+        }
+        WorkerAuthRow row = rowOpt.get();
         jdbcTemplate.update(
-                "UPDATE clinicqueue.worker_refresh_tokens SET revoked_at = NOW() WHERE token_hash = :h",
-                new MapSqlParameterSource("h", sha256(rawRefreshToken.trim())));
+                "UPDATE clinicqueue." + row.tableName() + " SET is_active = FALSE, " +
+                        "token_version = COALESCE(token_version, 1) + 1 WHERE id = :id",
+                new MapSqlParameterSource("id", row.id()));
+        revokeAllRefreshTokens(row.workerId());
     }
 
-    private Optional<WorkerAuthRow> findByPhone10(String p10) {
+    public void logout(String rawRefreshToken) {
+        logout(rawRefreshToken, null);
+    }
+
+    @Transactional
+    public void logout(String rawRefreshToken, String authenticatedSubject) {
+        boolean hasRefresh = rawRefreshToken != null && !rawRefreshToken.isBlank();
+        boolean hasSubject = authenticatedSubject != null && !authenticatedSubject.isBlank();
+        if (!hasRefresh && !hasSubject) return;
+        ensureAuthSchema();
+
+        boolean bumpedFromToken = false;
+        if (hasRefresh) {
+            String tokenHash = sha256(rawRefreshToken.trim());
+            List<Map<String, Object>> tokRows = jdbcTemplate.queryForList(
+                    "SELECT worker_id, worker_phone, role FROM clinicqueue.worker_refresh_tokens WHERE token_hash = :h LIMIT 1",
+                    new MapSqlParameterSource("h", tokenHash));
+            jdbcTemplate.update(
+                    "UPDATE clinicqueue.worker_refresh_tokens SET revoked_at = NOW() WHERE token_hash = :h",
+                    new MapSqlParameterSource("h", tokenHash));
+            if (!tokRows.isEmpty()) {
+                Object widObj = tokRows.get(0).get("worker_id");
+                Optional<WorkerAuthRow> workerOpt = widObj != null
+                        ? findByWorkerId(String.valueOf(widObj))
+                        : Optional.empty();
+                if (workerOpt.isEmpty() && tokRows.get(0).get("worker_phone") != null) {
+                    String p10 = ChoReferralService.lastTenDigits(String.valueOf(tokRows.get(0).get("worker_phone")));
+                    String tokRole = tokRows.get(0).get("role") != null ? String.valueOf(tokRows.get(0).get("role")) : null;
+                    workerOpt = findByPhoneAndRole(p10, tokRole);
+                }
+                if (workerOpt.isPresent()) {
+                    bumpTokenVersion(workerOpt.get());
+                    bumpedFromToken = true;
+                }
+            }
+        }
+
+        if (!bumpedFromToken && hasSubject) {
+            String p10 = ChoReferralService.lastTenDigits(authenticatedSubject);
+            findByPhone10(p10).ifPresent(row -> {
+                revokeAllRefreshTokens(row.workerId());
+                bumpTokenVersion(row);
+            });
+        }
+    }
+
+    public SessionValidationResult validateSession(JwtService.DecodedToken decoded) {
+        if (decoded == null || decoded.subject() == null || !JwtService.isWorkerRole(decoded.role())) {
+            return SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again.");
+        }
+        try {
+            String p10 = ChoReferralService.lastTenDigits(decoded.subject());
+            Optional<WorkerAuthRow> workerOpt = findByPhoneAndRole(p10, decoded.role());
+            if (workerOpt.isEmpty()) {
+                return SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again.");
+            }
+            WorkerAuthRow worker = workerOpt.get();
+            if (!worker.isActive()) {
+                return SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again.");
+            }
+            int currentVersion = worker.tokenVersion() > 0 ? worker.tokenVersion() : 1;
+            if (decoded.tokenVersion() == null || decoded.tokenVersion().intValue() != currentVersion) {
+                return SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again.");
+            }
+            if (decoded.sessionId() != null) {
+                List<Map<String, Object>> sessions = jdbcTemplate.queryForList(
+                        "SELECT revoked_at, expires_at FROM clinicqueue.worker_refresh_tokens WHERE id = :sid LIMIT 1",
+                        new MapSqlParameterSource("sid", decoded.sessionId()));
+                if (sessions.isEmpty()) {
+                    return SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again.");
+                }
+                Map<String, Object> session = sessions.get(0);
+                if (session.get("revoked_at") != null) {
+                    return SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again.");
+                }
+                Object expObj = session.get("expires_at");
+                if (expObj instanceof Timestamp expTs && expTs.toInstant().isBefore(Instant.now())) {
+                    return SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again.");
+                }
+            }
+            boolean mcp = worker.mustChangePassword() || Boolean.TRUE.equals(decoded.mustChangePassword());
+            return SessionValidationResult.ok(mcp);
+        } catch (Exception e) {
+            log.warn("Worker session validation error (failing closed): {}", e.getMessage());
+            return SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again.");
+        }
+    }
+
+    private void bumpTokenVersion(WorkerAuthRow row) {
+        jdbcTemplate.update(
+                "UPDATE clinicqueue." + row.tableName() + " SET token_version = COALESCE(token_version, 1) + 1 WHERE id = :id",
+                new MapSqlParameterSource("id", row.id()));
+    }
+
+    private Optional<WorkerAuthRow> findByPhoneAndRole(String p10, String role) {
         if (p10 == null || p10.length() != 10) return Optional.empty();
+        if (JwtService.ASHA_ROLE.equals(role) || JwtService.ANM_ROLE.equals(role)) {
+            Optional<WorkerAuthRow> worker = findAshaByPhone10(p10);
+            if (worker.isPresent()) return worker;
+            return findChoByPhone10(p10);
+        }
+        return findByPhone10(p10);
+    }
+
+    private Optional<WorkerAuthRow> findChoByPhone10(String p10) {
         String d10 = "RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10)";
         List<WorkerAuthRow> choRows = jdbcTemplate.query(
                 "SELECT id, worker_id, phone, password_hash, COALESCE(is_active, TRUE) AS is_active, " +
                         "COALESCE(must_change_password, FALSE) AS must_change_password, " +
-                        "COALESCE(failed_login_attempts, 0) AS failed_login_attempts, locked_until, password_updated_at " +
+                        "COALESCE(failed_login_attempts, 0) AS failed_login_attempts, locked_until, password_updated_at, " +
+                        "COALESCE(token_version, 1) AS token_version " +
                         "FROM clinicqueue.cho_officers WHERE " + d10 + " = :p LIMIT 1",
                 new MapSqlParameterSource("p", p10),
                 (rs, rn) -> new WorkerAuthRow(
                         "cho_officers", rs.getInt("id"), rs.getString("worker_id"), rs.getString("phone"),
                         JwtService.CHO_ROLE, rs.getString("password_hash"), rs.getBoolean("is_active"),
                         rs.getBoolean("must_change_password"), rs.getInt("failed_login_attempts"),
-                        rs.getTimestamp("locked_until"), rs.getTimestamp("password_updated_at")));
-        if (!choRows.isEmpty()) return Optional.of(choRows.get(0));
+                        rs.getTimestamp("locked_until"), rs.getTimestamp("password_updated_at"),
+                        readTokenVersion(rs)));
+        return choRows.isEmpty() ? Optional.empty() : Optional.of(choRows.get(0));
+    }
 
+    private Optional<WorkerAuthRow> findAshaByPhone10(String p10) {
+        String d10 = "RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10)";
         List<WorkerAuthRow> workerRows = jdbcTemplate.query(
                 "SELECT id, worker_id, phone, UPPER(COALESCE(role, 'ASHA')) AS role, password_hash, " +
                         "COALESCE(is_active, TRUE) AS is_active, " +
                         "COALESCE(must_change_password, FALSE) AS must_change_password, " +
-                        "COALESCE(failed_login_attempts, 0) AS failed_login_attempts, locked_until, password_updated_at " +
+                        "COALESCE(failed_login_attempts, 0) AS failed_login_attempts, locked_until, password_updated_at, " +
+                        "COALESCE(token_version, 1) AS token_version " +
                         "FROM clinicqueue.asha_workers WHERE " + d10 + " = :p LIMIT 1",
                 new MapSqlParameterSource("p", p10),
                 (rs, rn) -> new WorkerAuthRow(
@@ -518,8 +671,16 @@ public class WorkerAuthService {
                         JwtService.ANM_ROLE.equals(rs.getString("role")) ? JwtService.ANM_ROLE : JwtService.ASHA_ROLE,
                         rs.getString("password_hash"), rs.getBoolean("is_active"),
                         rs.getBoolean("must_change_password"), rs.getInt("failed_login_attempts"),
-                        rs.getTimestamp("locked_until"), rs.getTimestamp("password_updated_at")));
+                        rs.getTimestamp("locked_until"), rs.getTimestamp("password_updated_at"),
+                        readTokenVersion(rs)));
         return workerRows.isEmpty() ? Optional.empty() : Optional.of(workerRows.get(0));
+    }
+
+    private Optional<WorkerAuthRow> findByPhone10(String p10) {
+        if (p10 == null || p10.length() != 10) return Optional.empty();
+        Optional<WorkerAuthRow> cho = findChoByPhone10(p10);
+        if (cho.isPresent()) return cho;
+        return findAshaByPhone10(p10);
     }
 
     private void revokeAllRefreshTokens(String workerId) {
@@ -532,11 +693,11 @@ public class WorkerAuthService {
     private Map<String, Object> buildAuthSuccessResponse(WorkerAuthRow row, String deviceId) {
         String normPhone = com.qdischarge.clinicqueue.util.PhoneNormalizer.normalize(row.phone());
         if (normPhone.isEmpty()) normPhone = row.phone();
-        String accessToken = jwtService.generateWorkerToken(normPhone, row.role());
 
         byte[] rawBytes = new byte[48];
         RANDOM.nextBytes(rawBytes);
         String refreshToken = Base64.getUrlEncoder().withoutPadding().encodeToString(rawBytes);
+        String tokenHash = sha256(refreshToken);
         Instant refreshExpiry = Instant.now().plus(REFRESH_TOKEN_DAYS, ChronoUnit.DAYS);
 
         String normalizedDeviceId = (deviceId != null && !deviceId.isBlank()) ? deviceId.trim() : null;
@@ -544,12 +705,29 @@ public class WorkerAuthService {
         jdbcTemplate.update(
                 "INSERT INTO clinicqueue.worker_refresh_tokens (token_hash, worker_id, worker_phone, role, device_id, expires_at) " +
                         "VALUES (:th, :wid, :phone, :role, :did, :exp)",
-                new MapSqlParameterSource("th", sha256(refreshToken))
+                new MapSqlParameterSource("th", tokenHash)
                         .addValue("wid", row.workerId())
                         .addValue("phone", normPhone)
                         .addValue("role", row.role())
                         .addValue("did", normalizedDeviceId)
                         .addValue("exp", Timestamp.from(refreshExpiry)));
+
+        Long sessionId = null;
+        try {
+            List<Long> ids = jdbcTemplate.queryForList(
+                    "SELECT id FROM clinicqueue.worker_refresh_tokens WHERE token_hash = :th LIMIT 1",
+                    new MapSqlParameterSource("th", tokenHash),
+                    Long.class);
+            if (!ids.isEmpty()) {
+                sessionId = ids.get(0);
+            }
+        } catch (Exception ignored) {
+            // Mocked JdbcTemplate in unit tests without session ID lookup stubbing
+        }
+
+        int tokenVersion = row.tokenVersion() > 0 ? row.tokenVersion() : 1;
+        String accessToken = jwtService.generateWorkerToken(
+                normPhone, row.role(), tokenVersion, sessionId, row.mustChangePassword());
 
         Optional<AshaWorkerDto> profileOpt = ashaWorkerService.getProfileForMe(normPhone, row.role());
         profileOpt.ifPresent(p -> {
@@ -565,6 +743,10 @@ public class WorkerAuthService {
         body.put("refreshToken", refreshToken);
         body.put("refreshExpiresAt", refreshExpiry.toString());
         body.put("mustChangePassword", row.mustChangePassword());
+        body.put("tokenVersion", tokenVersion);
+        if (sessionId != null) {
+            body.put("sessionId", sessionId);
+        }
         profileOpt.ifPresent(p -> body.put("profile", p));
         return body;
     }

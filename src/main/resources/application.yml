@@ -106,9 +106,8 @@ app:
   admin-password-hash: ${ADMIN_PASSWORD_HASH:}
   jwt-secret: ${JWT_SECRET:}
   jwt-expiry-minutes: ${JWT_EXPIRY_MINUTES:60}
-  # Field-worker (ASHA / ANM / CHO) tokens: workers sync after hours or days offline, so a
-  # 60-minute token would force an OTP before every sync. Lost-phone exposure is bounded by this.
-  worker-jwt-expiry-days: ${WORKER_JWT_EXPIRY_DAYS:30}
+  # Short-lived access JWTs for field workers (ASHA / ANM / CHO); offline sessions renew via 30-day rotating refresh tokens.
+  worker-access-jwt-expiry-minutes: ${WORKER_ACCESS_JWT_EXPIRY_MINUTES:30}
   # Trust X-ASHA-Phone / X-ANM-Phone as identity WITHOUT a verified token. Local development
   # only -- in production identity comes from the OTP-issued worker JWT.
   allow-header-identity: ${ALLOW_HEADER_IDENTITY:false}

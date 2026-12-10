@@ -8,6 +8,7 @@ import com.qdischarge.clinicqueue.asha.controller.ChoSectorReferralController;
 import com.qdischarge.clinicqueue.asha.controller.FollowUpController;
 import com.qdischarge.clinicqueue.asha.controller.SurveyController;
 import com.qdischarge.clinicqueue.asha.controller.SyncController;
+import com.qdischarge.clinicqueue.asha.controller.WorkerAuthController;
 import com.qdischarge.clinicqueue.asha.dto.AnmProfileDto;
 import com.qdischarge.clinicqueue.asha.dto.AshaWorkerDto;
 import com.qdischarge.clinicqueue.asha.dto.DashboardDto;
@@ -61,6 +62,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @WebMvcTest(controllers = {
         OtpController.class,
+        WorkerAuthController.class,
         AshaWorkerController.class,
         BroadcastController.class,
         ChoSectorReferralController.class,
@@ -83,7 +85,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "app.jwt-secret=webmvc-test-secret-0123456789abcdef012345",
         "app.jwt-expiry-minutes=60",
-        "app.worker-jwt-expiry-days=30",
+        "app.worker-access-jwt-expiry-minutes=30",
         "app.cho-phones=+919876522222",
         "app.allowed-origins=https://hospital-ten-blond.vercel.app,http://localhost:8088"
 })
@@ -104,9 +106,9 @@ class AshaSecurityFilterChainWebMvcTest {
     @MockBean SyncService syncService;
     @MockBean NamedParameterJdbcTemplate jdbcTemplate;
 
-    private String ashaToken() { return "Bearer " + jwtService.generateWorkerToken("+919876543210", JwtService.ASHA_ROLE); }
-    private String anmToken() { return "Bearer " + jwtService.generateWorkerToken("+919876543211", JwtService.ANM_ROLE); }
-    private String choToken() { return "Bearer " + jwtService.generateWorkerToken("+919876522222", JwtService.CHO_ROLE); }
+    private String ashaToken() { return "Bearer " + jwtService.generateWorkerToken("+919876543210", JwtService.ASHA_ROLE, 1, 101L, false); }
+    private String anmToken() { return "Bearer " + jwtService.generateWorkerToken("+919876543211", JwtService.ANM_ROLE, 1, 102L, false); }
+    private String choToken() { return "Bearer " + jwtService.generateWorkerToken("+919876522222", JwtService.CHO_ROLE, 1, 103L, false); }
     private String patientToken() { return "Bearer " + jwtService.generatePatientToken("+919811111111"); }
     private String adminToken() { return "Bearer " + jwtService.generateAdminToken("admin"); }
 
@@ -160,7 +162,7 @@ class AshaSecurityFilterChainWebMvcTest {
     }
 
     @Test
-    void otpSendAndVerifyAllWorkerCadresAndRejectionPaths() throws Exception {
+    void otpSendAndVerifyRejectsWorkerPurposeAndIssuesPatientTokensOnly() throws Exception {
         when(otpService.sendOtp("+919876543210")).thenReturn(new OtpService.OtpResult(true, "Sent"));
         when(otpService.isTestPhone("+919876543210")).thenReturn(true);
         mvc.perform(post("/api/auth/otp/send")
@@ -170,34 +172,75 @@ class AshaSecurityFilterChainWebMvcTest {
                 .andExpect(jsonPath("$.testAccount").value(true))
                 .andExpect(jsonPath("$.testOtp").value(OtpService.TEST_OTP));
 
-        // Bad OTP -> 400
+        // Bad patient OTP -> 400
         when(otpService.verifyOtp("+919876543210", "000000")).thenReturn(new OtpService.OtpResult(false, "Invalid"));
         mvc.perform(post("/api/auth/otp/verify")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"phone\":\"+919876543210\",\"code\":\"000000\",\"purpose\":\"WORKER\"}"))
+                        .content("{\"phone\":\"+919876543210\",\"code\":\"000000\"}"))
                 .andExpect(status().isBadRequest());
 
-        // Unregistered number with valid OTP -> 403 registered=false
-        when(otpService.verifyOtp("+919999900000", "123456")).thenReturn(new OtpService.OtpResult(true, "OK"));
-        when(workerIdentityService.resolveWorkerRole("+919999900000")).thenReturn(Optional.empty());
-        mvc.perform(post("/api/auth/otp/verify")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"phone\":\"+919999900000\",\"code\":\"123456\",\"purpose\":\"WORKER\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.registered").value(false));
-
-        // Registered CHO -> 200 role=CHO + JWT token
+        // purpose=WORKER (even with valid OTP / registered CHO phone) MUST NEVER issue a worker JWT -> 403
         when(otpService.verifyOtp("+919876522222", "123456")).thenReturn(new OtpService.OtpResult(true, "OK"));
         when(workerIdentityService.resolveWorkerRole("+919876522222")).thenReturn(Optional.of("CHO"));
-        when(ashaWorkerService.getProfileForMe("+919876522222", "CHO"))
-                .thenReturn(Optional.of(AshaWorkerDto.builder().phone("9876522222").role("CHO").name("CHO").build()));
         mvc.perform(post("/api/auth/otp/verify")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"phone\":\"+919876522222\",\"code\":\"123456\",\"purpose\":\"WORKER\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.token").doesNotExist());
+
+        mvc.perform(post("/api/auth/otp/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"+919876543210\",\"code\":\"123456\",\"purpose\":\"worker\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.token").doesNotExist());
+
+        // Valid patient OTP (blank or PATIENT purpose) -> 200 ROLE_PATIENT JWT
+        when(otpService.verifyOtp("+919811111111", "123456")).thenReturn(new OtpService.OtpResult(true, "OK"));
+        mvc.perform(post("/api/auth/otp/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"+919811111111\",\"code\":\"123456\",\"purpose\":\"PATIENT\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.role").value("CHO"))
-                .andExpect(jsonPath("$.registered").value(true))
+                .andExpect(jsonPath("$.role").value("PATIENT"))
                 .andExpect(jsonPath("$.token").isNotEmpty());
+    }
+
+    @Test
+    void revokedAndMustChangePasswordWorkerTokensAreRejectedAtFilterChain() throws Exception {
+        String revokedToken = "Bearer " + jwtService.generateWorkerToken("+919876543210", JwtService.ASHA_ROLE, 1, 200L, false);
+        when(workerAuthService.validateSession(argThat(t -> t != null && Long.valueOf(200L).equals(t.sessionId()))))
+                .thenReturn(WorkerAuthService.SessionValidationResult.invalid("Session has expired or been revoked. Please sign in again."));
+
+        mvc.perform(get("/api/asha/me").header("Authorization", revokedToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Session has expired or been revoked. Please sign in again."));
+
+        String tempPassToken = "Bearer " + jwtService.generateWorkerToken("+919876543210", JwtService.ASHA_ROLE, 2, 201L, true);
+        when(workerAuthService.validateSession(argThat(t -> t != null && Long.valueOf(201L).equals(t.sessionId()))))
+                .thenReturn(WorkerAuthService.SessionValidationResult.ok(true));
+
+        mvc.perform(get("/api/asha/me").header("Authorization", tempPassToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error").value("PASSWORD_CHANGE_REQUIRED"));
+
+        when(workerAuthService.changePassword(eq("+919876543210"), eq("TempPass1!"), eq("NewPass123!"), any()))
+                .thenReturn(Map.of("success", true, "mustChangePassword", false, "token", "fresh-jwt"));
+        mvc.perform(post("/api/auth/worker/change-password")
+                        .header("Authorization", tempPassToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"TempPass1!\",\"newPassword\":\"NewPass123!\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        mvc.perform(post("/api/auth/worker/logout")
+                        .header("Authorization", tempPassToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
     }
 
     @Test

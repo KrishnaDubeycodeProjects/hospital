@@ -2,6 +2,7 @@ package com.qdischarge.clinicqueue.asha.controller;
 
 import com.qdischarge.clinicqueue.asha.service.WorkerAuthService;
 import com.qdischarge.clinicqueue.security.CurrentUser;
+import com.qdischarge.clinicqueue.security.JwtService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -67,7 +68,9 @@ public class WorkerAuthController {
     public ResponseEntity<Map<String, Object>> logout(@RequestBody(required = false) Map<String, String> body) {
         workerAuthService.ensureAuthSchema();
         String refreshToken = body != null ? body.get("refreshToken") : null;
-        workerAuthService.logout(refreshToken);
+        JwtService.DecodedToken caller = currentUser.get();
+        String callerSubject = (caller != null && JwtService.isWorkerRole(caller.role())) ? caller.subject() : null;
+        workerAuthService.logout(refreshToken, callerSubject);
         return ResponseEntity.ok(Map.of("success", true));
     }
 }

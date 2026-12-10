@@ -96,9 +96,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/queue/*/no-show").hasAnyRole("ADMIN", "DOCTOR")
                         // Webhook callback endpoints
                         .requestMatchers("/webhook", "/webhook/**").permitAll()
-                        // Public auth endpoints: OTP (patient), Worker ID+Password login/refresh/forgot, and ABHA flows
+                        // Public auth endpoints: OTP (patient only), Worker ID+Password login/refresh/forgot/logout, and ABHA flows
                         .requestMatchers("/api/auth/otp/**", "/api/auth/abha/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/auth/worker/login", "/api/auth/worker/refresh", "/api/auth/worker/forgot-password").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/worker/login", "/api/auth/worker/refresh", "/api/auth/worker/forgot-password", "/api/auth/worker/logout").permitAll()
                         .requestMatchers("/api/auth/worker/**").hasAnyRole("ASHA", "ANM", "CHO", "ADMIN")
                         .requestMatchers("/api/asha/voice-models/**").permitAll()
                         // Staff admin login

@@ -49,6 +49,9 @@ public class JwtService {
     private static final String STAFF_ID_CLAIM = "staffId";
     private static final String FACILITY_ID_CLAIM = "facilityId";
     private static final String ORG_UNIT_ID_CLAIM = "orgUnitId";
+    private static final String TOKEN_VERSION_CLAIM = "tv";
+    private static final String SESSION_ID_CLAIM = "sid";
+    private static final String MUST_CHANGE_PASSWORD_CLAIM = "mcp";
 
     /** True for the three NHM field-worker cadres. */
     public static boolean isWorkerRole(String role) {
@@ -111,18 +114,32 @@ public class JwtService {
         return generateToken(phone, DOCTOR_ROLE, Map.of(DOCTOR_ID_CLAIM, doctorId));
     }
 
+    @Deprecated
     public String generateAshaToken(String phone) {
         return generateWorkerToken(phone, ASHA_ROLE);
     }
 
     /**
-     * OTP-verified field-worker token: subject = normalized phone (+91XXXXXXXXXX), role = ASHA /
-     * ANM / CHO. Longer-lived than admin/patient tokens (see app.worker-jwt-expiry-days).
+     * Short-lived field-worker access token: subject = normalized phone (+91XXXXXXXXXX), role = ASHA /
+     * ANM / CHO, embedding tokenVersion (`tv`), refresh session id (`sid`), and `mustChangePassword` (`mcp`).
      */
-    public String generateWorkerToken(String phone, String role) {
+    public String generateWorkerToken(String phone, String role, Integer tokenVersion, Long sessionId, Boolean mustChangePassword) {
         if (!isWorkerRole(role)) throw new IllegalArgumentException("Not a worker role: " + role);
-        int days = Math.max(1, appProperties.getWorkerJwtExpiryDays());
-        return generateToken(phone, role, Map.of(), Duration.ofDays(days));
+        int minutes = Math.max(1, appProperties.getWorkerAccessJwtExpiryMinutes());
+        Map<String, Object> claims = new java.util.LinkedHashMap<>();
+        if (tokenVersion != null) claims.put(TOKEN_VERSION_CLAIM, tokenVersion);
+        if (sessionId != null) claims.put(SESSION_ID_CLAIM, sessionId);
+        if (mustChangePassword != null) claims.put(MUST_CHANGE_PASSWORD_CLAIM, mustChangePassword);
+        return generateToken(phone, role, claims, Duration.ofMinutes(minutes));
+    }
+
+    /**
+     * @deprecated Use {@link #generateWorkerToken(String, String, Integer, Long, Boolean)} so tokens carry
+     * DB-backed revocation claims (`tv`, `sid`, `mcp`). Retained for legacy unit tests without DB mocks.
+     */
+    @Deprecated
+    public String generateWorkerToken(String phone, String role) {
+        return generateWorkerToken(phone, role, null, null, null);
     }
 
     private String generateToken(String subject, String role, Map<String, Object> extraClaims) {
@@ -142,7 +159,7 @@ public class JwtService {
         return builder.signWith(signingKey).compact();
     }
 
-    /** Decoded token identity: subject (username for admin/mbmc, phone for patient/doctor/worker), role, doctorId, and optional MBMC scope. */
+    /** Decoded token identity: subject (username for admin/mbmc, phone for patient/doctor/worker), role, doctorId, optional MBMC scope, and worker session claims. */
     public record DecodedToken(
             String subject,
             String role,
@@ -150,10 +167,18 @@ public class JwtService {
             String mbmcRole,
             Integer staffId,
             Integer facilityId,
-            Integer orgUnitId
+            Integer orgUnitId,
+            Integer tokenVersion,
+            Long sessionId,
+            Boolean mustChangePassword
     ) {
         public DecodedToken(String subject, String role, Integer doctorId) {
-            this(subject, role, doctorId, null, null, null, null);
+            this(subject, role, doctorId, null, null, null, null, null, null, null);
+        }
+
+        public DecodedToken(String subject, String role, Integer doctorId,
+                            String mbmcRole, Integer staffId, Integer facilityId, Integer orgUnitId) {
+            this(subject, role, doctorId, mbmcRole, staffId, facilityId, orgUnitId, null, null, null);
         }
     }
 
@@ -175,7 +200,14 @@ public class JwtService {
             Integer staffId = claims.get(STAFF_ID_CLAIM, Integer.class);
             Integer facilityId = claims.get(FACILITY_ID_CLAIM, Integer.class);
             Integer orgUnitId = claims.get(ORG_UNIT_ID_CLAIM, Integer.class);
-            return new DecodedToken(claims.getSubject(), role, doctorId, mbmcRole, staffId, facilityId, orgUnitId);
+            Number tvNum = claims.get(TOKEN_VERSION_CLAIM, Number.class);
+            Integer tokenVersion = tvNum != null ? tvNum.intValue() : null;
+            Number sidNum = claims.get(SESSION_ID_CLAIM, Number.class);
+            Long sessionId = sidNum != null ? sidNum.longValue() : null;
+            Boolean mustChangePassword = claims.get(MUST_CHANGE_PASSWORD_CLAIM, Boolean.class);
+            return new DecodedToken(
+                    claims.getSubject(), role, doctorId, mbmcRole, staffId, facilityId, orgUnitId,
+                    tokenVersion, sessionId, mustChangePassword);
         } catch (JwtException | IllegalArgumentException e) {
             return null;
         }
