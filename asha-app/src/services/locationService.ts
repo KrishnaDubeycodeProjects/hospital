@@ -2,7 +2,7 @@
  * Geodesic location capture, Haversine distance calculation, 50m family edit validation,
  * baseline capture for legacy households, and 500m nearby discovery helpers.
  */
-import { Linking, PermissionsAndroid, Platform } from 'react-native';
+import { Linking, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { GeoPointRecord, LocationEvidence } from '../types/storage';
 import { cachedLanguage } from '../utils/storedLanguage';
 
@@ -140,6 +140,29 @@ export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: 
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
+}
+
+interface NativeGpsBridge {
+  hasServicesEnabled: () => Promise<boolean>;
+  getLastKnownPosition?: (maxAgeMs: number) => Promise<any>;
+  getCurrentPosition: (highAccuracy: boolean, timeoutMs: number) => Promise<any>;
+}
+
+function getNativeGps(): NativeGpsBridge | null {
+  if (Platform.OS !== 'android') return null;
+  try {
+    const mod = NativeModules?.NativeGps;
+    if (
+      mod &&
+      typeof mod.hasServicesEnabled === 'function' &&
+      typeof mod.getCurrentPosition === 'function'
+    ) {
+      return mod as NativeGpsBridge;
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
 }
 
 function getExpoLocation(): typeof import('expo-location') | null {
@@ -280,8 +303,9 @@ export async function acquireCurrentLocation(options?: {
     });
   }
 
-  const Location = getExpoLocation();
-  if (!Location) {
+  const nativeGps = getNativeGps();
+  const Location = nativeGps ? null : getExpoLocation();
+  if (!nativeGps && !Location) {
     return {
       ok: false,
       permissionStatus: 'denied',
@@ -355,60 +379,70 @@ export async function acquireCurrentLocation(options?: {
         }
         status = 'granted';
       }
-    } else {
-      const existing = await Location.getForegroundPermissionsAsync();
-      status = existing.status;
-      canAskAgain = existing.canAskAgain;
+      } else if (Location) {
+        const existing = await Location.getForegroundPermissionsAsync();
+        status = existing.status;
+        canAskAgain = existing.canAskAgain;
 
-      if (status !== 'granted') {
-        if (!canAskAgain) {
-          return {
-            ok: false,
-            permissionStatus: 'blocked_permanent',
-            gpsEnabled: true,
-            errorCode: 'permission_blocked',
-            message: msg(
-              'Location permission is permanently denied. Open Android Settings to enable location access.',
-              'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
-            ),
-          };
-        }
-        if (!promptPermission) {
-          return {
-            ok: false,
-            permissionStatus: 'denied',
-            gpsEnabled: true,
-            errorCode: 'permission_denied',
-            message: msg(
-              'Tap Check to allow GPS (50m check).',
-              '५० मी. तपासणीसाठी "तपासा" दाबा.'
-            ),
-          };
-        }
-        const req = await Location.requestForegroundPermissionsAsync();
-        status = req.status;
-        canAskAgain = req.canAskAgain;
         if (status !== 'granted') {
-          return {
-            ok: false,
-            permissionStatus: canAskAgain ? 'denied' : 'blocked_permanent',
-            gpsEnabled: true,
-            errorCode: canAskAgain ? 'permission_denied' : 'permission_blocked',
-            message: canAskAgain
-              ? msg(
-                  'Location permission is required to record building and family locations.',
-                  'इमारत आणि कुटुंबाचे लोकेशन नोंदवण्यासाठी लोकेशन परवानगी आवश्यक आहे.'
-                )
-              : msg(
-                  'Location permission is permanently denied. Open Android Settings to enable location access.',
-                  'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
-                ),
-          };
+          if (!canAskAgain) {
+            return {
+              ok: false,
+              permissionStatus: 'blocked_permanent',
+              gpsEnabled: true,
+              errorCode: 'permission_blocked',
+              message: msg(
+                'Location permission is permanently denied. Open Android Settings to enable location access.',
+                'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
+              ),
+            };
+          }
+          if (!promptPermission) {
+            return {
+              ok: false,
+              permissionStatus: 'denied',
+              gpsEnabled: true,
+              errorCode: 'permission_denied',
+              message: msg(
+                'Tap Check to allow GPS (50m check).',
+                '५० मी. तपासणीसाठी "तपासा" दाबा.'
+              ),
+            };
+          }
+          const req = await Location.requestForegroundPermissionsAsync();
+          status = req.status;
+          canAskAgain = req.canAskAgain;
+          if (status !== 'granted') {
+            return {
+              ok: false,
+              permissionStatus: canAskAgain ? 'denied' : 'blocked_permanent',
+              gpsEnabled: true,
+              errorCode: canAskAgain ? 'permission_denied' : 'permission_blocked',
+              message: canAskAgain
+                ? msg(
+                    'Location permission is required to record building and family locations.',
+                    'इमारत आणि कुटुंबाचे लोकेशन नोंदवण्यासाठी लोकेशन परवानगी आवश्यक आहे.'
+                  )
+                : msg(
+                    'Location permission is permanently denied. Open Android Settings to enable location access.',
+                    'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
+                  ),
+            };
+          }
         }
+      } else {
+        return {
+          ok: false,
+          permissionStatus: 'denied',
+          gpsEnabled: false,
+          errorCode: 'permission_denied',
+          message: msg('Location permission required.', 'लोकेशन परवानगी आवश्यक आहे.'),
+        };
       }
-    }
 
-    const servicesEnabled = await Location.hasServicesEnabledAsync();
+    const servicesEnabled = nativeGps
+      ? await nativeGps.hasServicesEnabled()
+      : await Location!.hasServicesEnabledAsync();
     if (!servicesEnabled) {
       return {
         ok: false,
@@ -423,32 +457,58 @@ export async function acquireCurrentLocation(options?: {
     }
 
     let pos: any = null;
-    if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
-      try {
-        const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 180000 });
-        if (lastKnown && hasValidCoordinates(lastKnown.coords)) {
-          pos = lastKnown;
+    if (nativeGps) {
+      if (!requireAcc && typeof nativeGps.getLastKnownPosition === 'function') {
+        try {
+          const lastKnown = await nativeGps.getLastKnownPosition(180000);
+          if (lastKnown && hasValidCoordinates(lastKnown.coords)) {
+            pos = lastKnown;
+          }
+        } catch {
+          // Fall through
         }
-      } catch {
-        // Fall through to live position fetch
       }
-    }
+      if (!pos) {
+        try {
+          const timeoutMs = requireAcc ? 10000 : 7000;
+          pos = await withLocationTimeout(
+            nativeGps.getCurrentPosition(requireAcc, timeoutMs),
+            timeoutMs + 1000
+          );
+        } catch {
+          if (!requireAcc && typeof nativeGps.getLastKnownPosition === 'function') {
+            pos = await nativeGps.getLastKnownPosition(600000).catch(() => null);
+          }
+        }
+      }
+    } else if (Location) {
+      if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
+        try {
+          const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 180000 });
+          if (lastKnown && hasValidCoordinates(lastKnown.coords)) {
+            pos = lastKnown;
+          }
+        } catch {
+          // Fall through to live position fetch
+        }
+      }
 
-    if (!pos) {
-      const accuracyOption = requireAcc
-        ? Location.Accuracy?.High ?? 4
-        : Location.Accuracy?.Balanced ?? Location.Accuracy?.High ?? 3;
-      try {
-        pos = await withLocationTimeout(
-          Location.getCurrentPositionAsync({
-            accuracy: accuracyOption,
-            mayShowUserSettingsDialog: false,
-          } as any),
-          requireAcc ? 10000 : 7000
-        );
-      } catch {
-        if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
-          pos = await Location.getLastKnownPositionAsync({ maxAge: 600000 }).catch(() => null);
+      if (!pos) {
+        const accuracyOption = requireAcc
+          ? Location.Accuracy?.High ?? 4
+          : Location.Accuracy?.Balanced ?? Location.Accuracy?.High ?? 3;
+        try {
+          pos = await withLocationTimeout(
+            Location.getCurrentPositionAsync({
+              accuracy: accuracyOption,
+              mayShowUserSettingsDialog: false,
+            } as any),
+            requireAcc ? 10000 : 7000
+          );
+        } catch {
+          if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
+            pos = await Location.getLastKnownPositionAsync({ maxAge: 600000 }).catch(() => null);
+          }
         }
       }
     }

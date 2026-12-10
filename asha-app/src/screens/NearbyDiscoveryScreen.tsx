@@ -109,7 +109,10 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
   }, [tr]);
 
   useEffect(() => {
-    refreshLocation().catch(() => {});
+    const timer = setTimeout(() => {
+      refreshLocation().catch(() => {});
+    }, 80);
+    return () => clearTimeout(timer);
   }, [refreshLocation]);
 
   const startVoiceSearch = () => {

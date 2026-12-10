@@ -1294,3 +1294,74 @@ test('locationService skips permission prompt when promptPermission=false and se
   assert.equal(disc.ok, true);
   assert.equal(lastKnownCalled, 1);
 });
+
+test('locationService prefers NativeModules.NativeGps and PermissionsAndroid on Android without touching expo-location', async () => {
+  let expoLocationRequired = false;
+  let nativeCalls = 0;
+
+  const fullPath = path.join(SRC_ROOT, 'services/locationService.ts');
+  const compiled = ts.transpileModule(fs.readFileSync(fullPath, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+  }).outputText;
+  const mod = { exports: {} };
+  vm.runInNewContext(compiled, {
+    module: mod,
+    exports: mod.exports,
+    require: (spec) => {
+      if (spec === 'expo-location') {
+        expoLocationRequired = true;
+        throw new Error('Must not load expo-location when NativeGps is available');
+      }
+      if (spec === 'react-native') {
+        return {
+          Linking: { openSettings: async () => {} },
+          Platform: { OS: 'android' },
+          PermissionsAndroid: {
+            PERMISSIONS: { ACCESS_FINE_LOCATION: 'fine', ACCESS_COARSE_LOCATION: 'coarse' },
+            RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' },
+            check: async () => true,
+            requestMultiple: async () => ({ fine: 'granted', coarse: 'granted' }),
+          },
+          NativeModules: {
+            NativeGps: {
+              hasServicesEnabled: async () => true,
+              getLastKnownPosition: async () => ({
+                coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 18 },
+                mocked: false,
+              }),
+              getCurrentPosition: async () => {
+                nativeCalls += 1;
+                return { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 9 }, mocked: false };
+              },
+            },
+          },
+        };
+      }
+      if (spec === '../utils/storedLanguage') return { cachedLanguage: () => 'en' };
+      return require(spec);
+    },
+    __dirname: path.dirname(fullPath),
+    __filename: fullPath,
+    console,
+    process,
+    Date,
+    Math,
+    Uint8Array,
+    crypto: globalThis.crypto,
+    setTimeout,
+    clearTimeout,
+  });
+
+  const nearRes = await mod.exports.acquireCurrentLocation({ requireHighAccuracy: false });
+  assert.equal(nearRes.ok, true);
+  assert.equal(expoLocationRequired, false);
+
+  const strictRes = await mod.exports.validateProximityToFamily({
+    latitude: 19.2952,
+    longitude: 72.8544,
+    capturedAt: '2026-12-10T00:00:00Z',
+  });
+  assert.equal(strictRes.valid, true);
+  assert.equal(nativeCalls, 1);
+  assert.equal(expoLocationRequired, false);
+});
