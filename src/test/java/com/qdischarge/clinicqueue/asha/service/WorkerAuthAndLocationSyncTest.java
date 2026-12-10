@@ -226,6 +226,70 @@ class WorkerAuthAndLocationSyncTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void buildingGpsAllowsUpTo150mWhileFamilyGpsRemainsStrict35m() {
+        when(jdbc.queryForList(contains("FROM clinicqueue.asha_buildings"), any(SqlParameterSource.class)))
+                .thenReturn(Collections.emptyList());
+        when(jdbc.query(contains("FROM clinicqueue.asha_buildings"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(Collections.emptyList());
+        when(jdbc.query(contains("INTO clinicqueue.asha_buildings"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(77));
+        when(jdbc.query(contains("FROM clinicqueue.family_units WHERE client_uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(Collections.emptyList());
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_units"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(88);
+
+        // Building with 85m accuracy (matches mobile <= 150m capture rule) -> ACCEPTED
+        SyncUploadRequest bldgOk = new SyncUploadRequest();
+        bldgOk.setBuildings(List.of(Map.of(
+                "outboxId", "ob-bldg-85",
+                "clientUuid", "bldg-uuid-85",
+                "areaName", "Gurudwara Road",
+                "buildingName", "Shanti Sadan",
+                "latitude", 19.3109,
+                "longitude", 72.8608,
+                "locationAccuracy", 85.0,
+                "locationCapturedAt", Instant.now().toString())));
+        List<SyncRecordResult> bResOk = (List<SyncRecordResult>) syncService.upload("9876543210", bldgOk).get("results");
+        assertEquals(SyncRecordResult.ACCEPTED, bResOk.get(0).status(), "Unexpected reason: " + bResOk.get(0).reason());
+
+        // Building > 150m (e.g. 160m) -> REJECTED with LOCATION_ACCURACY_POOR
+        SyncUploadRequest bldgPoor = new SyncUploadRequest();
+        bldgPoor.setBuildings(List.of(Map.of(
+                "outboxId", "ob-bldg-160",
+                "clientUuid", "bldg-uuid-160",
+                "areaName", "Gurudwara Road",
+                "buildingName", "Shanti Sadan",
+                "latitude", 19.3109,
+                "longitude", 72.8608,
+                "locationAccuracy", 160.0,
+                "locationCapturedAt", Instant.now().toString())));
+        List<SyncRecordResult> bResPoor = (List<SyncRecordResult>) syncService.upload("9876543210", bldgPoor).get("results");
+        assertEquals(SyncRecordResult.REJECTED, bResPoor.get(0).status());
+        assertEquals("LOCATION_ACCURACY_POOR", bResPoor.get(0).reason());
+
+        // New family with <= 35m family evidence + 85m attached building location -> ACCEPTED
+        SyncUploadRequest famWithBldg = new SyncUploadRequest();
+        famWithBldg.setFamilies(List.of(Map.ofEntries(
+                Map.entry("outboxId", "ob-fam-bldg-85"),
+                Map.entry("clientUuid", "fam-uuid-bldg-85"),
+                Map.entry("headName", "Ramesh More"),
+                Map.entry("buildingLatitude", 19.3109),
+                Map.entry("buildingLongitude", 72.8608),
+                Map.entry("buildingLocationAccuracy", 85.0),
+                Map.entry("buildingLocationCapturedAt", Instant.now().toString()),
+                Map.entry("locationEvidence", Map.of(
+                        "latitude", 19.3109,
+                        "longitude", 72.8608,
+                        "accuracy", 14.0,
+                        "capturedAt", Instant.now().toString(),
+                        "operationTimestamp", Instant.now().toString(),
+                        "evidenceNonce", "nonce-fam-bldg-85")))));
+        List<SyncRecordResult> fResOk = (List<SyncRecordResult>) syncService.upload("9876543210", famWithBldg).get("results");
+        assertEquals(SyncRecordResult.ACCEPTED, fResOk.get(0).status());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void updateFamilyEnforcesLocationCapturedAtFreshnessOperationDriftAndOfflineWindow() {
         when(jdbc.query(contains("FROM clinicqueue.family_units WHERE client_uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(42));

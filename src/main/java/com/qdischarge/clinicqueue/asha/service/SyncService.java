@@ -319,6 +319,7 @@ public class SyncService {
 
     public static final double MAX_FAMILY_EDIT_RADIUS_METERS = 50.0;
     public static final double MAX_ALLOWED_ACCURACY_METERS = 35.0;
+    public static final double MAX_BUILDING_ACCURACY_METERS = 150.0;
     public static final long MAX_LOCATION_EVIDENCE_AGE_HOURS = 48L;
     public static final long MAX_LOCATION_FUTURE_SKEW_MINUTES = 2L;
     public static final long MAX_LOCATION_OPERATION_DRIFT_MINUTES = 10L;
@@ -384,6 +385,26 @@ public class SyncService {
             boolean mocked,
             Instant operationTimestamp,
             boolean invalidOperationTimestamp) {
+        return validateLocationEvidencePoint(
+                lat,
+                lon,
+                acc,
+                capturedAt,
+                mocked,
+                operationTimestamp,
+                invalidOperationTimestamp,
+                MAX_ALLOWED_ACCURACY_METERS);
+    }
+
+    private static String validateLocationEvidencePoint(
+            Double lat,
+            Double lon,
+            Double acc,
+            Instant capturedAt,
+            boolean mocked,
+            Instant operationTimestamp,
+            boolean invalidOperationTimestamp,
+            double maxAllowedAccuracyMeters) {
         if (mocked) {
             return "LOCATION_MOCK_DETECTED";
         }
@@ -391,7 +412,7 @@ public class SyncService {
                 || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
             return "LOCATION_EVIDENCE_MISSING";
         }
-        if (acc == null || !Double.isFinite(acc) || acc <= 0.0 || acc > MAX_ALLOWED_ACCURACY_METERS) {
+        if (acc == null || !Double.isFinite(acc) || acc <= 0.0 || acc > maxAllowedAccuracyMeters) {
             return "LOCATION_ACCURACY_POOR";
         }
         if (capturedAt == null || invalidOperationTimestamp) {
@@ -461,6 +482,17 @@ public class SyncService {
             String ashaPhone,
             String operationId,
             boolean requireNonce) {
+        return validateLocationRecordAndNonce(
+                jdbcTemplate, rec, ashaPhone, operationId, requireNonce, MAX_ALLOWED_ACCURACY_METERS);
+    }
+
+    private static String validateLocationRecordAndNonce(
+            NamedParameterJdbcTemplate jdbcTemplate,
+            Map<String, Object> rec,
+            String ashaPhone,
+            String operationId,
+            boolean requireNonce,
+            double maxAllowedAccuracyMeters) {
         Map<String, Object> ev = evidenceMap(rec);
         Double evLat = firstNonNullDbl(dbl(ev.get("latitude")), rec != ev ? dbl(rec.get("latitude")) : null);
         Double evLon = firstNonNullDbl(dbl(ev.get("longitude")), rec != ev ? dbl(rec.get("longitude")) : null);
@@ -478,7 +510,8 @@ public class SyncService {
         boolean invalidOpTs = str(rawOpTs) != null && opTs == null;
         boolean mocked = isMockedEvidence(ev, rec);
 
-        String pointErr = validateLocationEvidencePoint(evLat, evLon, evAcc, evCap, mocked, opTs, invalidOpTs);
+        String pointErr = validateLocationEvidencePoint(
+                evLat, evLon, evAcc, evCap, mocked, opTs, invalidOpTs, maxAllowedAccuracyMeters);
         if (pointErr != null) {
             return pointErr;
         }
@@ -494,7 +527,18 @@ public class SyncService {
             String ashaPhone,
             String operationId,
             boolean requireNonce) {
-        return validateLocationRecordAndNonce(this.jdbcTemplate, rec, ashaPhone, operationId, requireNonce);
+        return validateLocationRecordAndNonce(
+                this.jdbcTemplate, rec, ashaPhone, operationId, requireNonce, MAX_ALLOWED_ACCURACY_METERS);
+    }
+
+    private String validateLocationRecordAndNonce(
+            Map<String, Object> rec,
+            String ashaPhone,
+            String operationId,
+            boolean requireNonce,
+            double maxAllowedAccuracyMeters) {
+        return validateLocationRecordAndNonce(
+                this.jdbcTemplate, rec, ashaPhone, operationId, requireNonce, maxAllowedAccuracyMeters);
     }
 
     /**
@@ -853,7 +897,8 @@ public class SyncService {
         if (areaName == null || buildingName == null) {
             return SyncRecordResult.rejected(outboxId, uuid, "BUILDING", "INVALID_DATA", false);
         }
-        String locErr = validateLocationRecordAndNonce(rec, ashaPhone, firstNonNull(outboxId, uuid), false);
+        String locErr = validateLocationRecordAndNonce(
+                rec, ashaPhone, firstNonNull(outboxId, uuid), false, MAX_BUILDING_ACCURACY_METERS);
         if (locErr != null) {
             return SyncRecordResult.rejected(outboxId, uuid, "BUILDING", locErr, false);
         }
@@ -1015,7 +1060,8 @@ public class SyncService {
                 return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", locErr, false);
             }
             if (bldgLat != null || bldgLon != null || bldgAcc != null || bldgCap != null) {
-                String bldgErr = validateLocationEvidencePoint(bldgLat, bldgLon, bldgAcc, bldgCap, false, null, false);
+                String bldgErr = validateLocationEvidencePoint(
+                        bldgLat, bldgLon, bldgAcc, bldgCap, false, null, false, MAX_BUILDING_ACCURACY_METERS);
                 if (bldgErr != null) {
                     return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", bldgErr, false);
                 }
@@ -1066,7 +1112,8 @@ public class SyncService {
                 return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", famLocErr, false);
             }
             if (bldgLat != null || bldgLon != null || bldgAcc != null || bldgCap != null) {
-                String bldgLocErr = validateLocationEvidencePoint(bldgLat, bldgLon, bldgAcc, bldgCap, false, null, false);
+                String bldgLocErr = validateLocationEvidencePoint(
+                        bldgLat, bldgLon, bldgAcc, bldgCap, false, null, false, MAX_BUILDING_ACCURACY_METERS);
                 if (bldgLocErr != null) {
                     return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", bldgLocErr, false);
                 }
