@@ -1450,7 +1450,7 @@ export const SEED_MEMBERS: FamilyMember[] = [
     "gender": "Female",
     "relationship": "Wife",
     "fatherOrHusbandName": "Rajesh Verma",
-    "phone": "9876543211",
+    "phone": "9820011223",
     "maritalStatus": "Married",
     "education": "High School",
     "isAbhaLinked": true,

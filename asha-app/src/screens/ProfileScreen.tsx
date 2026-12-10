@@ -12,10 +12,8 @@ import {
   GraduationCap,
   LogOut,
   MapPin,
-  Phone,
   House,
   ShieldCheck,
-  UserRound,
   ChevronDown,
   ChevronUp,
   ChevronRight,
@@ -170,16 +168,12 @@ export const ProfileScreen: React.FC<{ onOpenMeetings?: () => void; onOpenVoiceS
       {/* Server-assigned details (read-only) */}
       <View style={styles.list}>
         <ListRow icon={MapPin} title={user.village || '—'} subtitle={area || undefined} />
-        <ListRow icon={Phone} tone="neutral" title={user.phone || '—'} />
         {householdCount != null ? (
           <ListRow
             icon={House}
             title={`${householdCount} ${tr(householdCount === 1 ? 'Family' : 'Families', householdCount === 1 ? 'कुटुंब' : 'कुटुंबे')}`}
             subtitle={tr('Assigned households', 'नेमून दिलेली घरे')}
           />
-        ) : null}
-        {user.assignedAnm ? (
-          <ListRow icon={UserRound} tone="neutral" title={user.assignedAnm} subtitle={tr('Supervisor', 'पर्यवेक्षक')} />
         ) : null}
       </View>
 

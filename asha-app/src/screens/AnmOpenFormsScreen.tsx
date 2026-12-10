@@ -222,12 +222,12 @@ export const AnmOpenFormsScreen: React.FC<AnmOpenFormsScreenProps> = ({ onSelect
             title={tr('Forms per ASHA', 'आशा-निहाय फॉर्म')}
             data={queue.slice(0, 6).map((r) => ({
               key: r.asha_worker_phone,
-              label: (r.worker?.name || r.asha_worker_phone).split(' ')[0],
+              label: (r.worker?.name || tr('ASHA', 'आशा')).split(' ')[0],
               value: r.count,
               tone: r.count >= 5 ? 'red' : 'amber',
               onPress: () =>
                 onSelectAsha?.({
-                  name: r.worker?.name || r.asha_worker_phone,
+                  name: r.worker?.name || tr('ASHA Worker', 'आशा कार्यकर्ती'),
                   village: r.worker?.villageName || '',
                   phone: r.asha_worker_phone,
                 }),
@@ -244,9 +244,9 @@ export const AnmOpenFormsScreen: React.FC<AnmOpenFormsScreenProps> = ({ onSelect
                 key={r.asha_worker_phone}
                 icon={ClipboardList}
                 tone="amber"
-                title={r.worker?.name || r.asha_worker_phone}
+                title={r.worker?.name || tr('ASHA Worker', 'आशा कार्यकर्ती')}
                 subtitle={r.worker?.villageName || undefined}
-                onPress={() => onSelectAsha?.({ name: r.worker?.name || r.asha_worker_phone, village: r.worker?.villageName || '', phone: r.asha_worker_phone })}
+                onPress={() => onSelectAsha?.({ name: r.worker?.name || tr('ASHA Worker', 'आशा कार्यकर्ती'), village: r.worker?.villageName || '', phone: r.asha_worker_phone })}
                 right={<StatusPill tone="amber" label={`${r.count} ${tr(r.count === 1 ? 'Form' : 'Forms', 'फॉर्म')}`} />}
               />
             ))}

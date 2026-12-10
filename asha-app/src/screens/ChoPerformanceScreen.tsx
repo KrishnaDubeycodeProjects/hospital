@@ -12,7 +12,7 @@
  *   10% punctuality       (penalised for overdue tasks)
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Linking, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import {
   Activity,
   AlertTriangle,
@@ -25,7 +25,6 @@ import {
   HeartPulse,
   Home,
   MapPin,
-  Phone,
   RefreshCw,
   Route,
   TrendingUp,
@@ -664,13 +663,6 @@ const WorkerSheet: React.FC<{
             </View>
           </>
         ) : null}
-
-        <ListRow
-          icon={Phone}
-          title={worker.phone}
-          subtitle={tr('Call', 'कॉल करा')}
-          onPress={() => Linking.openURL(`tel:${worker.phone}`)}
-        />
       </ScrollView>
     </Sheet>
   );

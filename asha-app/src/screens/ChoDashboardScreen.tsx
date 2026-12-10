@@ -312,12 +312,6 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
           {selectedWorker ? (
             <View style={styles.sheetBody}>
               <ListRow icon={MapPin} title={selectedWorker.village || '—'} subtitle={roleLabel(selectedWorker.role)} />
-              <ListRow
-                icon={Phone}
-                title={selectedWorker.phone}
-                subtitle={tr('Call', 'कॉल करा')}
-                onPress={() => Linking.openURL(`tel:${selectedWorker.phone}`)}
-              />
               <View style={styles.statRow}>
                 <Stat value={selectedWorker.families} label={tr('Families', 'कुटुंबे')} />
                 <Stat value={selectedWorker.surveys} label={tr('Surveys', 'सर्वे')} />
@@ -491,7 +485,7 @@ export const ChoDashboardScreen: React.FC<{ view?: 'referrals' | 'workers' }> = 
                   <Text style={[text.caption, styles.flex]} numberOfLines={1}>
                     {task.doctorName
                       ? `${tr('Doctor', 'डॉक्टर')} ${task.doctorName}`
-                      : `${tr('ASHA', 'आशा')} ${task.ashaWorkerPhone || ''}`}
+                      : tr('ASHA', 'आशा')}
                   </Text>
                   {task.dueDate ? (
                     <View style={styles.inline}>
