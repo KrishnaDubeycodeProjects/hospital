@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { Platform } from 'react-native';
@@ -83,8 +83,8 @@ const SECURE_DEVICE_ID_KEY = 'asha_trusted_device_id_v1';
 const REMEMBER_WORKER_ID_KEY = '@asha_remembered_worker_id_v1';
 const LEGACY_KEYS = ['@asha_auth_token_v6', '@asha_auth_user_v6', '@asha_online_verified_phones_v1'];
 
-/** Offline session continuity window after the last online authentication on this trusted device. */
-const OFFLINE_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Trusted-device offline continuity stays valid once logged in online until explicit logout or server revocation. */
+const REVALIDATION_COOLDOWN_MS = 5 * 60 * 1000;
 
 const ROLE_TITLES: Record<UserRole, string> = {
   ASHA: 'ASHA Worker',
@@ -98,7 +98,7 @@ const defaultProfiles: Record<UserRole, UserProfile> = {
   CHO: { name: '', role: 'CHO', roleTitle: ROLE_TITLES.CHO, village: '', phone: '' },
 };
 
-function isJwtStructurallyValid(tok: string | null | undefined): tok is string {
+export function isJwtStructurallyValid(tok: string | null | undefined): tok is string {
   if (!tok || typeof tok !== 'string') return false;
   const parts = tok.split('.');
   if (parts.length !== 3) return false;
@@ -113,7 +113,7 @@ function isJwtStructurallyValid(tok: string | null | undefined): tok is string {
   }
 }
 
-function isJwtExpired(tok: string | null | undefined): boolean {
+export function isJwtExpired(tok: string | null | undefined): boolean {
   if (!tok) return true;
   const parts = tok.split('.');
   if (parts.length !== 3) return true;
@@ -125,6 +125,7 @@ function isJwtExpired(tok: string | null | undefined): boolean {
     if (typeof payload?.exp === 'number') {
       return payload.exp * 1000 < Date.now();
     }
+    // Omitted `exp` claim = limitless server-revocation-backed worker JWT
     return false;
   } catch {
     return true;
@@ -302,6 +303,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [token, setToken] = useState<string | null>(null);
   const [refreshTokenValue, setRefreshTokenValue] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<UserProfile>(defaultProfiles.ASHA);
+  const lastValidatedAtRef = useRef<number>(0);
+  const wasConnectedRef = useRef<boolean | null>(null);
+  const sessionStateRef = useRef({
+    isAuthenticated: false,
+    refreshTokenValue: null as string | null,
+    token: null as string | null,
+    lastOnlineAuthAt: null as string | null,
+    mustChangePassword: false,
+    currentUser: defaultProfiles.ASHA,
+  });
+  sessionStateRef.current = {
+    isAuthenticated,
+    refreshTokenValue,
+    token,
+    lastOnlineAuthAt,
+    mustChangePassword,
+    currentUser,
+  };
 
   useEffect(() => {
     setAuthToken(token);
@@ -389,41 +408,36 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           return;
         }
 
-        const lastOnlineMs = Date.parse(session.lastOnlineAuthAt || '');
-        const offlineExpired =
-          !Number.isFinite(lastOnlineMs) || Date.now() - lastOnlineMs > OFFLINE_SESSION_TTL_MS;
-        const refreshExpired =
-          session.refreshExpiresAt ? Date.parse(session.refreshExpiresAt) < Date.now() : false;
-
-        if (offlineExpired || refreshExpired) {
-          // Try online refresh if network is available; otherwise require fresh online login
-          const refreshed = session.refreshToken
-            ? await performServerRefresh(session.refreshToken, deviceId, session)
-            : false;
-          if (!refreshed) {
-            await clearSessionStorage();
-          }
-          return;
-        }
-
-        // Valid within trusted-device offline window
+        // Persist trusted-device session immediately so ASHA works seamlessly offline after first login
         if (mounted) {
           await persistSession(session);
           const net = await NetInfo.fetch().catch(() => null);
           const connected = Boolean(net?.isConnected && net?.isInternetReachable !== false);
+          wasConnectedRef.current = connected;
+
           if (!connected) {
             setIsOfflineSession(true);
-          } else if (isJwtExpired(session.token) && session.refreshToken) {
-            setIsOfflineSession(true);
-            await performServerRefresh(session.refreshToken, deviceId, session);
-          } else if (session.refreshToken) {
-            // Revalidate status silently when online (handles deactivation / password change)
+          } else {
             setIsOfflineSession(false);
-            performServerRefresh(session.refreshToken, deviceId, session).catch(() => {});
+            const refreshExpired =
+              session.refreshExpiresAt ? Date.parse(session.refreshExpiresAt) < Date.now() : false;
+            const lastOnlineMs = Date.parse(session.lastOnlineAuthAt || '');
+            const needsOnlineRevalidation =
+              isJwtExpired(session.token) ||
+              refreshExpired ||
+              !Number.isFinite(lastOnlineMs) ||
+              Date.now() - lastOnlineMs > REVALIDATION_COOLDOWN_MS;
+            if (needsOnlineRevalidation && session.refreshToken) {
+              lastValidatedAtRef.current = Date.now();
+              // Revalidates server status (deactivation / password change); only clears if server rejects (401/403).
+              performServerRefresh(session.refreshToken, deviceId, session).catch(() => {});
+            }
           }
         }
-      } catch {
-        if (mounted) await clearSessionStorage();
+      } catch (err) {
+        if (mounted && err instanceof SyntaxError) {
+          await clearSessionStorage();
+        }
       } finally {
         if (mounted) setIsLoading(false);
       }
@@ -434,29 +448,42 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [clearSessionStorage, performServerRefresh, persistSession]);
 
-  // Revalidate session automatically when device regains connectivity
+  // Revalidate session cleanly only when transitioning offline -> online (avoids refresh-rotation loops)
   useEffect(() => {
     const unsub = NetInfo.addEventListener((state) => {
       const connected = Boolean(state.isConnected && state.isInternetReachable !== false);
-      if (connected && isAuthenticated && refreshTokenValue) {
+      const prevConnected = wasConnectedRef.current;
+      wasConnectedRef.current = connected;
+
+      const s = sessionStateRef.current;
+      if (!s.isAuthenticated) return;
+
+      if (!connected) {
+        setIsOfflineSession(true);
+        return;
+      }
+
+      setIsOfflineSession(false);
+      const transitionedOnline = prevConnected === false;
+      const cooldownPassed = Date.now() - lastValidatedAtRef.current >= REVALIDATION_COOLDOWN_MS;
+      if (transitionedOnline && s.refreshTokenValue && cooldownPassed) {
+        lastValidatedAtRef.current = Date.now();
         getOrCreateDeviceId()
           .then((did) =>
-            performServerRefresh(refreshTokenValue, did, {
-              token: token || '',
-              refreshToken: refreshTokenValue,
-              lastOnlineAuthAt: lastOnlineAuthAt || new Date().toISOString(),
+            performServerRefresh(s.refreshTokenValue!, did, {
+              token: s.token || '',
+              refreshToken: s.refreshTokenValue!,
+              lastOnlineAuthAt: s.lastOnlineAuthAt || new Date().toISOString(),
               deviceId: did,
-              mustChangePassword,
-              user: currentUser,
+              mustChangePassword: s.mustChangePassword,
+              user: s.currentUser,
             })
           )
           .catch(() => {});
-      } else if (!connected && isAuthenticated) {
-        setIsOfflineSession(true);
       }
     });
     return () => unsub();
-  }, [isAuthenticated, refreshTokenValue, token, lastOnlineAuthAt, mustChangePassword, currentUser, performServerRefresh]);
+  }, [performServerRefresh]);
 
   const loginWithWorkerId = async (
     workerId: string,
@@ -524,6 +551,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             ),
           };
         }
+        if (res.status >= 500) {
+          return {
+            success: false,
+            message: L(
+              'Server is temporarily unavailable. Please try again in a moment.',
+              'सर्व्हर तात्पुरता उपलब्ध नाही. कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.'
+            ),
+          };
+        }
         return {
           success: false,
           message: L(
@@ -541,9 +577,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         await AsyncStorage.removeItem(REMEMBER_WORKER_ID_KEY);
         setRememberedWorkerId('');
       }
-      if (profile.preferredLanguage) {
+      const existingLang = await AsyncStorage.getItem('@asha_selected_language').catch(() => null);
+      if (profile.preferredLanguage && existingLang !== 'en' && existingLang !== 'mr') {
         await AsyncStorage.setItem('@asha_selected_language', profile.preferredLanguage).catch(() => {});
       }
+      lastValidatedAtRef.current = Date.now();
+      wasConnectedRef.current = true;
 
       const session: StoredSecureSession = {
         token: data.token,

@@ -106,8 +106,9 @@ app:
   admin-password-hash: ${ADMIN_PASSWORD_HASH:}
   jwt-secret: ${JWT_SECRET:}
   jwt-expiry-minutes: ${JWT_EXPIRY_MINUTES:60}
-  # Short-lived access JWTs for field workers (ASHA / ANM / CHO); offline sessions renew via 30-day rotating refresh tokens.
-  worker-access-jwt-expiry-minutes: ${WORKER_ACCESS_JWT_EXPIRY_MINUTES:30}
+  # Field worker (ASHA / ANM / CHO) access JWTs default to 0 (limitless lifetime until explicit logout, deactivation, or password reset); DB session is checked per request.
+  worker-access-jwt-expiry-minutes: ${WORKER_ACCESS_JWT_EXPIRY_MINUTES:0}
+  worker-refresh-token-days: ${WORKER_REFRESH_TOKEN_DAYS:36500}
   # Trust X-ASHA-Phone / X-ANM-Phone as identity WITHOUT a verified token. Local development
   # only -- in production identity comes from the OTP-issued worker JWT.
   allow-header-identity: ${ALLOW_HEADER_IDENTITY:false}

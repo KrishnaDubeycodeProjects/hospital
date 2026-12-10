@@ -120,17 +120,20 @@ public class JwtService {
     }
 
     /**
-     * Short-lived field-worker access token: subject = normalized phone (+91XXXXXXXXXX), role = ASHA /
+     * Field-worker access token: subject = normalized phone (+91XXXXXXXXXX), role = ASHA /
      * ANM / CHO, embedding tokenVersion (`tv`), refresh session id (`sid`), and `mustChangePassword` (`mcp`).
+     * When `workerAccessJwtExpiryMinutes <= 0` (mobile default), omits JWT `exp` so workers log in once;
+     * every request still validates `tv`, `sid`, and `is_active` against the database via `JwtAuthFilter`.
      */
     public String generateWorkerToken(String phone, String role, Integer tokenVersion, Long sessionId, Boolean mustChangePassword) {
         if (!isWorkerRole(role)) throw new IllegalArgumentException("Not a worker role: " + role);
-        int minutes = Math.max(1, appProperties.getWorkerAccessJwtExpiryMinutes());
+        int minutes = appProperties.getWorkerAccessJwtExpiryMinutes();
         Map<String, Object> claims = new java.util.LinkedHashMap<>();
         if (tokenVersion != null) claims.put(TOKEN_VERSION_CLAIM, tokenVersion);
         if (sessionId != null) claims.put(SESSION_ID_CLAIM, sessionId);
         if (mustChangePassword != null) claims.put(MUST_CHANGE_PASSWORD_CLAIM, mustChangePassword);
-        return generateToken(phone, role, claims, Duration.ofMinutes(minutes));
+        Duration lifetime = minutes > 0 ? Duration.ofMinutes(minutes) : null;
+        return generateToken(phone, role, claims, lifetime);
     }
 
     /**
@@ -148,13 +151,14 @@ public class JwtService {
 
     private String generateToken(String subject, String role, Map<String, Object> extraClaims, Duration lifetime) {
         Instant now = Instant.now();
-        Instant expiry = now.plus(lifetime);
         var builder = Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .subject(subject)
                 .claim(ROLE_CLAIM, role)
-                .issuedAt(Date.from(now))
-                .expiration(Date.from(expiry));
+                .issuedAt(Date.from(now));
+        if (lifetime != null) {
+            builder.expiration(Date.from(now.plus(lifetime)));
+        }
         extraClaims.forEach(builder::claim);
         return builder.signWith(signingKey).compact();
     }

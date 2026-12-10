@@ -749,3 +749,51 @@ test('Auth session hardening: 401 silent refresh with deviceId, 401/403 revocati
     globalThis.fetch = origFetch;
   }
 });
+
+test('Limitless (exp-less) worker JWT is accepted without expiration and network outage does not revoke session', async () => {
+  const asyncDisk = new Map();
+  const secureDisk = new Map();
+  const rt = loadRuntime({
+    asyncDisk,
+    mocks: {
+      'expo-secure-store': {
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+        getItemAsync: async (k) => (secureDisk.has(k) ? secureDisk.get(k) : null),
+        setItemAsync: async (k, v) => {
+          secureDisk.set(k, String(v));
+        },
+        deleteItemAsync: async (k) => {
+          secureDisk.delete(k);
+        },
+      },
+    },
+  });
+  const authMod = rt.loadMod('context/AuthContext.tsx');
+  const limitlessJwt = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+    JSON.stringify({ sub: '+919876543210', role: 'ASHA', tv: 1, sid: 501, mcp: false })
+  ).toString('base64url')}.sig`;
+
+  assert.equal(authMod.isJwtStructurallyValid(limitlessJwt), true);
+  assert.equal(authMod.isJwtExpired(limitlessJwt), false);
+
+  const origFetch = globalThis.fetch;
+  try {
+    let revoked = false;
+    globalThis.fetch = async () => {
+      throw new Error('Network unreachable');
+    };
+    const ok = await authMod.performSilentWorkerRefresh({
+      refreshToken: 'rt-offline',
+      deviceId: 'android-dev-1',
+      baseUrl: 'http://test.local',
+      onSessionUpdated: async () => {},
+      onSessionRevoked: async () => {
+        revoked = true;
+      },
+    });
+    assert.equal(ok, false);
+    assert.equal(revoked, false, 'Offline network error must never revoke an authenticated device session');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

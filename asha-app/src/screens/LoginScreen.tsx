@@ -3,7 +3,7 @@
  * Mobile OTP is removed from routine login; supervisor-assisted recovery and forced
  * first-login password change are supported cleanly.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -54,11 +54,14 @@ export const LoginScreen: React.FC = () => {
   const [forgotLoading, setForgotLoading] = useState(false);
   const [forgotStatus, setForgotStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const didInitRememberedRef = useRef(false);
+
   useEffect(() => {
-    if (rememberedWorkerId && !workerId) {
+    if (rememberedWorkerId && !didInitRememberedRef.current && !workerId) {
+      didInitRememberedRef.current = true;
       setWorkerId(rememberedWorkerId);
     }
-  }, [rememberedWorkerId]);
+  }, [rememberedWorkerId, workerId]);
 
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
@@ -195,6 +198,8 @@ export const LoginScreen: React.FC = () => {
               secureTextEntry={!showPassword}
               autoCapitalize="none"
               autoCorrect={false}
+              returnKeyType="go"
+              onSubmitEditing={handleLogin}
               placeholder="••••••••"
               right={
                 <Pressable

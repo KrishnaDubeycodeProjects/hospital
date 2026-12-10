@@ -443,6 +443,8 @@ export const Field: React.FC<{
   secureTextEntry?: boolean;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   autoCorrect?: boolean;
+  returnKeyType?: 'done' | 'go' | 'next' | 'search' | 'send';
+  onSubmitEditing?: () => void;
   right?: React.ReactNode;
   voice?: VoiceKind;
 }> = ({
@@ -459,6 +461,8 @@ export const Field: React.FC<{
   secureTextEntry,
   autoCapitalize,
   autoCorrect,
+  returnKeyType,
+  onSubmitEditing,
   right,
   voice,
 }) => {
@@ -503,6 +507,8 @@ export const Field: React.FC<{
           secureTextEntry={secureTextEntry}
           autoCapitalize={autoCapitalize}
           autoCorrect={autoCorrect}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmitEditing}
           accessibilityLabel={label}
           style={[styles.input, multiline && styles.inputMultiline]}
         />

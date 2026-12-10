@@ -8,4 +8,5 @@ app:
   allow-header-identity: ${ALLOW_HEADER_IDENTITY:false}
   otp-provider: ${OTP_PROVIDER:log}
   abdm-mock-mode: ${ABDM_MOCK_MODE:false}
-  worker-access-jwt-expiry-minutes: ${WORKER_ACCESS_JWT_EXPIRY_MINUTES:30}
+  worker-access-jwt-expiry-minutes: ${WORKER_ACCESS_JWT_EXPIRY_MINUTES:0}
+  worker-refresh-token-days: ${WORKER_REFRESH_TOKEN_DAYS:36500}

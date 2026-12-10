@@ -238,6 +238,34 @@ class WorkerSessionRevocationTest {
     }
 
     @Test
+    void limitlessWorkerJwtWhenExpiryZeroOmitsExpClaimAndStillRevokesServerSide() throws Exception {
+        props.setWorkerAccessJwtExpiryMinutes(0);
+        Map<String, Object> loginRes = workerAuthService.login("ASHA-3210", "Asha@2026", "dev-limitless");
+        String token = (String) loginRes.get("token");
+        String refreshToken = (String) loginRes.get("refreshToken");
+        assertNotNull(token);
+
+        Claims claims = Jwts.parser()
+                .verifyWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8)))
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+
+        assertNull(claims.getExpiration(), "Limitless mobile worker JWT (expiry=0) must omit JWT exp claim");
+        assertEquals(1, ((Number) claims.get("tv")).intValue());
+
+        MockHttpServletResponse res = runFilter("GET", "/api/asha/me", token);
+        assertEquals(200, res.getStatus());
+        assertNotNull(SecurityContextHolder.getContext().getAuthentication());
+
+        // Logout immediately revokes even a limitless JWT via token_version / sid check
+        workerAuthService.logout(refreshToken, "+919876543210");
+        MockHttpServletResponse afterLogout = runFilter("GET", "/api/asha/me", token);
+        assertEquals(401, afterLogout.getStatus());
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    @Test
     void logoutWithOrWithoutRefreshTokenImmediatelyRevokesExistingAccessJwt() throws Exception {
         Map<String, Object> loginRes = workerAuthService.login("ASHA-3210", "Asha@2026", "dev-1");
         String accessToken = (String) loginRes.get("token");

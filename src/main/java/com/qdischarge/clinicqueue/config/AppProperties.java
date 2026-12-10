@@ -46,8 +46,10 @@ public class AppProperties {
     /** HMAC signing key for admin JWTs. Must be set explicitly in production. */
     private String jwtSecret;
     private int jwtExpiryMinutes;
-    /** Lifetime in minutes of worker (ASHA / ANM / CHO) access JWTs; long-lived offline sessions rotate via refresh tokens. */
-    private int workerAccessJwtExpiryMinutes = 30;
+    /** Lifetime in minutes of worker (ASHA / ANM / CHO) access JWTs; 0 or negative = limitless (until revoked server-side). */
+    private int workerAccessJwtExpiryMinutes = 0;
+    /** Lifetime in days of worker refresh sessions (~100 years default for single-download ASHA mobile continuity). */
+    private int workerRefreshTokenDays = 36500;
     /** Local-dev only: accept X-ASHA-Phone / X-ANM-Phone as identity without a verified JWT. */
     private boolean allowHeaderIdentity = false;
     /** Comma-separated CHO phone numbers recognised at OTP verification. */

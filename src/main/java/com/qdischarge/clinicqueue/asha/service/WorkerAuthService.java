@@ -38,7 +38,7 @@ public class WorkerAuthService {
 
     private static final int MAX_FAILED_ATTEMPTS = 5;
     private static final int LOCKOUT_MINUTES = 15;
-    private static final int REFRESH_TOKEN_DAYS = 30;
+    private static final int DEFAULT_REFRESH_TOKEN_DAYS = 36500;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
@@ -698,7 +698,10 @@ public class WorkerAuthService {
         RANDOM.nextBytes(rawBytes);
         String refreshToken = Base64.getUrlEncoder().withoutPadding().encodeToString(rawBytes);
         String tokenHash = sha256(refreshToken);
-        Instant refreshExpiry = Instant.now().plus(REFRESH_TOKEN_DAYS, ChronoUnit.DAYS);
+        int refreshDays = appProperties.getWorkerRefreshTokenDays() > 0
+                ? appProperties.getWorkerRefreshTokenDays()
+                : DEFAULT_REFRESH_TOKEN_DAYS;
+        Instant refreshExpiry = Instant.now().plus(refreshDays, ChronoUnit.DAYS);
 
         String normalizedDeviceId = (deviceId != null && !deviceId.isBlank()) ? deviceId.trim() : null;
 
