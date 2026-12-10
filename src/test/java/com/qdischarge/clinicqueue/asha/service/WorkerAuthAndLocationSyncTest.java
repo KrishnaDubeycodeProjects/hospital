@@ -1,21 +1,27 @@
 package com.qdischarge.clinicqueue.asha.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.qdischarge.clinicqueue.asha.controller.AshaWorkerController;
 import com.qdischarge.clinicqueue.asha.dto.AshaWorkerDto;
+import com.qdischarge.clinicqueue.asha.dto.MemberDto;
 import com.qdischarge.clinicqueue.asha.dto.SyncRecordResult;
 import com.qdischarge.clinicqueue.asha.dto.SyncUploadRequest;
 import com.qdischarge.clinicqueue.config.AppProperties;
+import com.qdischarge.clinicqueue.security.CurrentUser;
 import com.qdischarge.clinicqueue.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
@@ -97,7 +103,8 @@ class WorkerAuthAndLocationSyncTest {
                         "latitude", 19.2970, // ~200m away (> 50m)
                         "longitude", 72.8544,
                         "accuracy", 8.0,
-                        "capturedAt", Instant.now().toString()))));
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "nonce-out-of-range"))));
 
         Map<String, Object> response = syncService.upload("9876543210", req);
         List<SyncRecordResult> results = (List<SyncRecordResult>) response.get("results");
@@ -148,7 +155,7 @@ class WorkerAuthAndLocationSyncTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void updateFamilyRejectsMissingOrPoorAccuracy() {
+    void updateFamilyRejectsMissingZeroOrOver35mAccuracyAndAccepts35mBoundary() {
         when(jdbc.query(contains("FROM clinicqueue.family_units WHERE client_uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(42));
         when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
@@ -163,12 +170,29 @@ class WorkerAuthAndLocationSyncTest {
                 "locationEvidence", Map.of(
                         "latitude", 19.2952,
                         "longitude", 72.8544,
-                        "capturedAt", Instant.now().toString()))));
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "n-null"))));
         List<SyncRecordResult> rNull = (List<SyncRecordResult>) syncService.upload("9876543210", missingAcc).get("results");
         assertEquals(SyncRecordResult.REJECTED, rNull.get(0).status());
         assertEquals("LOCATION_ACCURACY_POOR", rNull.get(0).reason());
 
-        // Accuracy > 100m -> rejected
+        // Zero accuracy (<= 0) -> rejected
+        SyncUploadRequest zeroAcc = new SyncUploadRequest();
+        zeroAcc.setFamilies(List.of(Map.of(
+                "outboxId", "ob-acc-zero",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2952,
+                        "longitude", 72.8544,
+                        "accuracy", 0.0,
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "n-zero"))));
+        List<SyncRecordResult> rZero = (List<SyncRecordResult>) syncService.upload("9876543210", zeroAcc).get("results");
+        assertEquals(SyncRecordResult.REJECTED, rZero.get(0).status());
+        assertEquals("LOCATION_ACCURACY_POOR", rZero.get(0).reason());
+
+        // Accuracy > 35.0m -> rejected
         SyncUploadRequest poorAcc = new SyncUploadRequest();
         poorAcc.setFamilies(List.of(Map.of(
                 "outboxId", "ob-acc-poor",
@@ -177,16 +201,32 @@ class WorkerAuthAndLocationSyncTest {
                 "locationEvidence", Map.of(
                         "latitude", 19.2952,
                         "longitude", 72.8544,
-                        "accuracy", 150.0,
-                        "capturedAt", Instant.now().toString()))));
+                        "accuracy", 36.0,
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "n-36"))));
         List<SyncRecordResult> rPoor = (List<SyncRecordResult>) syncService.upload("9876543210", poorAcc).get("results");
         assertEquals(SyncRecordResult.REJECTED, rPoor.get(0).status());
         assertEquals("LOCATION_ACCURACY_POOR", rPoor.get(0).reason());
+
+        // Exact 35.0m boundary with valid nonce -> accepted
+        SyncUploadRequest okAcc = new SyncUploadRequest();
+        okAcc.setFamilies(List.of(Map.of(
+                "outboxId", "ob-acc-ok",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2952,
+                        "longitude", 72.8544,
+                        "accuracy", 35.0,
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "n-35-ok"))));
+        List<SyncRecordResult> rOk = (List<SyncRecordResult>) syncService.upload("9876543210", okAcc).get("results");
+        assertEquals(SyncRecordResult.ACCEPTED, rOk.get(0).status());
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void updateFamilyEnforcesLocationCapturedAtFreshnessAndAllowsOfflineWindow() {
+    void updateFamilyEnforcesLocationCapturedAtFreshnessOperationDriftAndOfflineWindow() {
         when(jdbc.query(contains("FROM clinicqueue.family_units WHERE client_uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(42));
         when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
@@ -201,12 +241,13 @@ class WorkerAuthAndLocationSyncTest {
                 "locationEvidence", Map.of(
                         "latitude", 19.2952,
                         "longitude", 72.8544,
-                        "accuracy", 12.0))));
+                        "accuracy", 12.0,
+                        "evidenceNonce", "n-cap-miss"))));
         List<SyncRecordResult> rMissing = (List<SyncRecordResult>) syncService.upload("9876543210", missingCap).get("results");
         assertEquals(SyncRecordResult.REJECTED, rMissing.get(0).status());
         assertEquals("LOCATION_EVIDENCE_STALE", rMissing.get(0).reason());
 
-        // 8 days old (> 7 day offline window) -> rejected
+        // 49 hours old (> 48h offline window) -> rejected
         SyncUploadRequest oldCap = new SyncUploadRequest();
         oldCap.setFamilies(List.of(Map.of(
                 "outboxId", "ob-cap-old",
@@ -216,12 +257,13 @@ class WorkerAuthAndLocationSyncTest {
                         "latitude", 19.2952,
                         "longitude", 72.8544,
                         "accuracy", 12.0,
-                        "capturedAt", Instant.now().minus(8, ChronoUnit.DAYS).toString()))));
+                        "capturedAt", Instant.now().minus(49, ChronoUnit.HOURS).toString(),
+                        "evidenceNonce", "n-cap-old"))));
         List<SyncRecordResult> rOld = (List<SyncRecordResult>) syncService.upload("9876543210", oldCap).get("results");
         assertEquals(SyncRecordResult.REJECTED, rOld.get(0).status());
         assertEquals("LOCATION_EVIDENCE_STALE", rOld.get(0).reason());
 
-        // 15 minutes in future (> 5 min clock skew) -> rejected
+        // 3 minutes in future (> 2 min clock skew) -> rejected
         SyncUploadRequest futureCap = new SyncUploadRequest();
         futureCap.setFamilies(List.of(Map.of(
                 "outboxId", "ob-cap-future",
@@ -231,12 +273,32 @@ class WorkerAuthAndLocationSyncTest {
                         "latitude", 19.2952,
                         "longitude", 72.8544,
                         "accuracy", 12.0,
-                        "capturedAt", Instant.now().plus(15, ChronoUnit.MINUTES).toString()))));
+                        "capturedAt", Instant.now().plus(3, ChronoUnit.MINUTES).toString(),
+                        "evidenceNonce", "n-cap-future"))));
         List<SyncRecordResult> rFuture = (List<SyncRecordResult>) syncService.upload("9876543210", futureCap).get("results");
         assertEquals(SyncRecordResult.REJECTED, rFuture.get(0).status());
         assertEquals("LOCATION_EVIDENCE_STALE", rFuture.get(0).reason());
 
-        // 3 days old (within 7 day offline outbox window) and within 50m -> accepted
+        // |capturedAt - operationTimestamp| > 10 minutes -> rejected (old cached GPS point)
+        Instant opTime = Instant.now().minus(1, ChronoUnit.HOURS);
+        SyncUploadRequest driftCap = new SyncUploadRequest();
+        driftCap.setFamilies(List.of(Map.of(
+                "outboxId", "ob-cap-drift",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2952,
+                        "longitude", 72.8544,
+                        "accuracy", 12.0,
+                        "capturedAt", opTime.minus(11, ChronoUnit.MINUTES).toString(),
+                        "operationTimestamp", opTime.toString(),
+                        "evidenceNonce", "n-cap-drift"))));
+        List<SyncRecordResult> rDrift = (List<SyncRecordResult>) syncService.upload("9876543210", driftCap).get("results");
+        assertEquals(SyncRecordResult.REJECTED, rDrift.get(0).status());
+        assertEquals("LOCATION_EVIDENCE_STALE", rDrift.get(0).reason());
+
+        // 36 hours old (within 48h offline window), within 10m of operationTimestamp, within 50m -> accepted
+        Instant validCap = Instant.now().minus(36, ChronoUnit.HOURS);
         SyncUploadRequest offlineValid = new SyncUploadRequest();
         offlineValid.setFamilies(List.of(Map.of(
                 "outboxId", "ob-cap-ok",
@@ -246,7 +308,9 @@ class WorkerAuthAndLocationSyncTest {
                         "latitude", 19.2952,
                         "longitude", 72.8544,
                         "accuracy", 12.0,
-                        "capturedAt", Instant.now().minus(3, ChronoUnit.DAYS).toString()))));
+                        "capturedAt", validCap.toString(),
+                        "operationTimestamp", validCap.plus(2, ChronoUnit.MINUTES).toString(),
+                        "evidenceNonce", "n-cap-ok"))));
         List<SyncRecordResult> rOk = (List<SyncRecordResult>) syncService.upload("9876543210", offlineValid).get("results");
         assertEquals(SyncRecordResult.ACCEPTED, rOk.get(0).status());
     }
@@ -278,12 +342,13 @@ class WorkerAuthAndLocationSyncTest {
                 "headName", "Meena",
                 "latitude", 19.2952,
                 "longitude", 72.8544,
-                "locationCapturedAt", Instant.now().toString())));
+                "locationCapturedAt", Instant.now().toString(),
+                "evidenceNonce", "n-new-2")));
         List<SyncRecordResult> rNoAcc = (List<SyncRecordResult>) syncService.upload("9876543210", noAcc).get("results");
         assertEquals(SyncRecordResult.REJECTED, rNoAcc.get(0).status());
         assertEquals("LOCATION_ACCURACY_POOR", rNoAcc.get(0).reason());
 
-        // Complete valid GPS + accuracy + timestamp -> accepted
+        // Complete valid GPS + accuracy + timestamp + evidenceNonce -> accepted
         SyncUploadRequest validNew = new SyncUploadRequest();
         Map<String, Object> validMap = new HashMap<>();
         validMap.put("outboxId", "ob-new-3");
@@ -294,10 +359,253 @@ class WorkerAuthAndLocationSyncTest {
         validMap.put("longitude", 72.8544);
         validMap.put("locationAccuracy", 15.0);
         validMap.put("locationCapturedAt", Instant.now().toString());
+        validMap.put("evidenceNonce", "n-new-3");
         validNew.setFamilies(List.of(validMap));
         List<SyncRecordResult> rValid = (List<SyncRecordResult>) syncService.upload("9876543210", validNew).get("results");
         assertEquals(SyncRecordResult.ACCEPTED, rValid.get(0).status());
         assertEquals(105, rValid.get(0).serverId());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void mockGpsAndMissingOrReplayedEvidenceNonceAreRejected() {
+        when(jdbc.query(contains("FROM clinicqueue.family_units WHERE client_uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(42));
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
+
+        // Mocked GPS -> LOCATION_MOCK_DETECTED
+        SyncUploadRequest mockedReq = new SyncUploadRequest();
+        mockedReq.setFamilies(List.of(Map.of(
+                "outboxId", "ob-mock-1",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2952,
+                        "longitude", 72.8544,
+                        "accuracy", 5.0,
+                        "capturedAt", Instant.now().toString(),
+                        "mocked", true,
+                        "evidenceNonce", "n-mock-1"))));
+        List<SyncRecordResult> rMock = (List<SyncRecordResult>) syncService.upload("9876543210", mockedReq).get("results");
+        assertEquals(SyncRecordResult.REJECTED, rMock.get(0).status());
+        assertEquals("LOCATION_MOCK_DETECTED", rMock.get(0).reason());
+
+        // Missing evidenceNonce -> LOCATION_EVIDENCE_MISSING
+        SyncUploadRequest missingNonce = new SyncUploadRequest();
+        missingNonce.setFamilies(List.of(Map.of(
+                "outboxId", "ob-nonce-miss",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2952,
+                        "longitude", 72.8544,
+                        "accuracy", 8.0,
+                        "capturedAt", Instant.now().toString()))));
+        List<SyncRecordResult> rNoNonce = (List<SyncRecordResult>) syncService.upload("9876543210", missingNonce).get("results");
+        assertEquals(SyncRecordResult.REJECTED, rNoNonce.get(0).status());
+        assertEquals("LOCATION_EVIDENCE_MISSING", rNoNonce.get(0).reason());
+
+        // Replayed evidenceNonce -> LOCATION_EVIDENCE_REPLAYED
+        when(jdbc.update(contains("INSERT INTO clinicqueue.worker_location_nonces"), any(SqlParameterSource.class)))
+                .thenReturn(1)
+                .thenThrow(new DuplicateKeyException("uq_worker_nonce"));
+
+        SyncUploadRequest firstUse = new SyncUploadRequest();
+        firstUse.setFamilies(List.of(Map.of(
+                "outboxId", "ob-nonce-1",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2952,
+                        "longitude", 72.8544,
+                        "accuracy", 8.0,
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "shared-nonce-1"))));
+        List<SyncRecordResult> rFirst = (List<SyncRecordResult>) syncService.upload("9876543210", firstUse).get("results");
+        assertEquals(SyncRecordResult.ACCEPTED, rFirst.get(0).status());
+
+        SyncUploadRequest replayUse = new SyncUploadRequest();
+        replayUse.setFamilies(List.of(Map.of(
+                "outboxId", "ob-nonce-2",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2952,
+                        "longitude", 72.8544,
+                        "accuracy", 8.0,
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "shared-nonce-1"))));
+        List<SyncRecordResult> rReplay = (List<SyncRecordResult>) syncService.upload("9876543210", replayUse).get("results");
+        assertEquals(SyncRecordResult.REJECTED, rReplay.get(0).status());
+        assertEquals("LOCATION_EVIDENCE_REPLAYED", rReplay.get(0).reason());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void legacyFamilyWithoutSavedGpsRequiresBaselineCaptureAndRejectsOtherMutations() {
+        when(jdbc.query(contains("FROM clinicqueue.family_units WHERE client_uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(42));
+        Map<String, Object> nullGpsRow = new HashMap<>();
+        nullGpsRow.put("latitude", null);
+        nullGpsRow.put("longitude", null);
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(nullGpsRow));
+
+        // 1. Update without BASELINE_CAPTURE -> LOCATION_BASELINE_REQUIRED
+        SyncUploadRequest plainUpdate = new SyncUploadRequest();
+        plainUpdate.setFamilies(List.of(Map.of(
+                "outboxId", "ob-base-req",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil")));
+        List<SyncRecordResult> rPlain = (List<SyncRecordResult>) syncService.upload("9876543210", plainUpdate).get("results");
+        assertEquals(SyncRecordResult.REJECTED, rPlain.get(0).status());
+        assertEquals("LOCATION_BASELINE_REQUIRED", rPlain.get(0).reason());
+
+        // 2. Member upsert on legacy family without GPS -> LOCATION_BASELINE_REQUIRED
+        SyncUploadRequest memberUpdate = new SyncUploadRequest();
+        memberUpdate.setMembers(List.of(Map.of(
+                "outboxId", "ob-mem-nobase",
+                "clientUuid", "mem-uuid-1",
+                "familyClientUuid", "fam-uuid-42",
+                "name", "Suman",
+                "relationship", "Wife")));
+        List<SyncRecordResult> rMem = (List<SyncRecordResult>) syncService.upload("9876543210", memberUpdate).get("results");
+        assertEquals(SyncRecordResult.REJECTED, rMem.get(0).status());
+        assertEquals("LOCATION_BASELINE_REQUIRED", rMem.get(0).reason());
+
+        // 3. Delete on legacy family without baseline -> LOCATION_BASELINE_REQUIRED
+        SyncUploadRequest delWithoutBase = new SyncUploadRequest();
+        delWithoutBase.setDeletedFamilies(List.of(Map.of(
+                "outboxId", "ob-del-nobase",
+                "clientUuid", "fam-uuid-42")));
+        List<SyncRecordResult> rDel = (List<SyncRecordResult>) syncService.upload("9876543210", delWithoutBase).get("results");
+        assertEquals(SyncRecordResult.REJECTED, rDel.get(0).status());
+        assertEquals("LOCATION_BASELINE_REQUIRED", rDel.get(0).reason());
+
+        // 4. Explicit BASELINE_CAPTURE with high-accuracy non-mocked GPS + nonce -> ACCEPTED & sets baseline WHERE NULL
+        SyncUploadRequest baselineUpdate = new SyncUploadRequest();
+        baselineUpdate.setFamilies(List.of(Map.of(
+                "outboxId", "ob-base-ok",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2952,
+                        "longitude", 72.8544,
+                        "accuracy", 14.0,
+                        "capturedAt", Instant.now().toString(),
+                        "mocked", false,
+                        "captureType", "BASELINE_CAPTURE",
+                        "evidenceNonce", "nonce-baseline-42"))));
+        List<SyncRecordResult> rBase = (List<SyncRecordResult>) syncService.upload("9876543210", baselineUpdate).get("results");
+        assertEquals(SyncRecordResult.ACCEPTED, rBase.get(0).status());
+        verify(jdbc).update(contains("WHERE id = :id AND (latitude IS NULL OR longitude IS NULL)"), any(SqlParameterSource.class));
+    }
+
+    @Test
+    void restDeleteEnforcesLocationEvidenceForAshaAndExemptsSupervisor() {
+        AshaWorkerService workerSvc = mock(AshaWorkerService.class);
+        ChoReferralService choSvc = mock(ChoReferralService.class);
+        CurrentUser cu = mock(CurrentUser.class);
+        when(workerSvc.getFamilyOwnerPhone(42)).thenReturn(Optional.of("+919876543210"));
+        when(workerSvc.isMemberInFamily(42, 99)).thenReturn(true);
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
+
+        AshaWorkerController ctrl = new AshaWorkerController(workerSvc, choSvc, null, cu, syncService);
+
+        // ASHA without location headers or body -> 400 LOCATION_EVIDENCE_MISSING
+        when(cu.get()).thenReturn(new JwtService.DecodedToken("+919876543210", JwtService.ASHA_ROLE, null));
+        when(cu.requireAshaPhone()).thenReturn("+919876543210");
+        ResponseStatusException noLoc = assertThrows(ResponseStatusException.class,
+                () -> ctrl.deleteFamily(42, null, new MockHttpServletRequest()));
+        assertEquals(HttpStatus.BAD_REQUEST, noLoc.getStatusCode());
+        assertEquals("LOCATION_EVIDENCE_MISSING", noLoc.getReason());
+        verify(workerSvc, never()).deleteFamily(anyInt());
+
+        // ASHA with mocked X-Location-Mocked header -> 403 LOCATION_MOCK_DETECTED
+        MockHttpServletRequest mockedReq = new MockHttpServletRequest();
+        mockedReq.addHeader("X-Location-Latitude", "19.2952");
+        mockedReq.addHeader("X-Location-Longitude", "72.8544");
+        mockedReq.addHeader("X-Location-Accuracy", "10");
+        mockedReq.addHeader("X-Location-Captured-At", Instant.now().toString());
+        mockedReq.addHeader("X-Location-Mocked", "true");
+        mockedReq.addHeader("X-Location-Evidence-Nonce", "rest-nonce-mock");
+        ResponseStatusException mockEx = assertThrows(ResponseStatusException.class,
+                () -> ctrl.deleteMember(42, 99, null, mockedReq));
+        assertEquals(HttpStatus.FORBIDDEN, mockEx.getStatusCode());
+        assertEquals("LOCATION_MOCK_DETECTED", mockEx.getReason());
+        verify(workerSvc, never()).deleteMember(anyInt());
+
+        // ASHA with valid X-Location-* headers -> 204 No Content
+        MockHttpServletRequest validHeadersReq = new MockHttpServletRequest();
+        validHeadersReq.addHeader("X-Location-Latitude", "19.2952");
+        validHeadersReq.addHeader("X-Location-Longitude", "72.8544");
+        validHeadersReq.addHeader("X-Location-Accuracy", "12.5");
+        validHeadersReq.addHeader("X-Location-Captured-At", Instant.now().toString());
+        validHeadersReq.addHeader("X-Location-Evidence-Nonce", "rest-nonce-ok-1");
+        ResponseEntity<Void> okFam = ctrl.deleteFamily(42, null, validHeadersReq);
+        assertEquals(HttpStatus.NO_CONTENT, okFam.getStatusCode());
+        verify(workerSvc).deleteFamily(42);
+
+        // ASHA with valid JSON body locationEvidence on deleteMember -> 204 No Content
+        Map<String, Object> body = Map.of("locationEvidence", Map.of(
+                "latitude", 19.2952,
+                "longitude", 72.8544,
+                "accuracy", 15.0,
+                "capturedAt", Instant.now().toString(),
+                "evidenceNonce", "rest-nonce-ok-2"));
+        ResponseEntity<Void> okMem = ctrl.deleteMember(42, 99, body, new MockHttpServletRequest());
+        assertEquals(HttpStatus.NO_CONTENT, okMem.getStatusCode());
+        verify(workerSvc).deleteMember(99);
+
+        // CHO supervisor can delete without physical GPS headers -> 204 No Content
+        when(cu.get()).thenReturn(new JwtService.DecodedToken("+919876522222", JwtService.CHO_ROLE, null));
+        when(cu.requireAshaPhone()).thenReturn("+919876522222");
+        when(choSvc.isAshaInSector("+919876522222", "+919876543210")).thenReturn(true);
+        assertEquals(HttpStatus.NO_CONTENT, ctrl.deleteFamily(42, null, new MockHttpServletRequest()).getStatusCode());
+        verify(workerSvc, times(2)).deleteFamily(42);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void ashaWorkerServiceBlocksAshaIsHrpOnAddAndUpdateAndAllowsCho() {
+        CurrentUser cu = mock(CurrentUser.class);
+        AshaWorkerService svc = new AshaWorkerService(jdbc, encoder, cu);
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(11);
+        when(jdbc.queryForObject(contains("SELECT * FROM clinicqueue.family_members WHERE id"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(MemberDto.builder().id(11).name("Suman").isHrp(false).build());
+
+        // ASHA cannot set isHrp = true on addMember or updateMember
+        when(cu.get()).thenReturn(new JwtService.DecodedToken("+919876543210", JwtService.ASHA_ROLE, null));
+        MemberDto ashaPayload = MemberDto.builder()
+                .name("Suman")
+                .relationship("Wife")
+                .isPregnant(true)
+                .isHrp(true)
+                .hrpRecordedBy("FORGED-CHO")
+                .build();
+        svc.addMember(5, ashaPayload);
+        svc.updateMember(11, ashaPayload);
+
+        ArgumentCaptor<SqlParameterSource> insertCap = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc).queryForObject(contains("INSERT INTO clinicqueue.family_members"), insertCap.capture(), eq(Integer.class));
+        assertEquals(Boolean.FALSE, ((MapSqlParameterSource) insertCap.getValue()).getValue("isHrp"));
+        assertNull(((MapSqlParameterSource) insertCap.getValue()).getValue("hrpRecordedBy"));
+
+        ArgumentCaptor<SqlParameterSource> updateCap = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc).update(contains("UPDATE clinicqueue.family_members SET name = :name"), updateCap.capture());
+        assertNull(((MapSqlParameterSource) updateCap.getValue()).getValue("isHrp"));
+        assertNull(((MapSqlParameterSource) updateCap.getValue()).getValue("hrpRecordedBy"));
+
+        // CHO CAN set isHrp = true with server-verified hrpRecordedBy
+        when(cu.get()).thenReturn(new JwtService.DecodedToken("+919876522222", JwtService.CHO_ROLE, null));
+        svc.updateMember(11, MemberDto.builder().name("Suman").relationship("Wife").isPregnant(true).isHrp(true).build());
+        verify(jdbc, times(2)).update(contains("UPDATE clinicqueue.family_members SET name = :name"), updateCap.capture());
+        MapSqlParameterSource choParams = (MapSqlParameterSource) updateCap.getAllValues().get(2);
+        assertEquals(Boolean.TRUE, choParams.getValue("isHrp"));
+        assertEquals("CHO:+919876522222", choParams.getValue("hrpRecordedBy"));
     }
 
     @Test

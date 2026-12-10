@@ -5,7 +5,8 @@ import com.qdischarge.clinicqueue.asha.dto.DashboardDto;
 import com.qdischarge.clinicqueue.asha.dto.FamilyDetailDto;
 import com.qdischarge.clinicqueue.asha.dto.FamilyGridDto;
 import com.qdischarge.clinicqueue.asha.dto.MemberDto;
-import lombok.RequiredArgsConstructor;
+import com.qdischarge.clinicqueue.security.CurrentUser;
+import com.qdischarge.clinicqueue.security.JwtService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -19,7 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Slf4j
@@ -28,15 +31,26 @@ public class AshaWorkerService {
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
     private final PasswordEncoder passwordEncoder;
+    private CurrentUser currentUser;
 
     public AshaWorkerService(NamedParameterJdbcTemplate jdbcTemplate) {
-        this(jdbcTemplate, new BCryptPasswordEncoder());
+        this(jdbcTemplate, new BCryptPasswordEncoder(), null);
     }
 
     @Autowired
     public AshaWorkerService(NamedParameterJdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder) {
+        this(jdbcTemplate, passwordEncoder, null);
+    }
+
+    public AshaWorkerService(NamedParameterJdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder, CurrentUser currentUser) {
         this.jdbcTemplate = jdbcTemplate;
         this.passwordEncoder = passwordEncoder;
+        this.currentUser = currentUser;
+    }
+
+    @Autowired(required = false)
+    void setCurrentUser(CurrentUser currentUser) {
+        this.currentUser = currentUser;
     }
 
     @Transactional
@@ -355,10 +369,55 @@ public class AshaWorkerService {
         return count != null && count > 0;
     }
 
+    private boolean isAuthorizedClinicalHrpCaller() {
+        JwtService.DecodedToken caller = currentUser != null ? currentUser.get() : null;
+        return caller != null && SyncService.isAuthorizedClinicalHrpRole(caller.role());
+    }
+
+    private String resolveVerifiedHrpRecorder(Boolean effectiveIsHrp, String requestedRecordedBy) {
+        if (!Boolean.TRUE.equals(effectiveIsHrp)) return null;
+        if (requestedRecordedBy != null && !requestedRecordedBy.isBlank()) {
+            String trimmed = requestedRecordedBy.trim();
+            return trimmed.length() > 100 ? trimmed.substring(0, 100) : trimmed;
+        }
+        JwtService.DecodedToken caller = currentUser != null ? currentUser.get() : null;
+        if (caller == null) return null;
+        String identity = caller.subject() != null && !caller.subject().isBlank() ? caller.subject().trim() : "VERIFIED";
+        String combined = caller.role() + ":" + identity;
+        return combined.length() > 100 ? combined.substring(0, 100) : combined;
+    }
+
+    public String validateRestFamilyLocationEvidence(
+            Integer familyId,
+            String ashaPhone,
+            Map<String, Object> rec,
+            boolean allowBaselineCapture) {
+        return SyncService.validateFamilyLocationEvidence(
+                jdbcTemplate,
+                familyId,
+                rec != null ? rec : Collections.emptyMap(),
+                ashaPhone,
+                allowBaselineCapture,
+                "REST_DELETE_" + familyId);
+    }
+
     @Transactional
     public MemberDto addMember(Integer familyId, MemberDto body) {
-        String sql = "INSERT INTO clinicqueue.family_members (family_unit_id, name, dob, age, gender, relationship, phone, is_deleted, created_at, updated_at) " +
-                "VALUES (:familyId, :name, :dob, :age, :gender, :relationship, :phone, false, NOW(), NOW()) RETURNING id";
+        boolean canRecordHrp = isAuthorizedClinicalHrpCaller();
+        Boolean effectiveIsHrp = canRecordHrp ? body.getIsHrp() : Boolean.FALSE;
+        if (!canRecordHrp && Boolean.TRUE.equals(body.getIsHrp())) {
+            JwtService.DecodedToken caller = currentUser != null ? currentUser.get() : null;
+            log.warn("Blocked unauthorized is_hrp=true on addMember by role={}", caller != null ? caller.role() : "ASHA");
+        }
+        String verifiedHrpBy = canRecordHrp ? resolveVerifiedHrpRecorder(effectiveIsHrp, body.getHrpRecordedBy()) : null;
+
+        String sql = "INSERT INTO clinicqueue.family_members " +
+                "(family_unit_id, name, dob, age, gender, relationship, phone, " +
+                "is_pregnant, expected_delivery_date, lmp_date, pregnancy_registration_date, delivery_date, delivery_outcome, " +
+                "is_hrp, hrp_recorded_by, has_chronic_condition, chronic_condition_type, is_deleted, created_at, updated_at) " +
+                "VALUES (:familyId, :name, :dob, :age, :gender, :relationship, :phone, " +
+                ":isPregnant, :edd, :lmpDate, :pregRegDate, :deliveryDate, :deliveryOutcome, " +
+                "COALESCE(:isHrp, FALSE), :hrpRecordedBy, :hasChronic, :chronicType, false, NOW(), NOW()) RETURNING id";
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("familyId", familyId)
                 .addValue("name", body.getName())
@@ -366,15 +425,44 @@ public class AshaWorkerService {
                 .addValue("age", body.getAge())
                 .addValue("gender", body.getGender())
                 .addValue("relationship", body.getRelationship())
-                .addValue("phone", body.getPhone());
+                .addValue("phone", body.getPhone())
+                .addValue("isPregnant", body.getIsPregnant())
+                .addValue("edd", body.getExpectedDeliveryDate())
+                .addValue("lmpDate", body.getLmpDate())
+                .addValue("pregRegDate", body.getPregnancyRegistrationDate())
+                .addValue("deliveryDate", body.getDeliveryDate())
+                .addValue("deliveryOutcome", body.getDeliveryOutcome())
+                .addValue("isHrp", effectiveIsHrp)
+                .addValue("hrpRecordedBy", verifiedHrpBy)
+                .addValue("hasChronic", body.getHasChronicCondition())
+                .addValue("chronicType", body.getChronicConditionType());
         Integer id = jdbcTemplate.queryForObject(sql, params, Integer.class);
         return getMember(id);
     }
 
     @Transactional
     public MemberDto updateMember(Integer memberId, MemberDto body) {
+        boolean canRecordHrp = isAuthorizedClinicalHrpCaller();
+        Boolean effectiveIsHrp = canRecordHrp ? body.getIsHrp() : null;
+        if (!canRecordHrp && Boolean.TRUE.equals(body.getIsHrp())) {
+            JwtService.DecodedToken caller = currentUser != null ? currentUser.get() : null;
+            log.warn("Blocked unauthorized is_hrp=true on updateMember by role={}", caller != null ? caller.role() : "ASHA");
+        }
+        String verifiedHrpBy = canRecordHrp ? resolveVerifiedHrpRecorder(effectiveIsHrp, body.getHrpRecordedBy()) : null;
+
         String sql = "UPDATE clinicqueue.family_members SET name = :name, dob = :dob, age = :age, gender = :gender, " +
-                "relationship = :relationship, phone = :phone, updated_at = NOW() WHERE id = :id";
+                "relationship = :relationship, phone = :phone, " +
+                "is_pregnant = COALESCE(:isPregnant, is_pregnant), " +
+                "expected_delivery_date = COALESCE(:edd, expected_delivery_date), " +
+                "lmp_date = COALESCE(:lmpDate, lmp_date), " +
+                "pregnancy_registration_date = COALESCE(:pregRegDate, pregnancy_registration_date), " +
+                "delivery_date = COALESCE(:deliveryDate, delivery_date), " +
+                "delivery_outcome = COALESCE(:deliveryOutcome, delivery_outcome), " +
+                "is_hrp = COALESCE(:isHrp, is_hrp), " +
+                "hrp_recorded_by = COALESCE(:hrpRecordedBy, hrp_recorded_by), " +
+                "has_chronic_condition = COALESCE(:hasChronic, has_chronic_condition), " +
+                "chronic_condition_type = COALESCE(:chronicType, chronic_condition_type), " +
+                "updated_at = NOW() WHERE id = :id";
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("id", memberId)
                 .addValue("name", body.getName())
@@ -382,7 +470,17 @@ public class AshaWorkerService {
                 .addValue("age", body.getAge())
                 .addValue("gender", body.getGender())
                 .addValue("relationship", body.getRelationship())
-                .addValue("phone", body.getPhone());
+                .addValue("phone", body.getPhone())
+                .addValue("isPregnant", body.getIsPregnant())
+                .addValue("edd", body.getExpectedDeliveryDate())
+                .addValue("lmpDate", body.getLmpDate())
+                .addValue("pregRegDate", body.getPregnancyRegistrationDate())
+                .addValue("deliveryDate", body.getDeliveryDate())
+                .addValue("deliveryOutcome", body.getDeliveryOutcome())
+                .addValue("isHrp", effectiveIsHrp)
+                .addValue("hrpRecordedBy", verifiedHrpBy)
+                .addValue("hasChronic", body.getHasChronicCondition())
+                .addValue("chronicType", body.getChronicConditionType());
         jdbcTemplate.update(sql, params);
         return getMember(memberId);
     }
@@ -484,6 +582,17 @@ public class AshaWorkerService {
         dto.setIsPregnant(rs.getBoolean("is_pregnant"));
         java.sql.Date edd = rs.getDate("expected_delivery_date");
         if (edd != null) dto.setExpectedDeliveryDate(edd.toLocalDate());
+        try {
+            java.sql.Date lmp = rs.getDate("lmp_date");
+            if (lmp != null) dto.setLmpDate(lmp.toLocalDate());
+            java.sql.Date pregReg = rs.getDate("pregnancy_registration_date");
+            if (pregReg != null) dto.setPregnancyRegistrationDate(pregReg.toLocalDate());
+            java.sql.Date delivDate = rs.getDate("delivery_date");
+            if (delivDate != null) dto.setDeliveryDate(delivDate.toLocalDate());
+            dto.setDeliveryOutcome(rs.getString("delivery_outcome"));
+            dto.setIsHrp(rs.getObject("is_hrp", Boolean.class));
+            dto.setHrpRecordedBy(rs.getString("hrp_recorded_by"));
+        } catch (SQLException ignored) {}
         dto.setHasChronicCondition(rs.getBoolean("has_chronic_condition"));
         dto.setChronicConditionType(rs.getString("chronic_condition_type"));
         java.sql.Timestamp lsd = rs.getTimestamp("last_survey_date");

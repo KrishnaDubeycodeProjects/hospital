@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qdischarge.clinicqueue.asha.dto.SyncDownloadResponse;
 import com.qdischarge.clinicqueue.asha.dto.SyncRecordResult;
 import com.qdischarge.clinicqueue.asha.dto.SyncUploadRequest;
+import com.qdischarge.clinicqueue.security.CurrentUser;
+import com.qdischarge.clinicqueue.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -15,6 +17,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -159,19 +162,32 @@ class SyncServiceContractTest {
                 && s.contains("created_at >= :since")));
     }
 
+    private static Map<String, Object> validLocationEvidence(String nonce) {
+        return Map.of(
+                "latitude", 19.2952,
+                "longitude", 72.8544,
+                "accuracy", 12.0,
+                "capturedAt", Instant.now().toString(),
+                "mocked", false,
+                "evidenceNonce", nonce);
+    }
+
     @Test
     void upsertFamilyRecoversOwnedClientUuidConflictOnInsert() {
         when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_units"), any(SqlParameterSource.class), eq(Integer.class)))
                 .thenThrow(new DuplicateKeyException("idx_fu_client_uuid"));
         when(jdbc.queryForList(contains("WHERE client_uuid = :uuid"), any(SqlParameterSource.class)))
                 .thenReturn(List.of(Map.of("id", 42, "asha_worker_phone", "9876543210")));
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
 
         SyncUploadRequest req = new SyncUploadRequest();
         req.setFamilies(List.of(Map.of(
                 "outboxId", "ob-race-1",
                 "clientUuid", "fam-race-uuid",
                 "headName", "Ramesh",
-                "houseNumber", "12")));
+                "houseNumber", "12",
+                "locationEvidence", validLocationEvidence("nonce-race-1"))));
 
         SyncRecordResult r = results(service.upload("9876543210", req)).get(0);
         assertEquals(SyncRecordResult.ACCEPTED, r.status());
@@ -244,6 +260,8 @@ class SyncServiceContractTest {
     void upsertVisitLogUsesFamilyServerIdFallbackAdvancesNextVisitDateAndDownloadQueriesDbWatermark() {
         when(jdbc.query(contains("WHERE id = :id AND"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(44));
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
         when(jdbc.query(contains("INSERT INTO clinicqueue.visit_logs"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(901));
 
@@ -254,7 +272,8 @@ class SyncServiceContractTest {
                 "familyClientUuid", "legacy-unmapped-uuid",
                 "familyServerId", 44,
                 "visitStatus", "Completed",
-                "visitDate", "2026-12-07")));
+                "visitDate", "2026-12-07",
+                "locationEvidence", validLocationEvidence("nonce-vl-44"))));
 
         SyncRecordResult r = results(service.upload("9876543210", req)).get(0);
         assertEquals(SyncRecordResult.ACCEPTED, r.status());
@@ -321,6 +340,8 @@ class SyncServiceContractTest {
     void upsertMemberWithNullPregnancyCareUsesTypedJsonbCastInConflictUpdate() {
         when(jdbc.query(contains("WHERE client_uuid = :uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(501));
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
         when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_members"), any(SqlParameterSource.class), eq(Integer.class)))
                 .thenReturn(601);
 
@@ -333,7 +354,8 @@ class SyncServiceContractTest {
                 "relationship", "Child",
                 "age", 2,
                 "gender", "Male",
-                "isPregnant", false)));
+                "isPregnant", false,
+                "locationEvidence", validLocationEvidence("nonce-mem-501"))));
 
         SyncRecordResult r = results(service.upload("9876543210", req)).get(0);
         assertEquals(SyncRecordResult.ACCEPTED, r.status());
@@ -351,20 +373,26 @@ class SyncServiceContractTest {
     void deleteFamilyAndMemberFallBackToServerIdWhenClientUuidUnmappedAndFilterFollowUps() {
         when(jdbc.query(contains("FROM clinicqueue.family_units WHERE id = :id"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(77));
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
         when(jdbc.query(contains("FROM clinicqueue.family_members m JOIN clinicqueue.family_units f"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(Collections.emptyList());
         when(jdbc.query(contains("WHERE m.id = :id"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(88));
+        when(jdbc.query(contains("SELECT family_unit_id FROM clinicqueue.family_members WHERE id = :id"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(77));
 
         SyncUploadRequest req = new SyncUploadRequest();
         req.setDeletedFamilies(List.of(Map.of(
                 "outboxId", "ob-del-fam",
                 "clientUuid", "legacy-local-uuid",
-                "serverId", 77)));
+                "serverId", 77,
+                "locationEvidence", validLocationEvidence("nonce-del-fam-77"))));
         req.setDeletedMembers(List.of(Map.of(
                 "outboxId", "ob-del-mem",
                 "clientUuid", "legacy-member-uuid",
-                "serverId", 88)));
+                "serverId", 88,
+                "locationEvidence", validLocationEvidence("nonce-del-mem-88"))));
 
         List<SyncRecordResult> res = results(service.upload("9876543210", req));
         assertEquals(SyncRecordResult.ACCEPTED, res.get(0).status());
@@ -390,5 +418,115 @@ class SyncServiceContractTest {
         assertTrue(queries.getAllValues().stream().anyMatch(s ->
                 s.contains("FROM clinicqueue.visit_logs v")
                         && s.contains("f.is_deleted = FALSE")));
+    }
+
+    @Test
+    void deleteFamilyAndMemberAndLegacyDeletionsRejectWithoutValidLocationEvidence() {
+        when(jdbc.query(contains("FROM clinicqueue.family_units WHERE id = :id"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(77));
+        when(jdbc.query(contains("SELECT id FROM clinicqueue.family_units WHERE (id = :id OR sequential_number = :id)"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(77));
+        when(jdbc.query(contains("WHERE m.id = :id"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(88));
+        when(jdbc.query(contains("FROM clinicqueue.family_members m JOIN clinicqueue.family_units f"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(Collections.emptyList())
+                .thenReturn(List.of(88));
+        when(jdbc.query(contains("SELECT family_unit_id FROM clinicqueue.family_members WHERE id = :id"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(77));
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
+
+        SyncUploadRequest req = new SyncUploadRequest();
+        req.setDeletedFamilies(List.of(Map.of(
+                "outboxId", "ob-del-fam-noloc",
+                "clientUuid", "legacy-local-uuid",
+                "serverId", 77)));
+        req.setDeletedMembers(List.of(Map.of(
+                "outboxId", "ob-del-mem-far",
+                "clientUuid", "legacy-member-uuid",
+                "serverId", 88,
+                "locationEvidence", Map.of(
+                        "latitude", 19.2980,
+                        "longitude", 72.8544,
+                        "accuracy", 10.0,
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "nonce-far-del"))));
+        req.setDeletedFamilyIds(List.of(77));
+        req.setDeletedMemberIds(List.of(88));
+
+        List<SyncRecordResult> res = results(service.upload("9876543210", req));
+        assertEquals(4, res.size());
+        assertEquals(SyncRecordResult.REJECTED, res.get(0).status());
+        assertEquals("LOCATION_EVIDENCE_MISSING", res.get(0).reason());
+        assertEquals(SyncRecordResult.REJECTED, res.get(1).status());
+        assertEquals("LOCATION_OUT_OF_RANGE", res.get(1).reason());
+        assertEquals(SyncRecordResult.REJECTED, res.get(2).status());
+        assertEquals("LOCATION_EVIDENCE_MISSING", res.get(2).reason());
+        assertEquals(SyncRecordResult.REJECTED, res.get(3).status());
+        assertEquals("LOCATION_EVIDENCE_MISSING", res.get(3).reason());
+        verify(jdbc, never()).update(contains("is_deleted = TRUE"), any(SqlParameterSource.class));
+    }
+
+    @Test
+    void upsertMemberBlocksAshaIsHrpEscalationWhilePreservingScreeningAlertsAndAllowsChoHrp() {
+        when(jdbc.query(contains("WHERE client_uuid = :uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(501));
+        when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.family_members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(601);
+
+        // 1. ASHA caller attempts to set isHrp = true and forge hrpRecordedBy
+        CurrentUser ashaUser = mock(CurrentUser.class);
+        when(ashaUser.get()).thenReturn(new JwtService.DecodedToken("+919876543210", JwtService.ASHA_ROLE, null));
+        SyncService ashaSync = new SyncService(jdbc, new ObjectMapper(), mock(SurveyService.class), ashaUser);
+
+        SyncUploadRequest ashaReq = new SyncUploadRequest();
+        ashaReq.setMembers(List.of(Map.ofEntries(
+                Map.entry("outboxId", "ob-hrp-asha"),
+                Map.entry("clientUuid", "mem-hrp-asha"),
+                Map.entry("familyClientUuid", "fam-san-uuid"),
+                Map.entry("name", "Suman"),
+                Map.entry("relationship", "Wife"),
+                Map.entry("isPregnant", true),
+                Map.entry("isHrp", true),
+                Map.entry("hrpRecordedBy", "DR-FORGED"),
+                Map.entry("pregnancyCare", Map.of("screeningAlert", true, "hb", 6.5)),
+                Map.entry("locationEvidence", validLocationEvidence("nonce-asha-hrp")))));
+
+        SyncRecordResult ashaRes = results(ashaSync.upload("+919876543210", ashaReq)).get(0);
+        assertEquals(SyncRecordResult.ACCEPTED, ashaRes.status());
+
+        ArgumentCaptor<SqlParameterSource> ashaParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc).queryForObject(contains("INSERT INTO clinicqueue.family_members"), ashaParams.capture(), eq(Integer.class));
+        MapSqlParameterSource ap = (MapSqlParameterSource) ashaParams.getValue();
+        assertNull(ap.getValue("isHrp"), "ASHA payload must NOT set is_hrp=true");
+        assertNull(ap.getValue("hrpBy"), "ASHA payload must NOT forge hrp_recorded_by");
+        assertTrue(String.valueOf(ap.getValue("pregCare")).contains("screeningAlert"));
+
+        // 2. CHO caller IS authorized to record formal isHrp = true + verified hrp_recorded_by
+        CurrentUser choUser = mock(CurrentUser.class);
+        when(choUser.get()).thenReturn(new JwtService.DecodedToken("+919876522222", JwtService.CHO_ROLE, null));
+        SyncService choSync = new SyncService(jdbc, new ObjectMapper(), mock(SurveyService.class), choUser);
+
+        SyncUploadRequest choReq = new SyncUploadRequest();
+        choReq.setMembers(List.of(Map.ofEntries(
+                Map.entry("outboxId", "ob-hrp-cho"),
+                Map.entry("clientUuid", "mem-hrp-cho"),
+                Map.entry("familyClientUuid", "fam-san-uuid"),
+                Map.entry("name", "Meera"),
+                Map.entry("relationship", "Wife"),
+                Map.entry("isPregnant", true),
+                Map.entry("isHrp", true),
+                Map.entry("locationEvidence", validLocationEvidence("nonce-cho-hrp")))));
+
+        SyncRecordResult choRes = results(choSync.upload("+919876543210", choReq)).get(0);
+        assertEquals(SyncRecordResult.ACCEPTED, choRes.status());
+
+        ArgumentCaptor<SqlParameterSource> choParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc, times(2)).queryForObject(contains("INSERT INTO clinicqueue.family_members"), choParams.capture(), eq(Integer.class));
+        MapSqlParameterSource cp = (MapSqlParameterSource) choParams.getAllValues().get(1);
+        assertEquals(Boolean.TRUE, cp.getValue("isHrp"));
+        assertEquals("CHO:+919876522222", cp.getValue("hrpBy"));
     }
 }
