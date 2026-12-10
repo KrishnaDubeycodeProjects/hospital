@@ -77,10 +77,10 @@ export function fmtDateTime(val, locale = 'en-IN') {
 
 export function statusTone(status) {
   const s = String(status || '').toUpperCase();
-  if (['ACTIVE', 'VERIFIED', 'LOCATION_VERIFIED', 'GPS_CONFIRMED', 'COMPLETED', 'PAID', 'MO_APPROVED', 'ACCOUNTS_APPROVED', 'PRESENT', 'ON_DUTY', 'CAPTURED', 'NEGATIVE', 'OK', 'CLEANED', 'CONFIRMED'].includes(s)) return 'green';
+  if (['ACTIVE', 'VERIFIED', 'LOCATION_VERIFIED', 'GPS_CONFIRMED', 'COMPLETED', 'PAID', 'MO_APPROVED', 'ACCOUNTS_APPROVED', 'PRESENT', 'ON_DUTY', 'CAPTURED', 'NEGATIVE', 'OK', 'CLEANED', 'CONFIRMED', 'IN_STOCK', 'IN STOCK'].includes(s)) return 'green';
   if (['ASSIGNED', 'ACCEPTED', 'IN_PROGRESS', 'EXPORTED', 'PLANNED', 'SYNCED_FROM_MOBILE', 'SOURCE_REDUCED', 'FROM PHONE'].includes(s)) return 'blue';
-  if (['PENDING_VERIFICATION', 'WAITING REVIEW', 'DRAFT', 'DUE', 'DUE_SOON', 'ROUTINE', 'RETURNED', 'ON_LEAVE', 'TRAINING', 'DEFERRED', 'HOUSE LOCKED', 'FOLLOW-UP NEEDED', 'DEMO_RATE', 'MEDIUM'].includes(s)) return 'amber';
-  if (['OVERDUE', 'MISSED', 'REJECTED', 'INACTIVE', 'CANCELLED', 'HIGH', 'URGENT', 'HIGH_RISK', 'BREEDING_DETECTED', 'ESCALATED', 'ABSENT', 'LOW_STOCK'].includes(s)) return 'red';
+  if (['PENDING_VERIFICATION', 'WAITING REVIEW', 'DRAFT', 'DUE', 'DUE_SOON', 'ROUTINE', 'RETURNED', 'ON_LEAVE', 'TRAINING', 'DEFERRED', 'HOUSE LOCKED', 'FOLLOW-UP NEEDED', 'DEMO_RATE', 'MEDIUM', 'LOW_STOCK', 'LOW STOCK', 'EXPIRING_SOON', 'EXPIRING SOON'].includes(s)) return 'amber';
+  if (['OVERDUE', 'MISSED', 'REJECTED', 'INACTIVE', 'CANCELLED', 'HIGH', 'URGENT', 'HIGH_RISK', 'BREEDING_DETECTED', 'ESCALATED', 'ABSENT', 'OUT_OF_STOCK', 'OUT OF STOCK', 'EXPIRED'].includes(s)) return 'red';
   return 'slate';
 }
 
@@ -126,6 +126,10 @@ const HUMAN_STATUS_MAP = {
   SOURCE_REDUCED: 'Cleaned',
   NEGATIVE: 'Clear',
   LOW_STOCK: 'Low Stock',
+  IN_STOCK: 'In Stock',
+  OUT_OF_STOCK: 'Out of Stock',
+  EXPIRED: 'Expired',
+  EXPIRING_SOON: 'Expiring Soon',
   MATERNAL_HRP: 'High-Risk Mother',
   OVERDUE_ASSIGNMENT: 'Overdue Work',
   VERIFICATION: 'Pending Review',
@@ -228,4 +232,138 @@ export function estimatePdfPageCount(uint8Array) {
     // ignore decode issues
   }
   return 1;
+}
+
+function toYmdLocal(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Computes live stock status flags and semantic badges for an inventory batch.
+ */
+export function getBatchStockMeta(batch, referenceDate = new Date()) {
+  const qty = Number(batch?.quantityOnHand ?? 0);
+  const rawStatus = String(batch?.stockStatus || '').toUpperCase();
+  const expStr = batch?.expiryDate ? String(batch.expiryDate).slice(0, 10) : '';
+  const todayYmd = toYmdLocal(referenceDate);
+
+  const isOutOfStock = qty <= 0 || rawStatus === 'OUT_OF_STOCK';
+  const isExpired = rawStatus === 'EXPIRED' || (Boolean(expStr) && /^\d{4}-\d{2}-\d{2}$/.test(expStr) && Boolean(todayYmd) && expStr < todayYmd);
+  const isLowStock = !isOutOfStock && (Boolean(batch?.isLowStock) || rawStatus === 'LOW_STOCK');
+  const isExpiringSoon = !isExpired && (Boolean(batch?.isNearExpiry) || rawStatus === 'EXPIRING_SOON');
+
+  const badges = [];
+  if (isOutOfStock) badges.push({ label: 'Out of Stock', tone: 'red' });
+  if (isExpired) badges.push({ label: 'Expired', tone: 'red' });
+  if (isLowStock) badges.push({ label: 'Low Stock', tone: 'amber' });
+  if (isExpiringSoon) badges.push({ label: 'Expiring Soon', tone: 'amber' });
+  if (badges.length === 0) badges.push({ label: 'In Stock', tone: 'green' });
+
+  return {
+    qty,
+    isOutOfStock,
+    isExpired,
+    isLowStock,
+    isExpiringSoon,
+    isHealthy: !isOutOfStock && !isExpired && !isLowStock && !isExpiringSoon,
+    badges,
+  };
+}
+
+/**
+ * Summarizes live batch counts for Supplies & Kits KPI cards.
+ */
+export function summarizeInventoryStock(stock = [], referenceDate = new Date()) {
+  const list = Array.isArray(stock) ? stock : [];
+  const counts = {
+    totalBatches: list.length,
+    inStock: 0,
+    lowStock: 0,
+    outOfStock: 0,
+    expiringOrExpired: 0,
+  };
+  list.forEach((b) => {
+    const meta = getBatchStockMeta(b, referenceDate);
+    if (meta.isOutOfStock) counts.outOfStock += 1;
+    if (meta.isLowStock) counts.lowStock += 1;
+    if (meta.isExpired || meta.isExpiringSoon) counts.expiringOrExpired += 1;
+    if (meta.isHealthy) counts.inStock += 1;
+  });
+  return counts;
+}
+
+const NON_SUMMABLE_COL_RE = /\b(id|age|phone|mobile|code|threshold|rate|unit_rate|unitrate|period|month|year|date|expiry|batch|claim)\b/i;
+const CURRENCY_COL_RE = /(inr|amount|gross|net|incentive|payable|₹)/i;
+
+function parseNumericCell(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (typeof val !== 'string') return null;
+  const cleaned = val.trim().replace(/^Rs\.?\s*/i, '').replace(/₹/g, '').replace(/,/g, '');
+  if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Computes a cumulative totals row and summary pairs across numeric/amount columns.
+ * Returns null if no summable numeric columns exist.
+ */
+export function computePdfCumulativeTotals(columns = [], rows = []) {
+  if (!Array.isArray(columns) || columns.length === 0 || !Array.isArray(rows) || rows.length === 0) {
+    return null;
+  }
+  const safeCols = columns.map((c) => (typeof c === 'string' ? { key: c, label: c } : c));
+  const totalsRow = {};
+  const footerTotals = [];
+  const summableKeys = [];
+
+  safeCols.forEach((col, idx) => {
+    const key = col.key;
+    const label = col.label || key;
+    if (idx === 0) {
+      totalsRow[key] = 'Cumulative Total';
+      return;
+    }
+    if (NON_SUMMABLE_COL_RE.test(String(key)) || NON_SUMMABLE_COL_RE.test(String(label))) {
+      totalsRow[key] = '';
+      return;
+    }
+
+    let sum = 0;
+    let numericCount = 0;
+    let invalidFound = false;
+
+    for (const row of rows) {
+      const raw = row?.[key];
+      if (raw == null || raw === '' || raw === '—') continue;
+      const num = parseNumericCell(raw);
+      if (num === null) {
+        invalidFound = true;
+        break;
+      }
+      sum += num;
+      numericCount += 1;
+    }
+
+    if (!invalidFound && numericCount > 0) {
+      const isCurrency = CURRENCY_COL_RE.test(String(key)) || CURRENCY_COL_RE.test(String(label));
+      const formattedNum = Number.isInteger(sum)
+        ? sum.toLocaleString('en-IN')
+        : sum.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+      const formatted = isCurrency ? `Rs. ${formattedNum}` : formattedNum;
+      totalsRow[key] = formatted;
+      summableKeys.push(key);
+      footerTotals.push({ label: String(label).replace(/₹/g, 'Rs.'), value: formatted });
+    } else {
+      totalsRow[key] = '';
+    }
+  });
+
+  if (summableKeys.length === 0) return null;
+  return { totalsRow, footerTotals, summableKeys };
 }

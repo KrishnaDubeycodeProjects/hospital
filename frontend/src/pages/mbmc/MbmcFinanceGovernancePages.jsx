@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
+  Boxes,
   Building2,
   CheckCircle2,
+  Clock,
   Download,
   FileSpreadsheet,
+  PackageCheck,
+  PackageX,
   Plus,
   Printer,
   RefreshCw,
@@ -16,6 +21,11 @@ import {
 } from 'lucide-react';
 import { mbmcApi } from '../../api/mbmcClient';
 import { useToast } from '../../context/ToastContext';
+import {
+  computePdfCumulativeTotals,
+  getBatchStockMeta,
+  summarizeInventoryStock,
+} from './mbmcHelpers';
 import { downloadFormattedMbmcPdf } from './mbmcPdf';
 import {
   DataTable,
@@ -65,11 +75,11 @@ const TX_TYPE_LABELS = {
 };
 
 const REPORT_TYPES = [
-  { key: 'master_summary', label: 'All-in-One Master Report' },
-  { key: 'daily_activity', label: 'Daily Field Work' },
+  { key: 'master_summary', label: 'Master Report' },
+  { key: 'daily_activity', label: 'Daily Work' },
   { key: 'household_coverage', label: 'House Coverage' },
   { key: 'incentive_register', label: 'Incentives' },
-  { key: 'inventory_ledger', label: 'Medicines & Kits' },
+  { key: 'inventory_ledger', label: 'Supplies & Kits' },
 ];
 
 const DRILLDOWN_METRICS = [
@@ -196,17 +206,30 @@ export function MbmcIncentivesPage() {
     load();
   }, [load]);
 
+  const canVerify = hasPerm('INCENTIVE_VERIFY');
+  const canMoApprove = hasPerm('INCENTIVE_APPROVE');
+  const canAccountsApprove = hasPerm('INCENTIVE_ACCOUNTS_APPROVE');
+  const canManageRates = hasPerm('INCENTIVE_RATE_MANAGE');
+  const canAnyApprove = canVerify || canMoApprove || canAccountsApprove;
+
   const stageCounts = useMemo(() => {
     const counts = { DRAFT: 0, VERIFIED: 0, MO_APPROVED: 0, ACCOUNTS_APPROVED: 0, EXPORTED: 0, PAID: 0 };
+    let eligibleToApprove = 0;
     claims.forEach((c) => {
       if (counts[c.status] !== undefined) counts[c.status] += 1;
+      if (
+        (c.status === 'DRAFT' && canVerify) ||
+        (c.status === 'VERIFIED' && canMoApprove) ||
+        (c.status === 'MO_APPROVED' && canAccountsApprove)
+      ) {
+        eligibleToApprove += 1;
+      }
     });
-    const eligibleToApprove = claims.filter((c) => !['PAID', 'REJECTED'].includes(c.status)).length;
     const totalPayable = claims
       .filter((c) => c.status !== 'REJECTED')
       .reduce((acc, c) => acc + Number(c.netAmount || 0), 0);
     return { ...counts, eligibleToApprove, totalPayable };
-  }, [claims]);
+  }, [claims, canVerify, canMoApprove, canAccountsApprove]);
 
   async function handleCreateRate(e) {
     e.preventDefault();
@@ -302,21 +325,24 @@ export function MbmcIncentivesPage() {
     }
   }
 
-  const canAnyApprove = hasPerm('INCENTIVE_VERIFY') || hasPerm('INCENTIVE_APPROVE') || hasPerm('INCENTIVE_ACCOUNTS_APPROVE');
-
   if (loading) return <LoadingBlock />;
 
   return (
     <div>
+      <style>{`
+        @media (max-width: 640px) {
+          .mbmc-kpi-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        }
+      `}</style>
       <PageHeader
         title="Incentive Approvals"
-        subtitle="Generate monthly ASHA payout claims from confirmed work and approve them in one tap."
+        subtitle="Monthly ASHA claims, rates, and approvals."
         actions={
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', width: '100%' }}>
             <button type="button" onClick={load} style={touchBtn('secondary')}>
               <RefreshCw size={15} /> Refresh
             </button>
-            {hasPerm('INCENTIVE_VERIFY') && (
+            {canVerify && (
               <button
                 type="button"
                 onClick={() => {
@@ -325,7 +351,7 @@ export function MbmcIncentivesPage() {
                 }}
                 style={touchBtn('secondary')}
               >
-                <Sparkles size={15} /> Generate Monthly Claims
+                <Sparkles size={15} /> Calculate Claims
               </button>
             )}
             {canAnyApprove && selectedIds.length > 0 && (
@@ -336,14 +362,17 @@ export function MbmcIncentivesPage() {
             {canAnyApprove && (
               <button
                 type="button"
-                disabled={busyBatch}
+                disabled={busyBatch || stageCounts.eligibleToApprove === 0}
                 onClick={() => handleApproveAll(null)}
-                style={touchBtn('primary', { backgroundColor: '#047857', borderColor: '#047857' })}
+                style={touchBtn('primary', {
+                  backgroundColor: stageCounts.eligibleToApprove === 0 ? '#94A3B8' : '#047857',
+                  borderColor: stageCounts.eligibleToApprove === 0 ? '#94A3B8' : '#047857',
+                })}
               >
-                <CheckCircle2 size={15} /> Approve All Eligible ({stageCounts.eligibleToApprove})
+                <CheckCircle2 size={15} /> Approve All ({stageCounts.eligibleToApprove})
               </button>
             )}
-            {hasPerm('INCENTIVE_RATE_MANAGE') && (
+            {canManageRates && (
               <button type="button" onClick={() => setRateModal(true)} style={touchBtn('secondary')}>
                 <Plus size={15} /> Add Rate
               </button>
@@ -354,6 +383,7 @@ export function MbmcIncentivesPage() {
 
       {/* Plain-language Approval Pipeline Strip */}
       <div
+        className="mbmc-kpi-grid-2"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
@@ -361,30 +391,30 @@ export function MbmcIncentivesPage() {
           marginBottom: '16px',
         }}
       >
-        <StatCard label="Pending Verification" value={stageCounts.DRAFT} tone={stageCounts.DRAFT > 0 ? 'amber' : 'slate'} />
+        <StatCard label="Pending Review" value={stageCounts.DRAFT} tone={stageCounts.DRAFT > 0 ? 'amber' : 'slate'} />
         <StatCard label="MO Approval" value={stageCounts.VERIFIED} tone={stageCounts.VERIFIED > 0 ? 'blue' : 'slate'} />
-        <StatCard label="Accounts Approval" value={stageCounts.MO_APPROVED} tone={stageCounts.MO_APPROVED > 0 ? 'teal' : 'slate'} />
+        <StatCard label="Accounts" value={stageCounts.MO_APPROVED} tone={stageCounts.MO_APPROVED > 0 ? 'teal' : 'slate'} />
         <StatCard
           label="Paid"
           value={stageCounts.PAID}
-          hint={`Total Claims: ₹${stageCounts.totalPayable.toLocaleString('en-IN')}`}
+          hint={`Payable: ₹${stageCounts.totalPayable.toLocaleString('en-IN')}`}
           tone="green"
         />
       </div>
 
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
         <button type="button" onClick={() => setTab('claims')} style={touchBtn(tab === 'claims' ? 'primary' : 'secondary')}>
-          <Award size={15} /> Claims &amp; Approvals ({claims.length})
+          <Award size={15} /> Claims ({claims.length})
         </button>
         <button type="button" onClick={() => setTab('rates')} style={touchBtn(tab === 'rates' ? 'primary' : 'secondary')}>
-          Approved Rates ({rates.length})
+          Rates ({rates.length})
         </button>
       </div>
 
       {tab === 'claims' ? (
         <Panel
           title="ASHA Incentive Claims"
-          subtitle="Approval steps: Pending Verification → MO Approval → Accounts Approval → Paid"
+          subtitle="Pending Review → MO Approval → Accounts → Paid"
           noPadding
         >
           <DataTable
@@ -420,7 +450,7 @@ export function MbmcIncentivesPage() {
               {
                 key: 'status',
                 label: 'Stage',
-                render: (r) => <StatusBadge label={CLAIM_STAGE_LABELS[r.status] || r.status} tone={CLAIM_STAGE_TONES[r.status] || 'slate'} />,
+                render: (r) => <StatusBadge label={CLAIM_STAGE_LABELS[r.status] || r.status} tone={CLAIM_STAGE_TONES[r.status] || 'slate'} raw />,
               },
               {
                 key: 'actions',
@@ -428,34 +458,34 @@ export function MbmcIncentivesPage() {
                 render: (r) => (
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                     <button type="button" onClick={() => openDetail(r.id)} style={touchBtn('secondary')}>
-                      View Breakup
+                      Breakup
                     </button>
-                    {r.status === 'DRAFT' && hasPerm('INCENTIVE_VERIFY') && (
+                    {r.status === 'DRAFT' && canVerify && (
                       <button type="button" onClick={() => transition(r, 'VERIFIED')} style={touchBtn('primary')}>
                         Verify
                       </button>
                     )}
-                    {r.status === 'VERIFIED' && hasPerm('INCENTIVE_APPROVE') && (
+                    {r.status === 'VERIFIED' && canMoApprove && (
                       <button type="button" onClick={() => transition(r, 'MO_APPROVED')} style={touchBtn('primary')}>
-                        MO Approve
+                        Approve
                       </button>
                     )}
-                    {r.status === 'MO_APPROVED' && hasPerm('INCENTIVE_ACCOUNTS_APPROVE') && (
+                    {r.status === 'MO_APPROVED' && canAccountsApprove && (
                       <button type="button" onClick={() => transition(r, 'ACCOUNTS_APPROVED')} style={touchBtn('primary')}>
-                        Accounts Approve
+                        Approve
                       </button>
                     )}
-                    {r.status === 'ACCOUNTS_APPROVED' && hasPerm('INCENTIVE_ACCOUNTS_APPROVE') && (
+                    {r.status === 'ACCOUNTS_APPROVED' && canAccountsApprove && (
                       <button type="button" onClick={() => transition(r, 'EXPORTED')} style={touchBtn('secondary')}>
-                        Payment Sent
+                        Send Pay
                       </button>
                     )}
-                    {r.status === 'EXPORTED' && hasPerm('INCENTIVE_ACCOUNTS_APPROVE') && (
+                    {r.status === 'EXPORTED' && canAccountsApprove && (
                       <button type="button" onClick={() => transition(r, 'PAID')} style={touchBtn('primary')}>
                         Mark Paid
                       </button>
                     )}
-                    {!['PAID', 'REJECTED'].includes(r.status) && hasPerm('INCENTIVE_VERIFY') && (
+                    {!['PAID', 'REJECTED'].includes(r.status) && canVerify && (
                       <button
                         type="button"
                         onClick={() => {
@@ -475,7 +505,7 @@ export function MbmcIncentivesPage() {
           />
         </Panel>
       ) : (
-        <Panel title="Task Rate List" subtitle="Per-activity payment rates used when calculating monthly claims" noPadding>
+        <Panel title="Task Rate List" subtitle="Official per-activity payment rates" noPadding>
           <DataTable
             columns={[
               { key: 'taskName', label: 'Activity', render: (r) => <strong>{r.taskName || r.taskCode}</strong> },
@@ -643,11 +673,13 @@ export function MbmcIncentivesPage() {
 }
 
 export function MbmcInventoryPage() {
-  const { selectedFacilityId, facilities, hasPerm } = useMbmc();
+  const { user, selectedFacilityId, facilities, hasPerm } = useMbmc();
   const toast = useToast();
   const [data, setData] = useState({ stock: [], ledger: [], items: [] });
+  const [workers, setWorkers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [txOpen, setTxOpen] = useState(false);
+  const [manualPhoneMode, setManualPhoneMode] = useState(false);
   const [form, setForm] = useState({
     itemId: '',
     facilityId: '',
@@ -660,20 +692,104 @@ export function MbmcInventoryPage() {
     reason: '',
   });
 
+  const defaultFacilityId = String(selectedFacilityId || user?.facilityId || facilities[0]?.id || '');
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await mbmcApi.inventoryOverview(selectedFacilityId));
+      const [invRes, wRows] = await Promise.all([
+        mbmcApi.inventoryOverview(selectedFacilityId),
+        hasPerm('ASHA_VIEW') ? mbmcApi.listAshas({ facilityId: selectedFacilityId || undefined }) : Promise.resolve([]),
+      ]);
+      setData(invRes || { stock: [], ledger: [], items: [] });
+      setWorkers(Array.isArray(wRows) ? wRows : []);
     } catch (e) {
       toast.error(e.message);
     } finally {
       setLoading(false);
     }
-  }, [selectedFacilityId, toast]);
+  }, [selectedFacilityId, hasPerm, toast]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const stockSummary = useMemo(() => summarizeInventoryStock(data.stock), [data.stock]);
+
+  const effectiveModalFacilityId = String(form.facilityId || defaultFacilityId);
+
+  const availableBatches = useMemo(() => {
+    if (form.txType === 'RECEIPT') return [];
+    const targetFac = effectiveModalFacilityId;
+    const targetItem = String(form.itemId || '');
+    return (data.stock || []).filter((b) => {
+      if (targetFac && String(b.facilityId || '') !== targetFac) return false;
+      if (targetItem && String(b.itemId || '') !== targetItem) return false;
+      if (Number(b.quantityOnHand || 0) <= 0) return false;
+      return true;
+    });
+  }, [data.stock, form.txType, effectiveModalFacilityId, form.itemId]);
+
+  const selectedBatch = useMemo(
+    () => availableBatches.find((b) => String(b.batchId) === String(form.batchId)) || null,
+    [availableBatches, form.batchId],
+  );
+
+  const modalWorkers = useMemo(() => {
+    const targetFac = effectiveModalFacilityId;
+    const scoped = targetFac
+      ? workers.filter((w) => String(w.facilityId || '') === targetFac)
+      : workers;
+    return scoped.length > 0 ? scoped : workers;
+  }, [workers, effectiveModalFacilityId]);
+
+  const workerNameByPhone = useMemo(() => {
+    const map = new Map();
+    workers.forEach((w) => {
+      if (w?.phone) map.set(String(w.phone).slice(-10), w.name);
+    });
+    return map;
+  }, [workers]);
+
+  function openTxModal() {
+    setManualPhoneMode(false);
+    setForm({
+      itemId: '',
+      facilityId: defaultFacilityId,
+      batchId: '',
+      txType: 'RECEIPT',
+      quantity: 10,
+      batchNumber: '',
+      expiryDate: '',
+      recipientWorkerPhone: '',
+      reason: '',
+    });
+    setTxOpen(true);
+  }
+
+  function updateForm(patch) {
+    setForm((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.txType !== undefined || patch.facilityId !== undefined || patch.itemId !== undefined) {
+        if (next.txType === 'RECEIPT') {
+          next.batchId = '';
+        } else if (next.batchId) {
+          const stillValid = (data.stock || []).some((b) => {
+            if (String(b.batchId) !== String(next.batchId)) return false;
+            const fac = String(next.facilityId || defaultFacilityId);
+            if (fac && String(b.facilityId || '') !== fac) return false;
+            if (next.itemId && String(b.itemId || '') !== String(next.itemId)) return false;
+            return Number(b.quantityOnHand || 0) > 0;
+          });
+          if (!stillValid) next.batchId = '';
+        }
+      }
+      if (patch.txType !== undefined && patch.txType !== 'ISSUE_TO_ASHA') {
+        next.recipientWorkerPhone = '';
+      }
+      return next;
+    });
+  }
 
   async function handleTx(e) {
     e.preventDefault();
@@ -681,9 +797,10 @@ export function MbmcInventoryPage() {
       await mbmcApi.postInventoryTx({
         ...form,
         itemId: Number(form.itemId),
-        facilityId: Number(form.facilityId || selectedFacilityId || facilities[0]?.id),
+        facilityId: Number(effectiveModalFacilityId),
         batchId: form.batchId ? Number(form.batchId) : null,
         quantity: Number(form.quantity),
+        recipientWorkerPhone: form.txType === 'ISSUE_TO_ASHA' ? form.recipientWorkerPhone : undefined,
       });
       toast.success('Stock updated');
       setTxOpen(false);
@@ -693,23 +810,52 @@ export function MbmcInventoryPage() {
     }
   }
 
+  const isDeductionTx = ['ISSUE_TO_ASHA', 'WRITE_OFF', 'TRANSFER'].includes(form.txType);
+
   if (loading) return <LoadingBlock />;
   return (
     <div>
+      <style>{`
+        @media (max-width: 640px) {
+          .mbmc-inv-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        }
+      `}</style>
       <PageHeader
         title="Supplies & Kits"
-        subtitle="Medicine stock, ASHA kits, low-stock warnings, and recent stock updates."
+        subtitle="Live batch stock, expiry alerts, and store updates."
         actions={
-          hasPerm('INVENTORY_MANAGE') && (
-            <button type="button" onClick={() => setTxOpen(true)} style={touchBtn('primary')}>
-              <Plus size={15} /> Update Stock
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button type="button" onClick={load} style={touchBtn('secondary')}>
+              <RefreshCw size={15} /> Refresh
             </button>
-          )
+            {hasPerm('INVENTORY_MANAGE') && (
+              <button type="button" onClick={openTxModal} style={touchBtn('primary')}>
+                <Plus size={15} /> Update Stock
+              </button>
+            )}
+          </div>
         }
       />
 
+      {/* Live Stock KPI Strip */}
+      <div
+        className="mbmc-inv-kpis"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+          gap: '10px',
+          marginBottom: '16px',
+        }}
+      >
+        <StatCard label="Total Batches" value={stockSummary.totalBatches} icon={Boxes} tone="slate" />
+        <StatCard label="In Stock" value={stockSummary.inStock} icon={PackageCheck} tone="green" />
+        <StatCard label="Low Stock" value={stockSummary.lowStock} icon={AlertTriangle} tone={stockSummary.lowStock > 0 ? 'amber' : 'slate'} />
+        <StatCard label="Out of Stock" value={stockSummary.outOfStock} icon={PackageX} tone={stockSummary.outOfStock > 0 ? 'red' : 'slate'} />
+        <StatCard label="Expiring / Expired" value={stockSummary.expiringOrExpired} icon={Clock} tone={stockSummary.expiringOrExpired > 0 ? 'red' : 'slate'} />
+      </div>
+
       <div style={{ marginBottom: '20px' }}>
-        <Panel title="Available Stock by Batch" noPadding>
+        <Panel title="Batch Stock" noPadding>
           <DataTable
             columns={[
               { key: 'itemCode', label: 'Code' },
@@ -717,17 +863,32 @@ export function MbmcInventoryPage() {
               { key: 'facilityName', label: 'Health Centre' },
               { key: 'batchNumber', label: 'Batch' },
               { key: 'expiryDate', label: 'Expiry', render: (r) => fmtDate(r.expiryDate) },
-              { key: 'quantityOnHand', label: 'Available', align: 'right', render: (r) => `${r.quantityOnHand} ${r.unit}` },
+              {
+                key: 'quantityOnHand',
+                label: 'Available',
+                align: 'right',
+                render: (r) => {
+                  const meta = getBatchStockMeta(r);
+                  return (
+                    <strong style={{ color: meta.isOutOfStock ? '#B91C1C' : meta.isLowStock ? '#B45309' : '#0F172A' }}>
+                      {r.quantityOnHand} {r.unit}
+                    </strong>
+                  );
+                },
+              },
               {
                 key: 'alerts',
                 label: 'Stock Status',
-                render: (r) => (
-                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                    {r.isLowStock && <StatusBadge label="Low Stock" tone="red" />}
-                    {r.isNearExpiry && <StatusBadge label="Expiring Soon" tone="amber" />}
-                    {!r.isLowStock && !r.isNearExpiry && <StatusBadge label="In Stock" tone="green" />}
-                  </div>
-                ),
+                render: (r) => {
+                  const meta = getBatchStockMeta(r);
+                  return (
+                    <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                      {meta.badges.map((b) => (
+                        <StatusBadge key={b.label} label={b.label} tone={b.tone} raw />
+                      ))}
+                    </div>
+                  );
+                },
               },
             ]}
             rows={data.stock}
@@ -738,38 +899,60 @@ export function MbmcInventoryPage() {
       <Panel title="Stock Updates" noPadding>
         <DataTable
           columns={[
-            { key: 'createdAt', label: 'Date & Time', render: (r) => fmtDateTime(r.createdAt) },
+            { key: 'createdAt', label: 'When', render: (r) => fmtDateTime(r.createdAt) },
             {
               key: 'txType',
-              label: 'Update Type',
-              render: (r) => <StatusBadge label={TX_TYPE_LABELS[r.txType] || r.txType} tone="blue" />,
+              label: 'Type',
+              render: (r) => <StatusBadge label={TX_TYPE_LABELS[r.txType] || r.txType} tone="blue" raw />,
             },
-            { key: 'itemName', label: 'Item' },
+            { key: 'itemName', label: 'Supply / Kit' },
             { key: 'batchNumber', label: 'Batch' },
             { key: 'quantityDelta', label: 'Change', align: 'right' },
-            { key: 'reason', label: 'Note' },
-            { key: 'performedBy', label: 'Updated By' },
+            {
+              key: 'reason',
+              label: 'Note',
+              render: (r) => {
+                const ashaName = r.recipientWorkerPhone ? workerNameByPhone.get(String(r.recipientWorkerPhone).slice(-10)) : null;
+                return (
+                  <div>
+                    <div>{r.reason || '—'}</div>
+                    {r.recipientWorkerPhone && (
+                      <div style={{ fontSize: '11.5px', color: '#64748B' }}>
+                        ASHA: {ashaName ? `${ashaName} (${r.recipientWorkerPhone})` : r.recipientWorkerPhone}
+                      </div>
+                    )}
+                  </div>
+                );
+              },
+            },
+            { key: 'performedBy', label: 'By' },
           ]}
           rows={data.ledger}
         />
       </Panel>
 
-      <ModalDialog open={txOpen} title="Update Supplies & Kits Stock" onClose={() => setTxOpen(false)}>
+      <ModalDialog open={txOpen} title="Update Stock" onClose={() => setTxOpen(false)}>
         <form onSubmit={handleTx} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
             <div>
               <label style={labelStyle}>Update Type *</label>
-              <select value={form.txType} onChange={(e) => setForm({ ...form, txType: e.target.value })} style={touchInput}>
+              <select value={form.txType} onChange={(e) => updateForm({ txType: e.target.value })} style={touchInput}>
                 <option value="RECEIPT">New Stock Received</option>
-                <option value="ISSUE_TO_ASHA">Give to ASHA Worker</option>
+                <option value="ISSUE_TO_ASHA">Issue to ASHA</option>
                 <option value="RETURN">Return to Store</option>
-                <option value="ADJUSTMENT">Stock Count Correction</option>
-                <option value="WRITE_OFF">Damaged / Expired Removed</option>
+                <option value="ADJUSTMENT">Stock Count Fix</option>
+                <option value="WRITE_OFF">Damaged / Expired</option>
               </select>
             </div>
             <div>
               <label style={labelStyle}>Health Centre *</label>
-              <select required value={form.facilityId} onChange={(e) => setForm({ ...form, facilityId: e.target.value })} style={touchInput}>
+              <select
+                required
+                disabled={!user?.departmentWide && Boolean(user?.facilityId)}
+                value={effectiveModalFacilityId}
+                onChange={(e) => updateForm({ facilityId: e.target.value })}
+                style={touchInput}
+              >
                 <option value="">Select Health Centre</option>
                 {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
               </select>
@@ -778,39 +961,118 @@ export function MbmcInventoryPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
             <div>
               <label style={labelStyle}>Supply / Kit *</label>
-              <select required value={form.itemId} onChange={(e) => setForm({ ...form, itemId: e.target.value })} style={touchInput}>
+              <select required value={form.itemId} onChange={(e) => updateForm({ itemId: e.target.value })} style={touchInput}>
                 <option value="">Select Item</option>
                 {data.items.map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}
               </select>
             </div>
             <div>
               <label style={labelStyle}>Quantity *</label>
-              <input required type="number" min={1} value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} style={touchInput} />
+              <input
+                required
+                type="number"
+                min={1}
+                max={isDeductionTx && selectedBatch ? Number(selectedBatch.quantityOnHand) : undefined}
+                value={form.quantity}
+                onChange={(e) => updateForm({ quantity: e.target.value })}
+                style={touchInput}
+              />
             </div>
           </div>
+
           {form.txType === 'RECEIPT' ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
-              <div><label style={labelStyle}>Batch Number</label><input value={form.batchNumber} onChange={(e) => setForm({ ...form, batchNumber: e.target.value })} style={touchInput} /></div>
-              <div><label style={labelStyle}>Expiry Date</label><input type="date" value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })} style={touchInput} /></div>
+              <div><label style={labelStyle}>Batch Number</label><input value={form.batchNumber} onChange={(e) => updateForm({ batchNumber: e.target.value })} style={touchInput} /></div>
+              <div><label style={labelStyle}>Expiry Date</label><input type="date" value={form.expiryDate} onChange={(e) => updateForm({ expiryDate: e.target.value })} style={touchInput} /></div>
             </div>
           ) : (
             <div>
               <label style={labelStyle}>Select Batch *</label>
-              <select required value={form.batchId} onChange={(e) => setForm({ ...form, batchId: e.target.value })} style={touchInput}>
-                <option value="">Select Batch...</option>
-                {data.stock.map((b) => (
-                  <option key={b.batchId} value={b.batchId}>{b.itemName} · {b.batchNumber} ({b.quantityOnHand} available)</option>
+              <select
+                required
+                value={form.batchId}
+                onChange={(e) => {
+                  const chosenId = e.target.value;
+                  const chosen = availableBatches.find((b) => String(b.batchId) === String(chosenId));
+                  updateForm({
+                    batchId: chosenId,
+                    itemId: !form.itemId && chosen ? String(chosen.itemId) : form.itemId,
+                  });
+                }}
+                style={touchInput}
+              >
+                <option value="">{availableBatches.length > 0 ? 'Select Batch...' : 'No in-stock batches available'}</option>
+                {availableBatches.map((b) => (
+                  <option key={b.batchId} value={b.batchId}>
+                    {b.itemName} · {b.batchNumber} ({b.quantityOnHand} {b.unit} left{b.expiryDate ? ` · Exp ${fmtDate(b.expiryDate)}` : ''})
+                  </option>
                 ))}
               </select>
+              {availableBatches.length === 0 && (
+                <div style={{ fontSize: '12px', color: '#B45309', marginTop: '4px' }}>
+                  No in-stock batches match this centre &amp; supply.
+                </div>
+              )}
             </div>
           )}
+
+          {form.txType === 'ISSUE_TO_ASHA' && (
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px', gap: '8px' }}>
+                <label style={{ ...labelStyle, marginBottom: 0 }}>ASHA Worker *</label>
+                {hasPerm('ASHA_VIEW') && modalWorkers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualPhoneMode((m) => !m);
+                      updateForm({ recipientWorkerPhone: '' });
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      color: '#0F766E',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {manualPhoneMode ? 'Pick from list' : 'Enter phone manually'}
+                  </button>
+                )}
+              </div>
+              {hasPerm('ASHA_VIEW') && modalWorkers.length > 0 && !manualPhoneMode ? (
+                <select
+                  required
+                  value={form.recipientWorkerPhone}
+                  onChange={(e) => updateForm({ recipientWorkerPhone: e.target.value })}
+                  style={touchInput}
+                >
+                  <option value="">Select ASHA Worker...</option>
+                  {modalWorkers.map((w) => (
+                    <option key={w.phone} value={w.phone}>{w.name} ({w.phone})</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  required
+                  type="tel"
+                  value={form.recipientWorkerPhone}
+                  onChange={(e) => updateForm({ recipientWorkerPhone: e.target.value })}
+                  placeholder="ASHA mobile number"
+                  style={touchInput}
+                />
+              )}
+            </div>
+          )}
+
           <div>
-            <label style={labelStyle}>Reason / Note *</label>
-            <input required value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="e.g. Monthly kit issue to ASHA team" style={touchInput} />
+            <label style={labelStyle}>Note *</label>
+            <input required value={form.reason} onChange={(e) => updateForm({ reason: e.target.value })} placeholder="e.g. Monthly kit issue" style={touchInput} />
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
             <button type="button" onClick={() => setTxOpen(false)} style={touchBtn('secondary')}>Cancel</button>
-            <button type="submit" style={touchBtn('primary')}>Save Stock Update</button>
+            <button type="submit" style={touchBtn('primary')}>Save Update</button>
           </div>
         </form>
       </ModalDialog>
@@ -858,6 +1120,8 @@ export function MbmcReportsPage() {
   const masterTotals = useMemo(() => {
     return masterRows.reduce(
       (acc, r) => ({
+        ashas: acc.ashas + Number(r.ashaCount || 0),
+        areas: acc.areas + Number(r.areaCount || 0),
         families: acc.families + Number(r.familyCount || 0),
         housesDue: acc.housesDue + Number(r.housesDue || 0),
         pregnant: acc.pregnant + Number(r.pregnantCount || 0),
@@ -867,7 +1131,7 @@ export function MbmcReportsPage() {
         pending: acc.pending + Number(r.visitsPendingConfirm || 0) + Number(r.activitiesPending || 0),
         incentives: acc.incentives + Number(r.incentiveTotalInr || 0),
       }),
-      { families: 0, housesDue: 0, pregnant: 0, highRisk: 0, children: 0, confirmed: 0, pending: 0, incentives: 0 },
+      { ashas: 0, areas: 0, families: 0, housesDue: 0, pregnant: 0, highRisk: 0, children: 0, confirmed: 0, pending: 0, incentives: 0 },
     );
   }, [masterRows]);
 
@@ -917,36 +1181,58 @@ export function MbmcReportsPage() {
 
   function handleDownloadMasterPdf() {
     if (reportKey === 'master_summary') {
+      const totalAshasLabel = `${masterTotals.ashas} ASHAs · ${masterTotals.areas} Areas`;
       downloadFormattedMbmcPdf({
         title: `Master Summary Report (${dimension === 'asha' ? 'By ASHA Worker' : 'By Health Centre'})`,
-        subtitle: 'Consolidated Coverage, Maternal & Child Care, Work Confirmation & Incentives',
+        subtitle: 'Coverage, Maternal & Child Care, Work & Incentives',
         scopeLabel: master?.scope || 'All MBMC Health Centres',
         generatedAt: fmtDateTime(master?.generatedAt || new Date().toISOString()),
         summaryPairs: [
           { label: 'Total Families', value: masterTotals.families },
           { label: 'Due Visits', value: masterTotals.housesDue },
           { label: 'Pregnant Mothers', value: `${masterTotals.pregnant} (${masterTotals.highRisk} HR)` },
-          { label: 'Incentive Due', value: `INR ${masterTotals.incentives.toLocaleString('en-IN')}` },
+          { label: 'Incentive Due', value: `Rs. ${masterTotals.incentives.toLocaleString('en-IN')}` },
         ],
         columns: [
           { key: 'name', label: dimension === 'asha' ? 'ASHA Worker' : 'Health Centre', pdfRender: (r) => `${r.name}${r.secondaryLabel ? ` (${r.secondaryLabel})` : ''}` },
-          { key: 'ashaCount', label: 'ASHAs', align: 'right' },
+          { key: 'ashaCount', label: 'ASHAs / Areas', align: 'right', pdfRender: (r) => `${r.ashaCount ?? 0} ASHAs · ${r.areaCount ?? 0} Areas` },
           { key: 'familyCount', label: 'Families', align: 'right' },
           { key: 'housesDue', label: 'Due Visits', align: 'right' },
           { key: 'pregnantCount', label: 'Pregnant (HR)', align: 'right', pdfRender: (r) => `${r.pregnantCount ?? 0} (${r.highRiskPregCount ?? 0} HR)` },
           { key: 'childUnder5Count', label: 'Children (<5)', align: 'right' },
-          { key: 'visitsCompleted', label: 'Confirmed', align: 'right', pdfRender: (r) => Number(r.visitsCompleted || 0) + Number(r.activitiesCompleted || 0) },
+          { key: 'visitsCompleted', label: 'Confirmed Work', align: 'right', pdfRender: (r) => Number(r.visitsCompleted || 0) + Number(r.activitiesCompleted || 0) },
           { key: 'visitsPendingConfirm', label: 'Pending Work', align: 'right', pdfRender: (r) => Number(r.visitsPendingConfirm || 0) + Number(r.activitiesPending || 0) },
-          { key: 'incentiveTotalInr', label: 'Incentives (INR)', align: 'right', pdfRender: (r) => Number(r.incentiveTotalInr || 0).toLocaleString('en-IN') },
+          { key: 'incentiveTotalInr', label: 'Incentives (Rs.)', align: 'right', pdfRender: (r) => Number(r.incentiveTotalInr || 0).toLocaleString('en-IN') },
         ],
         rows: masterRows,
+        totalsRow: [
+          'Cumulative Total',
+          totalAshasLabel,
+          masterTotals.families,
+          masterTotals.housesDue,
+          `${masterTotals.pregnant} (${masterTotals.highRisk} HR)`,
+          masterTotals.children,
+          masterTotals.confirmed,
+          masterTotals.pending,
+          `Rs. ${masterTotals.incentives.toLocaleString('en-IN')}`,
+        ],
+        footerTotals: [
+          { label: 'Total Families', value: masterTotals.families },
+          { label: 'Due Visits', value: masterTotals.housesDue },
+          { label: 'Pregnant (HR)', value: `${masterTotals.pregnant} (${masterTotals.highRisk} HR)` },
+          { label: 'Children (<5)', value: masterTotals.children },
+          { label: 'Incentives', value: `Rs. ${masterTotals.incentives.toLocaleString('en-IN')}` },
+        ],
         filename: `mbmc_master_summary_${dimension}_${new Date().toISOString().slice(0, 10)}.pdf`,
       });
       toast.success('Formatted PDF downloaded');
       return;
     }
     const secRows = report?.rows || [];
-    const secCols = secRows.length > 0 ? Object.keys(secRows[0]).map((k) => ({ key: k, label: k })) : [];
+    const baseSecCols = secRows.length > 0 ? Object.keys(secRows[0]).map((k) => ({ key: k, label: k })) : [];
+    const secTotals = computePdfCumulativeTotals(baseSecCols, secRows);
+    const summableSet = new Set(secTotals?.summableKeys || []);
+    const secCols = baseSecCols.map((c) => (summableSet.has(c.key) ? { ...c, align: 'right' } : c));
     downloadFormattedMbmcPdf({
       title: report?.metadata?.title || 'Operational Health Report',
       scopeLabel: report?.metadata?.scope || 'All MBMC Centres',
@@ -954,6 +1240,8 @@ export function MbmcReportsPage() {
       summaryPairs: [{ label: 'Total Rows', value: secRows.length }],
       columns: secCols,
       rows: secRows,
+      totalsRow: secTotals?.totalsRow || null,
+      footerTotals: secTotals?.footerTotals || null,
       filename: `mbmc_${reportKey}_${new Date().toISOString().slice(0, 10)}.pdf`,
     });
     toast.success('Formatted PDF downloaded');
@@ -964,8 +1252,11 @@ export function MbmcReportsPage() {
     const rows = drillData?.rows || [];
     const summaryPairs = Object.entries(drillData?.summary || {}).map(([k, v]) => ({
       label: formatSettingFieldLabel(k),
-      value: typeof v === 'number' && k.toLowerCase().includes('inr') ? `INR ${v.toLocaleString('en-IN')}` : String(v ?? 0),
+      value: typeof v === 'number' && k.toLowerCase().includes('inr') ? `Rs. ${v.toLocaleString('en-IN')}` : String(v ?? 0),
     }));
+    const drillTotals = computePdfCumulativeTotals(drillColumns, rows);
+    const summableSet = new Set(drillTotals?.summableKeys || []);
+    const pdfCols = drillColumns.map((c) => (summableSet.has(c.key) ? { ...c, align: 'right' } : c));
     const safeName = String(drillContext.rowTitle || 'report').toLowerCase().replace(/[^a-z0-9]+/g, '_');
     downloadFormattedMbmcPdf({
       title: drillData?.title || `${drillContext.rowTitle} — Detailed Report`,
@@ -973,8 +1264,10 @@ export function MbmcReportsPage() {
       scopeLabel: drillContext.rowTitle,
       generatedAt: fmtDateTime(new Date().toISOString()),
       summaryPairs,
-      columns: drillColumns,
+      columns: pdfCols,
       rows,
+      totalsRow: drillTotals?.totalsRow || null,
+      footerTotals: drillTotals?.footerTotals?.length ? drillTotals.footerTotals : summaryPairs,
       filename: `mbmc_${safeName}_${drillContext.metric || 'all'}_${new Date().toISOString().slice(0, 10)}.pdf`,
     });
     toast.success('Formatted PDF downloaded');
@@ -1034,6 +1327,11 @@ export function MbmcReportsPage() {
     return [];
   }, [drillData]);
 
+  const drillTotals = useMemo(
+    () => computePdfCumulativeTotals(drillColumns, drillData?.rows || []),
+    [drillColumns, drillData],
+  );
+
   const metricBtnStyle = {
     background: '#F8FAFC',
     border: '1px solid #E2E8F0',
@@ -1054,6 +1352,44 @@ export function MbmcReportsPage() {
   return (
     <div className={drillContext ? 'mbmc-has-modal-print' : 'mbmc-page-print'}>
       <style>{`
+        .mbmc-reports-actions { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; }
+        .mbmc-reports-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+        .mbmc-reports-dim-toggle { display: flex; gap: 6px; flex-wrap: wrap; }
+        .mbmc-reports-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; margin-bottom: 16px; }
+        .mbmc-drill-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        .mbmc-drill-meta { text-align: right; font-size: 12px; color: #475569; }
+        .mbmc-drill-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 14px; }
+        .mbmc-mobile-metric-tile {
+          background: #F8FAFC;
+          border: 1px solid #E2E8F0;
+          border-radius: 8px;
+          padding: 8px 10px;
+          text-align: left;
+          cursor: pointer;
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+        }
+        @media (max-width: 640px) {
+          .mbmc-reports-actions { display: grid; grid-template-columns: 1fr 1fr; }
+          .mbmc-reports-actions > :first-child { grid-column: 1 / -1; }
+          .mbmc-reports-actions button { width: 100%; justify-content: center; padding: 8px 10px !important; font-size: 12.5px !important; }
+          .mbmc-reports-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+          .mbmc-reports-tabs > :first-child { grid-column: 1 / -1; }
+          .mbmc-reports-tabs button { width: 100%; justify-content: center; padding: 8px 10px !important; font-size: 12.5px !important; }
+          .mbmc-reports-dim-toggle { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+          .mbmc-reports-dim-toggle button { width: 100%; justify-content: center; padding: 8px 8px !important; font-size: 12px !important; }
+          .mbmc-reports-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .mbmc-pdf-modal-backdrop { padding: 6px !important; }
+          .mbmc-pdf-modal-box { max-height: 96dvh !important; border-radius: 10px !important; }
+          .mbmc-pdf-scroll-body { padding: 12px !important; }
+          .mbmc-drill-actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+          .mbmc-drill-actions > :last-child { grid-column: 1 / -1; }
+          .mbmc-drill-actions button { width: 100%; justify-content: center; min-height: 40px !important; font-size: 12.5px !important; }
+          .mbmc-drill-meta { text-align: left; }
+          .mbmc-drill-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
         @media print {
           @page { size: A4; margin: 12mm; }
           .mbmc-no-print { display: none !important; }
@@ -1086,13 +1422,10 @@ export function MbmcReportsPage() {
       <div className="mbmc-main-report-area">
         <div className="mbmc-no-print">
           <PageHeader
-            title="All-in-One Reports & PDF"
-            subtitle="One complete health summary table. Click any row or number to open a detailed printable PDF report."
+            title="Reports & PDF"
+            subtitle="Tap any centre, worker, or number for a printable PDF breakdown."
             actions={
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', width: '100%' }}>
-                <button type="button" onClick={load} style={touchBtn('secondary')}>
-                  <RefreshCw size={15} /> Refresh
-                </button>
+              <div className="mbmc-reports-actions">
                 <button type="button" onClick={handleDownloadMasterPdf} style={touchBtn('primary')}>
                   <Download size={15} /> Download PDF
                 </button>
@@ -1101,13 +1434,16 @@ export function MbmcReportsPage() {
                   onClick={reportKey === 'master_summary' ? handleExportMasterCsv : handleExportSecondaryCsv}
                   style={touchBtn('secondary')}
                 >
-                  <Download size={15} /> Download Excel (CSV)
+                  <Download size={15} /> Download Excel
+                </button>
+                <button type="button" onClick={load} style={touchBtn('secondary')}>
+                  <RefreshCw size={15} /> Refresh
                 </button>
               </div>
             }
           />
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
+          <div className="mbmc-reports-tabs">
             {REPORT_TYPES.map((rt) => (
               <button
                 key={rt.key}
@@ -1128,7 +1464,7 @@ export function MbmcReportsPage() {
             border: '1px solid #E2E8F0',
             borderRadius: '10px',
             padding: '14px 16px',
-            marginBottom: '16px',
+            marginBottom: '14px',
             display: 'flex',
             flexWrap: 'wrap',
             justifyContent: 'space-between',
@@ -1136,23 +1472,23 @@ export function MbmcReportsPage() {
             gap: '10px',
           }}
         >
-          <div>
-            <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Mira-Bhayandar Municipal Corporation (MBMC) · Public Health Department
+          <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 700, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              MBMC · Public Health Department
             </div>
-            <div style={{ fontSize: '17px', fontWeight: 800, color: '#0F172A', marginTop: '2px' }}>
+            <div style={{ fontSize: '16.5px', fontWeight: 800, color: '#0F172A', marginTop: '2px', overflowWrap: 'anywhere' }}>
               {reportKey === 'master_summary'
-                ? `Master Summary Report (${dimension === 'asha' ? 'By ASHA Worker' : 'By Health Centre'})`
+                ? `Master Summary (${dimension === 'asha' ? 'By ASHA Worker' : 'By Health Centre'})`
                 : report?.metadata?.title || 'Operational Health Report'}
             </div>
-            <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>
+            <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px', overflowWrap: 'anywhere' }}>
               Scope: <strong>{reportKey === 'master_summary' ? (master?.scope || 'All MBMC Centres') : (report?.metadata?.scope || 'All MBMC Centres')}</strong>
               {' · '}Generated: {fmtDateTime(reportKey === 'master_summary' ? master?.generatedAt : report?.metadata?.generatedAt)}
             </div>
           </div>
 
           {reportKey === 'master_summary' && (
-            <div className="mbmc-no-print" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <div className="mbmc-no-print mbmc-reports-dim-toggle">
               <button type="button" onClick={() => setDimension('facility')} style={touchBtn(dimension === 'facility' ? 'primary' : 'secondary')}>
                 <Building2 size={14} /> By Health Centre
               </button>
@@ -1165,220 +1501,338 @@ export function MbmcReportsPage() {
 
         {reportKey === 'master_summary' ? (
           <>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))',
-                gap: '10px',
-                marginBottom: '16px',
-              }}
-            >
-              <StatCard label="Total Families" value={masterTotals.families} hint={`${masterTotals.housesDue} due for visit`} tone="teal" />
+            <div className="mbmc-reports-kpis">
+              <StatCard label="Total Families" value={masterTotals.families} hint={`${masterTotals.housesDue} due visits`} tone="teal" />
               <StatCard
                 label="Pregnant Mothers"
                 value={masterTotals.pregnant}
                 hint={masterTotals.highRisk > 0 ? `${masterTotals.highRisk} High Risk` : 'All monitored'}
                 tone={masterTotals.highRisk > 0 ? 'red' : 'blue'}
               />
-              <StatCard label="Children (<5 yrs)" value={masterTotals.children} tone="blue" />
+              <StatCard label="Children <5" value={masterTotals.children} tone="blue" />
               <StatCard
-                label="Incentive Due (₹)"
+                label="Incentive Due"
                 value={`₹${masterTotals.incentives.toLocaleString('en-IN')}`}
-                hint={`${masterTotals.confirmed} confirmed · ${masterTotals.pending} pending`}
+                hint={`${masterTotals.confirmed} done · ${masterTotals.pending} pending`}
                 tone="green"
               />
             </div>
 
             <Panel
-              title={dimension === 'asha' ? 'ASHA-wise Complete Health Summary' : 'Health Centre-wise Complete Summary'}
-              subtitle="Click any row or number cell to inspect & download its formatted PDF report"
+              title={dimension === 'asha' ? 'ASHA-wise Summary' : 'Health Centre Summary'}
+              subtitle="Tap any row or number for detailed PDF"
               noPadding
             >
               {loading ? (
                 <LoadingBlock />
+              ) : masterRows.length === 0 ? (
+                <div style={{ padding: '28px 16px', textAlign: 'center', color: '#64748B', fontSize: '13.5px' }}>
+                  No records match your filters.
+                </div>
               ) : (
-                <DataTable
-                  paginate={false}
-                  onRowClick={(r) => openDrilldown(r, 'all')}
-                  columns={[
-                    {
-                      key: 'name',
-                      label: dimension === 'asha' ? 'ASHA Worker / Area' : 'Health Centre / Area',
-                      render: (r) => (
-                        <div>
-                          <div style={{ fontWeight: 700, color: '#0F172A' }}>{r.name}</div>
-                          <div style={{ fontSize: '12px', color: '#64748B' }}>{r.secondaryLabel || 'MBMC Health'}</div>
-                        </div>
-                      ),
-                    },
-                    {
-                      key: 'ashaCount',
-                      label: dimension === 'asha' ? 'Coverage' : 'ASHAs / Areas',
-                      render: (r) =>
-                        dimension === 'asha'
-                          ? (r.secondaryLabel || `${r.areaCount ?? 1} Area`)
-                          : `${r.ashaCount ?? 0} ASHAs · ${r.areaCount ?? 0} Areas`,
-                    },
-                    {
-                      key: 'familyCount',
-                      label: 'Families',
-                      align: 'right',
-                      render: (r) => (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDrilldown(r, 'families');
-                          }}
-                          style={metricBtnStyle}
-                          title="Open Families PDF Report"
-                        >
-                          {r.familyCount ?? 0}
-                        </button>
-                      ),
-                    },
-                    {
-                      key: 'housesDue',
-                      label: 'Due Visits',
-                      align: 'right',
-                      render: (r) => (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDrilldown(r, 'families');
-                          }}
-                          style={{
-                            ...metricBtnStyle,
-                            backgroundColor: Number(r.housesDue || 0) > 0 ? '#FEF2F2' : '#F8FAFC',
-                            borderColor: Number(r.housesDue || 0) > 0 ? '#FECACA' : '#E2E8F0',
-                            color: Number(r.housesDue || 0) > 0 ? '#B91C1C' : '#475569',
-                          }}
-                          title="Open Due Families PDF Report"
-                        >
-                          {r.housesDue ?? 0}
-                        </button>
-                      ),
-                    },
-                    {
-                      key: 'pregnantCount',
-                      label: 'Pregnant Mothers',
-                      align: 'right',
-                      render: (r) => (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDrilldown(r, 'pregnant');
-                          }}
-                          style={metricBtnStyle}
-                          title="Open Pregnant Mothers PDF Report"
-                        >
-                          <span>{r.pregnantCount ?? 0}</span>
-                          {Number(r.highRiskPregCount || 0) > 0 && (
-                            <span style={{ fontSize: '10.5px', color: '#B91C1C', fontWeight: 800 }}>
-                              ({r.highRiskPregCount} HR)
-                            </span>
-                          )}
-                        </button>
-                      ),
-                    },
-                    {
-                      key: 'childUnder5Count',
-                      label: 'Children (<5)',
-                      align: 'right',
-                      render: (r) => (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDrilldown(r, 'children');
-                          }}
-                          style={metricBtnStyle}
-                          title="Open Children (<5) PDF Report"
-                        >
-                          {r.childUnder5Count ?? 0}
-                        </button>
-                      ),
-                    },
-                    {
-                      key: 'visitsCompleted',
-                      label: 'Confirmed Work',
-                      align: 'right',
-                      render: (r) => (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDrilldown(r, 'visits');
-                          }}
-                          style={{ ...metricBtnStyle, backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', color: '#065F46' }}
-                          title="Open Confirmed Work PDF Report"
-                        >
-                          {Number(r.visitsCompleted || 0) + Number(r.activitiesCompleted || 0)}
-                        </button>
-                      ),
-                    },
-                    {
-                      key: 'visitsPendingConfirm',
-                      label: 'Pending Work',
-                      align: 'right',
-                      render: (r) => {
-                        const pending = Number(r.visitsPendingConfirm || 0) + Number(r.activitiesPending || 0);
-                        return (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openDrilldown(r, 'activities');
-                            }}
-                            style={{
-                              ...metricBtnStyle,
-                              backgroundColor: pending > 0 ? '#FFFBEB' : '#F8FAFC',
-                              borderColor: pending > 0 ? '#FDE68A' : '#E2E8F0',
-                              color: pending > 0 ? '#92400E' : '#475569',
-                            }}
-                            title="Open Pending Work PDF Report"
-                          >
-                            {pending}
-                          </button>
-                        );
-                      },
-                    },
-                    {
-                      key: 'incentiveTotalInr',
-                      label: 'Incentive Due (₹)',
-                      align: 'right',
-                      render: (r) => (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDrilldown(r, 'incentives');
-                          }}
-                          style={{ ...metricBtnStyle, backgroundColor: '#F0F9FF', borderColor: '#BAE6FD', color: '#075985' }}
-                          title="Open Incentives PDF Report"
-                        >
-                          ₹{Number(r.incentiveTotalInr || 0).toLocaleString('en-IN')}
-                        </button>
-                      ),
-                    },
-                    {
-                      key: 'actions',
-                      label: 'PDF',
-                      render: (r) => (
-                        <button
-                          type="button"
+                <>
+                  {/* Desktop Master Summary Table with Cumulative Total Footer */}
+                  <div className="mbmc-table-desktop" style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                      <thead>
+                        <tr style={{ backgroundColor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
+                          <th style={{ textAlign: 'left', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>
+                            {dimension === 'asha' ? 'ASHA Worker / Area' : 'Health Centre / Area'}
+                          </th>
+                          <th style={{ textAlign: 'left', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>
+                            {dimension === 'asha' ? 'Coverage' : 'ASHAs / Areas'}
+                          </th>
+                          <th style={{ textAlign: 'right', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Families</th>
+                          <th style={{ textAlign: 'right', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Due Visits</th>
+                          <th style={{ textAlign: 'right', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Pregnant</th>
+                          <th style={{ textAlign: 'right', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Children &lt;5</th>
+                          <th style={{ textAlign: 'right', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Confirmed</th>
+                          <th style={{ textAlign: 'right', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Pending</th>
+                          <th style={{ textAlign: 'right', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>Incentive Due</th>
+                          <th style={{ textAlign: 'left', padding: '10px 14px', fontSize: '11.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>PDF</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {masterRows.map((r, idx) => {
+                          const confirmed = Number(r.visitsCompleted || 0) + Number(r.activitiesCompleted || 0);
+                          const pending = Number(r.visitsPendingConfirm || 0) + Number(r.activitiesPending || 0);
+                          const due = Number(r.housesDue || 0);
+                          return (
+                            <tr
+                              key={r.id ?? idx}
+                              onClick={() => openDrilldown(r, 'all')}
+                              style={{
+                                borderBottom: '1px solid #F1F5F9',
+                                cursor: 'pointer',
+                                backgroundColor: idx % 2 === 1 ? '#FCFDFF' : '#FFFFFF',
+                              }}
+                            >
+                              <td style={{ padding: '11px 14px', verticalAlign: 'middle' }}>
+                                <div style={{ fontWeight: 700, color: '#0F172A' }}>{r.name}</div>
+                                <div style={{ fontSize: '12px', color: '#64748B' }}>{r.secondaryLabel || 'MBMC Health'}</div>
+                              </td>
+                              <td style={{ padding: '11px 14px', verticalAlign: 'middle', color: '#334155' }}>
+                                {dimension === 'asha'
+                                  ? (r.secondaryLabel || `${r.areaCount ?? 1} Area`)
+                                  : `${r.ashaCount ?? 0} ASHAs · ${r.areaCount ?? 0} Areas`}
+                              </td>
+                              <td style={{ padding: '11px 14px', textAlign: 'right', verticalAlign: 'middle' }}>
+                                <button type="button" onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'families'); }} style={metricBtnStyle}>
+                                  {r.familyCount ?? 0}
+                                </button>
+                              </td>
+                              <td style={{ padding: '11px 14px', textAlign: 'right', verticalAlign: 'middle' }}>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'families'); }}
+                                  style={{
+                                    ...metricBtnStyle,
+                                    backgroundColor: due > 0 ? '#FEF2F2' : '#F8FAFC',
+                                    borderColor: due > 0 ? '#FECACA' : '#E2E8F0',
+                                    color: due > 0 ? '#B91C1C' : '#475569',
+                                  }}
+                                >
+                                  {due}
+                                </button>
+                              </td>
+                              <td style={{ padding: '11px 14px', textAlign: 'right', verticalAlign: 'middle' }}>
+                                <button type="button" onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'pregnant'); }} style={metricBtnStyle}>
+                                  <span>{r.pregnantCount ?? 0}</span>
+                                  {Number(r.highRiskPregCount || 0) > 0 && (
+                                    <span style={{ fontSize: '10.5px', color: '#B91C1C', fontWeight: 800 }}>
+                                      ({r.highRiskPregCount} HR)
+                                    </span>
+                                  )}
+                                </button>
+                              </td>
+                              <td style={{ padding: '11px 14px', textAlign: 'right', verticalAlign: 'middle' }}>
+                                <button type="button" onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'children'); }} style={metricBtnStyle}>
+                                  {r.childUnder5Count ?? 0}
+                                </button>
+                              </td>
+                              <td style={{ padding: '11px 14px', textAlign: 'right', verticalAlign: 'middle' }}>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'visits'); }}
+                                  style={{ ...metricBtnStyle, backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', color: '#065F46' }}
+                                >
+                                  {confirmed}
+                                </button>
+                              </td>
+                              <td style={{ padding: '11px 14px', textAlign: 'right', verticalAlign: 'middle' }}>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'activities'); }}
+                                  style={{
+                                    ...metricBtnStyle,
+                                    backgroundColor: pending > 0 ? '#FFFBEB' : '#F8FAFC',
+                                    borderColor: pending > 0 ? '#FDE68A' : '#E2E8F0',
+                                    color: pending > 0 ? '#92400E' : '#475569',
+                                  }}
+                                >
+                                  {pending}
+                                </button>
+                              </td>
+                              <td style={{ padding: '11px 14px', textAlign: 'right', verticalAlign: 'middle' }}>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'incentives'); }}
+                                  style={{ ...metricBtnStyle, backgroundColor: '#F0F9FF', borderColor: '#BAE6FD', color: '#075985' }}
+                                >
+                                  ₹{Number(r.incentiveTotalInr || 0).toLocaleString('en-IN')}
+                                </button>
+                              </td>
+                              <td style={{ padding: '11px 14px', verticalAlign: 'middle' }} onClick={(e) => e.stopPropagation()}>
+                                <button type="button" onClick={() => openDrilldown(r, 'all')} style={touchBtn('secondary')}>
+                                  <Printer size={14} /> PDF
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr style={{ backgroundColor: '#F0FDFA', borderTop: '2px solid #99F6E4', fontWeight: 800, color: '#0F172A' }}>
+                          <td style={{ padding: '12px 14px' }}>Cumulative Total</td>
+                          <td style={{ padding: '12px 14px', color: '#115E59' }}>
+                            {masterTotals.ashas} ASHAs · {masterTotals.areas} Areas
+                          </td>
+                          <td style={{ padding: '12px 14px', textAlign: 'right' }}>{masterTotals.families}</td>
+                          <td style={{ padding: '12px 14px', textAlign: 'right', color: masterTotals.housesDue > 0 ? '#B91C1C' : '#0F172A' }}>
+                            {masterTotals.housesDue}
+                          </td>
+                          <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                            {masterTotals.pregnant} ({masterTotals.highRisk} HR)
+                          </td>
+                          <td style={{ padding: '12px 14px', textAlign: 'right' }}>{masterTotals.children}</td>
+                          <td style={{ padding: '12px 14px', textAlign: 'right', color: '#065F46' }}>{masterTotals.confirmed}</td>
+                          <td style={{ padding: '12px 14px', textAlign: 'right', color: '#92400E' }}>{masterTotals.pending}</td>
+                          <td style={{ padding: '12px 14px', textAlign: 'right', color: '#075985' }}>
+                            ₹{masterTotals.incentives.toLocaleString('en-IN')}
+                          </td>
+                          <td style={{ padding: '12px 14px', fontSize: '12px', color: '#115E59' }}>
+                            {masterRows.length} rows
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+
+                  {/* Mobile Cards (<=768px) with all metrics + Cumulative Total Summary Card */}
+                  <div className="mbmc-cards-mobile" style={{ padding: '10px', flexDirection: 'column', gap: '10px' }}>
+                    {masterRows.map((r, idx) => {
+                      const confirmed = Number(r.visitsCompleted || 0) + Number(r.activitiesCompleted || 0);
+                      const pending = Number(r.visitsPendingConfirm || 0) + Number(r.activitiesPending || 0);
+                      const due = Number(r.housesDue || 0);
+                      return (
+                        <div
+                          key={r.id ?? idx}
                           onClick={() => openDrilldown(r, 'all')}
-                          style={touchBtn('secondary')}
+                          style={{
+                            backgroundColor: '#FFFFFF',
+                            border: '1px solid #E2E8F0',
+                            borderRadius: '12px',
+                            padding: '12px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '10px',
+                            cursor: 'pointer',
+                            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+                          }}
                         >
-                          <Printer size={14} /> PDF Report
-                        </button>
-                      ),
-                    },
-                  ]}
-                  rows={masterRows}
-                />
+                          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0F172A', overflowWrap: 'anywhere' }}>{r.name}</div>
+                              <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>
+                                {dimension === 'asha'
+                                  ? (r.secondaryLabel || `${r.areaCount ?? 1} Area`)
+                                  : `${r.ashaCount ?? 0} ASHAs · ${r.areaCount ?? 0} Areas`}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openDrilldown(r, 'all');
+                              }}
+                              style={{ ...touchBtn('secondary'), minHeight: '38px', padding: '6px 10px', fontSize: '12px', flexShrink: 0 }}
+                            >
+                              <Printer size={13} /> PDF
+                            </button>
+                          </div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'families'); }}
+                              className="mbmc-mobile-metric-tile"
+                            >
+                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Families</span>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>{r.familyCount ?? 0}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'families'); }}
+                              className="mbmc-mobile-metric-tile"
+                              style={{
+                                background: due > 0 ? '#FEF2F2' : '#F8FAFC',
+                                borderColor: due > 0 ? '#FECACA' : '#E2E8F0',
+                              }}
+                            >
+                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Due Visits</span>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: due > 0 ? '#B91C1C' : '#0F172A' }}>{due}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'pregnant'); }}
+                              className="mbmc-mobile-metric-tile"
+                            >
+                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Pregnant</span>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
+                                {r.pregnantCount ?? 0}
+                                {Number(r.highRiskPregCount || 0) > 0 && (
+                                  <span style={{ fontSize: '11px', color: '#B91C1C', marginLeft: '4px' }}>({r.highRiskPregCount} HR)</span>
+                                )}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'children'); }}
+                              className="mbmc-mobile-metric-tile"
+                            >
+                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Children &lt;5</span>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>{r.childUnder5Count ?? 0}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'visits'); }}
+                              className="mbmc-mobile-metric-tile"
+                              style={{ background: '#ECFDF5', borderColor: '#A7F3D0' }}
+                            >
+                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#065F46', textTransform: 'uppercase' }}>Confirmed</span>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: '#065F46' }}>{confirmed}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'activities'); }}
+                              className="mbmc-mobile-metric-tile"
+                              style={{
+                                background: pending > 0 ? '#FFFBEB' : '#F8FAFC',
+                                borderColor: pending > 0 ? '#FDE68A' : '#E2E8F0',
+                              }}
+                            >
+                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: pending > 0 ? '#92400E' : '#64748B', textTransform: 'uppercase' }}>Pending</span>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: pending > 0 ? '#92400E' : '#0F172A' }}>{pending}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); openDrilldown(r, 'incentives'); }}
+                              className="mbmc-mobile-metric-tile"
+                              style={{ gridColumn: '1 / -1', background: '#F0F9FF', borderColor: '#BAE6FD', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
+                            >
+                              <span style={{ fontSize: '11px', fontWeight: 700, color: '#075985', textTransform: 'uppercase' }}>Incentive Due</span>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: '#075985' }}>
+                                ₹{Number(r.incentiveTotalInr || 0).toLocaleString('en-IN')}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Mobile Cumulative Total Summary Card */}
+                    <div
+                      style={{
+                        backgroundColor: '#F0FDFA',
+                        border: '1.5px solid #5EEAD4',
+                        borderRadius: '12px',
+                        padding: '13px 14px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <strong style={{ fontSize: '14px', color: '#0F766E' }}>Cumulative Total</strong>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#115E59' }}>
+                          {masterTotals.ashas} ASHAs · {masterTotals.areas} Areas
+                        </span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', fontSize: '12.5px' }}>
+                        <div><span style={{ color: '#475569' }}>Families:</span> <strong>{masterTotals.families}</strong></div>
+                        <div><span style={{ color: '#475569' }}>Due Visits:</span> <strong style={{ color: masterTotals.housesDue > 0 ? '#B91C1C' : '#0F172A' }}>{masterTotals.housesDue}</strong></div>
+                        <div><span style={{ color: '#475569' }}>Pregnant:</span> <strong>{masterTotals.pregnant} ({masterTotals.highRisk} HR)</strong></div>
+                        <div><span style={{ color: '#475569' }}>Children &lt;5:</span> <strong>{masterTotals.children}</strong></div>
+                        <div><span style={{ color: '#475569' }}>Confirmed:</span> <strong style={{ color: '#065F46' }}>{masterTotals.confirmed}</strong></div>
+                        <div><span style={{ color: '#475569' }}>Pending:</span> <strong style={{ color: '#92400E' }}>{masterTotals.pending}</strong></div>
+                        <div style={{ gridColumn: '1 / -1', paddingTop: '6px', borderTop: '1px solid #99F6E4', display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ fontWeight: 700, color: '#115E59' }}>Total Incentive Due</span>
+                          <strong style={{ fontSize: '15px', color: '#0F172A' }}>₹{masterTotals.incentives.toLocaleString('en-IN')}</strong>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
               )}
             </Panel>
           </>
@@ -1445,8 +1899,8 @@ export function MbmcReportsPage() {
                 gap: '8px',
               }}
             >
-              <strong style={{ fontSize: '14px', color: '#0F172A' }}>Detailed PDF Report Preview</strong>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <strong style={{ fontSize: '14px', color: '#0F172A' }}>PDF Report Preview</strong>
+              <div className="mbmc-drill-actions">
                 <button type="button" onClick={handleDownloadDrilldownPdf} disabled={drillLoading} style={touchBtn('primary')}>
                   <Download size={15} /> Download PDF
                 </button>
@@ -1456,7 +1910,7 @@ export function MbmcReportsPage() {
                   onClick={handleExportDrilldownCsv}
                   style={touchBtn('secondary')}
                 >
-                  <Download size={15} /> Download Excel (CSV)
+                  <Download size={15} /> Download Excel
                 </button>
                 <button
                   type="button"
@@ -1486,18 +1940,18 @@ export function MbmcReportsPage() {
                   gap: '10px',
                 }}
               >
-                <div>
-                  <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Mira-Bhayandar Municipal Corporation · Public Health Department
+                <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+                  <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    MBMC · Public Health Department
                   </div>
-                  <h2 style={{ margin: '4px 0 2px', fontSize: '19px', fontWeight: 800, color: '#0F172A' }}>
+                  <h2 style={{ margin: '4px 0 2px', fontSize: '18px', fontWeight: 800, color: '#0F172A', overflowWrap: 'anywhere' }}>
                     {drillData?.title || `${drillContext.rowTitle} — Report`}
                   </h2>
-                  <div style={{ fontSize: '13px', color: '#475569' }}>
-                    {drillData?.subtitle || `${drillContext.dimension === 'asha' ? 'ASHA Worker' : 'Health Centre'} Detailed Breakdown`}
+                  <div style={{ fontSize: '12.5px', color: '#475569' }}>
+                    {drillData?.subtitle || `${drillContext.dimension === 'asha' ? 'ASHA Worker' : 'Health Centre'} Breakdown`}
                   </div>
                 </div>
-                <div style={{ textAlign: 'right', fontSize: '12px', color: '#475569' }}>
+                <div className="mbmc-drill-meta">
                   <div><strong>Printed:</strong> {fmtDateTime(new Date().toISOString())}</div>
                   <div><strong>Section:</strong> {DRILLDOWN_METRICS.find((m) => m.key === drillContext.metric)?.label || 'All'}</div>
                 </div>
@@ -1512,9 +1966,9 @@ export function MbmcReportsPage() {
                     onClick={() => switchDrillMetric(m.key)}
                     style={{
                       ...touchBtn(drillContext.metric === m.key ? 'primary' : 'secondary'),
-                      minHeight: '38px',
-                      padding: '5px 11px',
-                      fontSize: '12.5px',
+                      minHeight: '36px',
+                      padding: '5px 10px',
+                      fontSize: '12px',
                     }}
                   >
                     {m.label}
@@ -1527,14 +1981,7 @@ export function MbmcReportsPage() {
               ) : (
                 <>
                   {drillData?.summary && Object.keys(drillData.summary).length > 0 && (
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
-                        gap: '10px',
-                        marginBottom: '16px',
-                      }}
-                    >
+                    <div className="mbmc-drill-summary">
                       {Object.entries(drillData.summary).map(([k, v]) => (
                         <div
                           key={k}
@@ -1548,7 +1995,7 @@ export function MbmcReportsPage() {
                           <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
                             {formatSettingFieldLabel(k)}
                           </div>
-                          <div style={{ fontSize: '19px', fontWeight: 800, color: '#0F172A', marginTop: '2px' }}>
+                          <div style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', marginTop: '2px' }}>
                             {typeof v === 'number' && k.toLowerCase().includes('inr') ? `₹${v.toLocaleString('en-IN')}` : String(v ?? 0)}
                           </div>
                         </div>
@@ -1564,6 +2011,32 @@ export function MbmcReportsPage() {
                       rows={drillData?.rows || []}
                     />
                   </div>
+
+                  {drillTotals?.footerTotals?.length > 0 && (
+                    <div
+                      style={{
+                        marginTop: '12px',
+                        padding: '12px 14px',
+                        borderRadius: '8px',
+                        backgroundColor: '#F0FDFA',
+                        border: '1px solid #99F6E4',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                      }}
+                    >
+                      <strong style={{ fontSize: '12.5px', color: '#0F766E', textTransform: 'uppercase' }}>Cumulative Total</strong>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', fontSize: '13px', color: '#0F172A' }}>
+                        {drillTotals.footerTotals.map((ft) => (
+                          <span key={ft.label}>
+                            <span style={{ color: '#475569' }}>{ft.label}:</span> <strong>{ft.value}</strong>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>

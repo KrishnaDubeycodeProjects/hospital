@@ -759,17 +759,23 @@ class OfflineStorageServiceImpl {
     if (task.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(task.familyUnitId, task.familyMemberId || undefined);
     }
-    const srcRaw = task.sourceReferralId != null ? String(task.sourceReferralId) : '';
+    const srcRaw =
+      task.serverId != null
+        ? String(task.serverId)
+        : task.sourceReferralId != null
+        ? String(task.sourceReferralId)
+        : '';
     const srcMatch = srcRaw.match(/^(?:remote-)?(\d+)$/);
     const serverId = srcMatch ? Number(srcMatch[1]) : undefined;
     await this.addToOutbox('COMPLETE_FOLLOWUP', {
       taskId,
-      offlineId: task.id,
+      offlineId: task.offlineId || task.id,
       ...(serverId != null ? { serverId } : {}),
       familyUnitId: task.familyUnitId,
       familyMemberId: task.familyMemberId,
       taskType: task.taskType,
-      title: task.name ? `${task.name} - ${task.taskType}` : task.taskType,
+      title: task.title || (task.name ? `${task.name} - ${task.taskType}` : task.taskType),
+      description: task.description,
       dueDate: task.dueDate,
       status: willBeCompleted ? 'COMPLETED' : 'PENDING',
       isCompleted: willBeCompleted,
@@ -1041,25 +1047,228 @@ class OfflineStorageServiceImpl {
     return mapped.length;
   }
 
-  /** ASHA side: reflect CHO validation of this worker's own referrals (matched by offline id). */
-  async applyRemoteFollowUpStatus(remote: any[]): Promise<void> {
+  /**
+   * ASHA side: upsert all remote follow-up tasks (including MHO-assigned tasks like mbmc-assign-*)
+   * and reflect CHO/server status updates while preserving local pending completion states.
+   */
+  async applyRemoteFollowUpStatus(remote: any[]): Promise<number> {
     await this.initialize();
-    const approved = new Map<string, any>();
-    for (const r of remote || []) {
-      if (r && r.offlineId && r.status === 'APPROVED_CHO') approved.set(String(r.offlineId), r);
-    }
-    if (approved.size === 0) return;
-    const tasks = await this.getFollowUps();
-    let changed = false;
-    for (const t of tasks) {
-      const r = approved.get(t.id);
-      if (r && t.choStatus !== 'APPROVED_CHO') {
-        t.choStatus = 'APPROVED_CHO';
-        if (r.choNote) t.choAdvice = r.choNote;
-        changed = true;
+    if (!Array.isArray(remote) || remote.length === 0) return 0;
+
+    const [tasks, families, members, outbox] = await Promise.all([
+      this.getFollowUps(),
+      this.getFamilies(),
+      this.getMembers(),
+      this.getOutbox(),
+    ]);
+
+    const famById = new Map<string, FamilyUnit>();
+    const famByServerId = new Map<string, FamilyUnit>();
+    const famByHouse = new Map<string, FamilyUnit>();
+    for (const f of families) {
+      famById.set(String(f.id), f);
+      if (f.serverId != null) famByServerId.set(String(f.serverId), f);
+      if (f.houseNumber != null && String(f.houseNumber).trim() !== '') {
+        famByHouse.set(String(f.houseNumber).trim(), f);
       }
     }
-    if (changed) await setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, tasks);
+
+    const memById = new Map<string, FamilyMember>();
+    const memByServerId = new Map<string, FamilyMember>();
+    for (const m of members) {
+      memById.set(String(m.id), m);
+      if (m.serverId != null) memByServerId.set(String(m.serverId), m);
+    }
+
+    // Preserve local completion/approval state when an outbox item is still awaiting upload
+    const pendingTaskKeys = new Set<string>();
+    for (const item of outbox) {
+      if (item.status !== 'PENDING' && item.status !== 'FAILED') continue;
+      if (item.action === 'COMPLETE_FOLLOWUP' || item.action === 'APPROVE_REFERRAL') {
+        const p = item.payload || {};
+        if (p.taskId != null) pendingTaskKeys.add(String(p.taskId));
+        if (p.offlineId != null) pendingTaskKeys.add(String(p.offlineId));
+        if (p.serverId != null) pendingTaskKeys.add(`srv:${p.serverId}`);
+      }
+    }
+
+    const findExistingIndex = (r: any): number => {
+      const oid = r.offlineId ? String(r.offlineId).trim() : '';
+      const srvId = r.id != null ? String(r.id) : '';
+      return tasks.findIndex((t) => {
+        if (oid && (t.id === oid || t.offlineId === oid)) return true;
+        if (srvId) {
+          if (t.serverId != null && String(t.serverId) === srvId) return true;
+          if (t.sourceReferralId != null) {
+            const src = String(t.sourceReferralId);
+            if (src === srvId || src === `remote-${srvId}`) return true;
+          }
+        }
+        return false;
+      });
+    };
+
+    let changed = false;
+    let addedCount = 0;
+
+    for (const r of remote) {
+      if (!r || (r.id == null && !r.offlineId)) continue;
+
+      const idx = findExistingIndex(r);
+      const oid = r.offlineId ? String(r.offlineId).trim() : '';
+      const srvId = r.id != null ? Number(r.id) : undefined;
+      const remoteStatus = r.status ? String(r.status).toUpperCase() : 'PENDING';
+      const isSupervisor = Boolean(
+        (oid && oid.startsWith('mbmc-assign-')) ||
+          (r.title && /^\[MBMC-/i.test(String(r.title)))
+      );
+
+      if (idx >= 0) {
+        const existing = tasks[idx];
+        const hasPendingLocal =
+          pendingTaskKeys.has(existing.id) ||
+          (existing.offlineId ? pendingTaskKeys.has(existing.offlineId) : false) ||
+          (oid ? pendingTaskKeys.has(oid) : false) ||
+          (srvId != null && pendingTaskKeys.has(`srv:${srvId}`));
+
+        let taskChanged = false;
+        if (srvId != null && existing.serverId !== srvId) {
+          existing.serverId = srvId;
+          taskChanged = true;
+        }
+        if (oid && existing.offlineId !== oid) {
+          existing.offlineId = oid;
+          taskChanged = true;
+        }
+        if (isSupervisor && !existing.isSupervisorTask) {
+          existing.isSupervisorTask = true;
+          taskChanged = true;
+        }
+        if (r.title && existing.title !== String(r.title)) {
+          existing.title = String(r.title);
+          taskChanged = true;
+        }
+        if (r.description && existing.description !== String(r.description)) {
+          existing.description = String(r.description);
+          taskChanged = true;
+        }
+        if (r.dueDate && existing.dueDate !== String(r.dueDate)) {
+          existing.dueDate = String(r.dueDate);
+          taskChanged = true;
+        }
+        if (r.taskType && existing.taskType !== String(r.taskType)) {
+          existing.taskType = String(r.taskType);
+          taskChanged = true;
+        }
+
+        if (remoteStatus === 'APPROVED_CHO' && existing.choStatus !== 'APPROVED_CHO') {
+          existing.choStatus = 'APPROVED_CHO';
+          if (r.choNote) existing.choAdvice = String(r.choNote);
+          taskChanged = true;
+        }
+
+        if (!hasPendingLocal) {
+          if (existing.status !== remoteStatus) {
+            existing.status = remoteStatus;
+            taskChanged = true;
+          }
+          const shouldBeCompleted = remoteStatus === 'COMPLETED';
+          if (existing.isCompleted !== shouldBeCompleted) {
+            existing.isCompleted = shouldBeCompleted;
+            existing.completedAt = shouldBeCompleted
+              ? existing.completedAt || r.completedAt || new Date().toISOString()
+              : undefined;
+            taskChanged = true;
+          }
+        }
+
+        if (taskChanged) changed = true;
+        continue;
+      }
+
+      // Let ingestMissedReferral handle new pending REFERRAL_MISSED tasks that carry a houseNumber
+      // (it also updates the family's clinical urgency status on the matrix).
+      if (r.taskType === 'REFERRAL_MISSED' && remoteStatus === 'PENDING' && r.id != null && r.houseNumber != null) {
+        continue;
+      }
+
+      const remFamStr = r.familyUnitId != null ? String(r.familyUnitId) : '';
+      const matchedFam =
+        (remFamStr ? famByServerId.get(remFamStr) || famById.get(remFamStr) : undefined) ||
+        (r.houseNumber != null && String(r.houseNumber).trim() !== ''
+          ? famByHouse.get(String(r.houseNumber).trim())
+          : undefined);
+
+      const remMemStr = r.familyMemberId != null ? String(r.familyMemberId) : '';
+      let matchedMem = remMemStr ? memByServerId.get(remMemStr) || memById.get(remMemStr) : undefined;
+      if (!matchedMem && matchedFam && r.memberName) {
+        const targetName = String(r.memberName).trim().toLowerCase();
+        matchedMem = members.find(
+          (m) => m.familyUnitId === matchedFam.id && m.name.trim().toLowerCase() === targetName
+        );
+      }
+
+      const rawTitle = r.title ? String(r.title).trim() : '';
+      const cleanTitle = rawTitle.replace(/^\[[^\]]*\]\s*/, '').trim();
+      const displayName = String(
+        r.memberName ||
+          matchedMem?.name ||
+          r.familyHeadName ||
+          matchedFam?.headName ||
+          cleanTitle ||
+          storageMsg('Supervisor Task', 'पर्यवेक्षक कार्य')
+      ).trim();
+
+      const initials = displayName
+        .split(/\s+/)
+        .map((w) => w[0] || '')
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
+
+      const localId = oid || (srvId != null ? `srv-task-${srvId}` : generateUUID());
+      const hasPendingLocal =
+        pendingTaskKeys.has(localId) || (srvId != null && pendingTaskKeys.has(`srv:${srvId}`));
+      const isCompleted = hasPendingLocal ? true : remoteStatus === 'COMPLETED';
+
+      const newTask: FollowUpTask = {
+        id: localId,
+        ...(srvId != null ? { serverId: srvId } : {}),
+        ...(oid ? { offlineId: oid } : {}),
+        familyUnitId: matchedFam?.id || '',
+        familyMemberId: matchedMem?.id || '',
+        initials: initials || (isSupervisor ? 'MH' : 'FU'),
+        name: displayName,
+        taskType: String(r.taskType || 'FOLLOW_UP'),
+        ...(rawTitle ? { title: rawTitle } : {}),
+        ...(r.description ? { description: String(r.description) } : {}),
+        status: hasPendingLocal ? 'COMPLETED' : remoteStatus,
+        dueDate: r.dueDate ? String(r.dueDate) : '',
+        urgencyDays: '',
+        isCompleted,
+        ...(isCompleted ? { completedAt: r.completedAt || new Date().toISOString() } : {}),
+        ...(isSupervisor ? { isSupervisorTask: true } : {}),
+        ashaWorkerPhone: String(r.ashaWorkerPhone || currentWorkerPhone),
+        ...(r.houseNumber != null
+          ? { houseNumber: r.houseNumber }
+          : matchedFam?.houseNumber != null
+          ? { houseNumber: matchedFam.houseNumber }
+          : {}),
+        ...(matchedFam?.villageName ? { villageName: matchedFam.villageName } : {}),
+        ...(r.sourceReferralId != null ? { sourceReferralId: r.sourceReferralId } : {}),
+        ...(remoteStatus === 'APPROVED_CHO' ? { choStatus: 'APPROVED_CHO' as const } : {}),
+        ...(r.choNote ? { choAdvice: String(r.choNote) } : {}),
+      };
+
+      tasks.unshift(newTask);
+      changed = true;
+      addedCount++;
+    }
+
+    if (changed) {
+      await setEncryptedJson(STORAGE_KEYS.FOLLOWUPS, tasks);
+    }
+    return addedCount;
   }
 
   // ----------------------------------------------------

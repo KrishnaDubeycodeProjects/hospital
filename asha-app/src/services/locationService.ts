@@ -195,6 +195,7 @@ function withLocationTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise
 }
 
 export async function openDeviceLocationSettings(): Promise<void> {
+  if (Platform.OS === 'web') return;
   await Linking.openSettings().catch(() => {});
 }
 
@@ -298,7 +299,7 @@ export async function acquireCurrentLocation(options?: {
                 ),
           });
         },
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
+        { enableHighAccuracy: requireAcc, timeout: 15000, maximumAge: requireAcc ? 5000 : 60000 }
       );
     });
   }

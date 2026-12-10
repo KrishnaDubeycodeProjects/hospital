@@ -17,7 +17,7 @@ import {
 import { mbmcApi } from '../../api/mbmcClient';
 import { useToast } from '../../context/ToastContext';
 import DocumentPreviewModal from './DocumentPreviewModal';
-import { DOC_TYPE_LABELS, formatFileSize } from './mbmcHelpers';
+import { DOC_TYPE_LABELS, formatFileSize, humanStatusLabel } from './mbmcHelpers';
 import {
   DataTable,
   DetailDrawer,
@@ -76,6 +76,46 @@ function isHouseholdVisitDue(row) {
     }
   }
   return !row?.lastVisitedAt;
+}
+
+function normLabelPart(value, fallback) {
+  const cleaned = String(value || '').trim().replace(/\s+/g, ' ');
+  return cleaned || fallback;
+}
+
+function groupHierarchyByBuilding(rows) {
+  const map = new Map();
+  (rows || []).forEach((r) => {
+    const facilityName = normLabelPart(r.facilityName, 'Unassigned Facility');
+    const locality = normLabelPart(r.locality, 'Unspecified Locality');
+    const buildingName = normLabelPart(r.buildingName, 'Independent Houses');
+    const key = `${facilityName.toLowerCase()}::${locality.toLowerCase()}::${buildingName.toLowerCase()}`;
+    const hh = Number(r.householdCount || 0);
+    const od = Number(r.overdueCount || 0);
+    const v30 = Number(r.visited30d || 0);
+    const existing = map.get(key);
+    if (existing) {
+      existing.householdCount += hh;
+      existing.overdueCount += od;
+      existing.visited30d += v30;
+    } else {
+      map.set(key, {
+        id: key,
+        facilityName,
+        locality,
+        buildingName,
+        householdCount: hh,
+        overdueCount: od,
+        visited30d: v30,
+      });
+    }
+  });
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      a.facilityName.localeCompare(b.facilityName, 'en-IN') ||
+      a.locality.localeCompare(b.locality, 'en-IN') ||
+      a.buildingName.localeCompare(b.buildingName, 'en-IN'),
+  );
 }
 
 export function MbmcAshaManagementPage() {
@@ -150,6 +190,29 @@ export function MbmcAshaManagementPage() {
   }, [workers, statusFilter]);
 
   async function openProfile(row) {
+    const digits = String(row?.phone || '').replace(/\D/g, '');
+    if (digits.length !== 10) {
+      setProfile({
+        readOnlyMasked: true,
+        worker: {
+          name: row.name,
+          phone: row.phone,
+          employee_code: row.employeeCode,
+          facility_name: row.facilityName,
+          village_name: row.villageName,
+          availability_status: row.availabilityStatus,
+          householdCount: row.householdCount,
+          openAssignments: row.openAssignments,
+          visits30d: row.visits30d,
+        },
+        households: [],
+        assignments: [],
+        visits: [],
+        auditHistory: [],
+      });
+      setWorkerDocs([]);
+      return;
+    }
     try {
       const [data, docsRes] = await Promise.allSettled([
         mbmcApi.ashaProfile(row.phone),
@@ -213,7 +276,8 @@ export function MbmcAshaManagementPage() {
   }
 
   function inspectFirstSelected() {
-    const target = workers.find((w) => selectedIds.includes(w.phone)) || visibleWorkers[0];
+    const target =
+      workers.find((w) => selectedIds.includes(w.id != null ? String(w.id) : w.phone)) || visibleWorkers[0];
     if (target) openProfile(target);
   }
 
@@ -221,7 +285,7 @@ export function MbmcAshaManagementPage() {
     <div>
       <PageHeader
         title="ASHA Workers"
-        subtitle="Check worker attendance, assigned families, field tasks, and documents."
+        subtitle="Attendance, areas & assigned families"
         actions={
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button type="button" onClick={load} style={touchBtnStyle('secondary')}>
@@ -234,12 +298,12 @@ export function MbmcAshaManagementPage() {
             )}
             {hasPerm('ASHA_MANAGE') && workers.length > 0 && (
               <button type="button" onClick={openQuickAvailability} style={touchBtnStyle('secondary')}>
-                <SlidersHorizontal size={15} /> Change Availability
+                <SlidersHorizontal size={15} /> Availability
               </button>
             )}
             {hasPerm('ASHA_MANAGE') && (
               <button type="button" onClick={() => setAddOpen(true)} style={touchBtnStyle('primary')}>
-                <Plus size={15} /> Register Worker
+                <Plus size={15} /> Add ASHA
               </button>
             )}
           </div>
@@ -326,7 +390,7 @@ export function MbmcAshaManagementPage() {
 
       <Panel
         title="Field Workers"
-        subtitle={`${visibleWorkers.length} workers shown`}
+        subtitle={`${visibleWorkers.length} workers`}
         right={
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', width: '100%', maxWidth: '420px' }}>
             <input
@@ -356,10 +420,10 @@ export function MbmcAshaManagementPage() {
           loading={loading}
           error={error}
           onRetry={load}
-          selectable
+          selectable={hasPerm('ASHA_MANAGE')}
           selectedIds={selectedIds}
           onSelectionChange={setSelectedIds}
-          getRowId={(r) => r.phone}
+          getRowId={(r) => (r.id != null ? String(r.id) : r.phone)}
           onRowClick={openProfile}
           columns={[
             {
@@ -374,7 +438,7 @@ export function MbmcAshaManagementPage() {
                 </div>
               ),
             },
-            { key: 'facilityName', label: 'Health Centre & Area', render: (r) => `${r.facilityName || 'Unassigned'} · ${r.villageName || '—'}` },
+            { key: 'facilityName', label: 'Centre & Area', render: (r) => `${r.facilityName || 'Unassigned'} · ${r.villageName || '—'}` },
             { key: 'householdCount', label: 'Families', align: 'right' },
             { key: 'openAssignments', label: 'Open Tasks', align: 'right' },
             {
@@ -414,7 +478,7 @@ export function MbmcAshaManagementPage() {
         />
       </Panel>
 
-      <ModalDialog open={addOpen} title="Register ASHA / ANM Worker" onClose={() => setAddOpen(false)}>
+      <ModalDialog open={addOpen} title="Add ASHA Worker" onClose={() => setAddOpen(false)}>
         <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
             <div>
@@ -521,15 +585,15 @@ export function MbmcAshaManagementPage() {
 
       <DetailDrawer
         open={Boolean(profile)}
-        breadcrumbs={['MBMC Health Admin', 'ASHA Workers', profile?.worker?.name || 'Worker']}
+        breadcrumbs={['Health Control', 'ASHA Workers', profile?.worker?.name || 'Worker']}
         title={profile?.worker?.name || 'ASHA Worker'}
-        subtitle={`${profile?.worker?.employee_code || '—'} · ${profile?.worker?.facility_name || 'Unassigned Health Centre'}`}
-        backLabel="Back to ASHA Workers"
+        subtitle={`${profile?.worker?.employee_code || '—'} · ${profile?.worker?.facility_name || 'Unassigned Centre'}`}
+        backLabel="Back"
         onClose={() => setProfile(null)}
       >
         {profile && (
           <div>
-            <DetailSection title="Basic Details & Assigned Area">
+            <DetailSection title="Worker Details">
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', fontSize: '13px' }}>
                 <div><strong>Phone:</strong> {profile.worker.phone}</div>
                 <div>
@@ -539,10 +603,19 @@ export function MbmcAshaManagementPage() {
                     tone={getAttendanceMeta(profile.worker.availability_status).tone}
                   />
                 </div>
-                <div><strong>Assigned Area:</strong> {profile.worker.village_name || '—'}</div>
-                <div><strong>Supervisor / ANM:</strong> {profile.worker.supervisor_phone || profile.worker.anm_phone || '—'}</div>
+                <div><strong>Area:</strong> {profile.worker.village_name || '—'}</div>
+                {!profile.readOnlyMasked && (
+                  <div><strong>Supervisor:</strong> {profile.worker.supervisor_phone || profile.worker.anm_phone || '—'}</div>
+                )}
+                {profile.readOnlyMasked && (
+                  <>
+                    <div><strong>Families:</strong> {profile.worker.householdCount ?? 0}</div>
+                    <div><strong>Open Tasks:</strong> {profile.worker.openAssignments ?? 0}</div>
+                    <div><strong>Visits (30d):</strong> {profile.worker.visits30d ?? 0}</div>
+                  </>
+                )}
               </div>
-              {hasPerm('ASHA_MANAGE') && (
+              {hasPerm('ASHA_MANAGE') && !profile.readOnlyMasked && (
                 <div style={{ marginTop: '12px', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                   {ATTENDANCE_OPTIONS.map((opt) => {
                     const current = normalizeAttendanceKey(profile.worker.availability_status) === opt.key;
@@ -575,38 +648,42 @@ export function MbmcAshaManagementPage() {
               )}
             </DetailSection>
 
-            <DetailSection title={`Assigned Families (${profile.households.length})`}>
-              <DataTable
-                pageSize={5}
-                columns={[
-                  { key: 'headName', label: 'Head' },
-                  { key: 'buildingName', label: 'Building' },
-                  { key: 'flatUnitNumber', label: 'Flat / House', render: (r) => r.flatUnitNumber || r.houseNumber },
-                  { key: 'lastVisitedAt', label: 'Last Visited', render: (r) => fmtDate(r.lastVisitedAt) },
-                ]}
-                rows={profile.households}
-              />
-            </DetailSection>
+            {!profile.readOnlyMasked && (
+              <>
+                <DetailSection title={`Assigned Families (${profile.households.length})`}>
+                  <DataTable
+                    pageSize={5}
+                    columns={[
+                      { key: 'headName', label: 'Head' },
+                      { key: 'buildingName', label: 'Building' },
+                      { key: 'flatUnitNumber', label: 'Flat / House', render: (r) => r.flatUnitNumber || r.houseNumber },
+                      { key: 'lastVisitedAt', label: 'Last Visit', render: (r) => fmtDate(r.lastVisitedAt) },
+                    ]}
+                    rows={profile.households}
+                  />
+                </DetailSection>
 
-            <DetailSection title={`Field Tasks & Visits (${profile.assignments.length} tasks · ${profile.visits.length} visits)`}>
-              <DataTable
-                pageSize={5}
-                columns={[
-                  { key: 'assignmentCode', label: 'Code' },
-                  { key: 'title', label: 'Task' },
-                  { key: 'priority', label: 'Priority', render: (r) => <StatusBadge label={r.priority} /> },
-                  { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
-                  { key: 'dueAt', label: 'Due', render: (r) => fmtDate(r.dueAt) },
-                ]}
-                rows={profile.assignments}
-              />
-            </DetailSection>
+                <DetailSection title={`Tasks & Visits (${profile.assignments.length} tasks · ${profile.visits.length} visits)`}>
+                  <DataTable
+                    pageSize={5}
+                    columns={[
+                      { key: 'assignmentCode', label: 'Code' },
+                      { key: 'title', label: 'Task' },
+                      { key: 'priority', label: 'Priority', render: (r) => <StatusBadge label={r.priority} /> },
+                      { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
+                      { key: 'dueAt', label: 'Due', render: (r) => fmtDate(r.dueAt) },
+                    ]}
+                    rows={profile.assignments}
+                  />
+                </DetailSection>
+              </>
+            )}
 
-            {hasPerm('DOCUMENT_VIEW') && (
-              <DetailSection title={`Health Centre Documents (${workerDocs.length})`}>
+            {hasPerm('DOCUMENT_VIEW') && !profile.readOnlyMasked && (
+              <DetailSection title={`Centre Documents (${workerDocs.length})`}>
                 <DataTable
                   pageSize={5}
-                  emptyText="No documents linked to this health centre."
+                  emptyText="No documents found"
                   columns={[
                     { key: 'title', label: 'Document', render: (r) => <strong>{r.title}</strong> },
                     { key: 'docType', label: 'Category', render: (r) => DOC_TYPE_LABELS[r.docType] || r.docType },
@@ -625,20 +702,6 @@ export function MbmcAshaManagementPage() {
                 />
               </DetailSection>
             )}
-
-            <DetailSection title={`Recent Activity (${profile.auditHistory.length})`}>
-              <DataTable
-                pageSize={5}
-                emptyText="No recent activity recorded for this worker."
-                columns={[
-                  { key: 'createdAt', label: 'Time', render: (r) => fmtDateTime(r.createdAt) },
-                  { key: 'actorId', label: 'Staff' },
-                  { key: 'action', label: 'Action' },
-                  { key: 'reason', label: 'Note' },
-                ]}
-                rows={profile.auditHistory}
-              />
-            </DetailSection>
           </div>
         )}
       </DetailDrawer>
@@ -660,7 +723,6 @@ export function MbmcHouseholdManagementPage() {
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [selectedArea, setSelectedArea] = useState(searchParams.get('area') || '');
   const [incompleteOnly, setIncompleteOnly] = useState(false);
-  const [selectedIds, setSelectedIds] = useState([]);
   const [selectedHousehold, setSelectedHousehold] = useState(null);
   const [householdDocs, setHouseholdDocs] = useState([]);
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -739,36 +801,38 @@ export function MbmcHouseholdManagementPage() {
     setSearchParams(next, { replace: true });
   }
 
+  const groupedHierarchy = useMemo(() => groupHierarchyByBuilding(hierarchy), [hierarchy]);
+
   const areaSummary = useMemo(() => {
     const counts = new Map();
-    hierarchy.forEach((r) => {
-      const area = r.locality || 'Unspecified Locality';
+    groupedHierarchy.forEach((r) => {
+      const area = r.locality;
       counts.set(area, (counts.get(area) || 0) + Number(r.householdCount || 0));
     });
     if (counts.size === 0) {
       households.forEach((h) => {
-        const area = h.villageName || 'Unspecified Locality';
+        const area = normLabelPart(h.villageName, 'Unspecified Locality');
         counts.set(area, (counts.get(area) || 0) + 1);
       });
     }
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => a.name.localeCompare(b.name, 'en-IN'));
-  }, [hierarchy, households]);
+  }, [groupedHierarchy, households]);
 
   const filteredHierarchy = useMemo(() => {
-    if (!selectedArea) return hierarchy;
-    return hierarchy.filter((r) => (r.locality || 'Unspecified Locality') === selectedArea);
-  }, [hierarchy, selectedArea]);
+    if (!selectedArea) return groupedHierarchy;
+    return groupedHierarchy.filter((r) => r.locality === selectedArea);
+  }, [groupedHierarchy, selectedArea]);
 
   const filteredHouseholds = useMemo(() => {
     if (!selectedArea) return households;
-    return households.filter((h) => (h.villageName || 'Unspecified Locality') === selectedArea);
+    return households.filter((h) => normLabelPart(h.villageName, 'Unspecified Locality') === selectedArea);
   }, [households, selectedArea]);
 
   const summaryCounts = useMemo(() => {
     const distinctBuildings = new Set(
-      filteredHierarchy.map((r) => `${r.locality || ''}::${r.buildingName || 'Independent Houses'}`),
+      filteredHierarchy.map((r) => `${r.locality}::${r.buildingName}`),
     );
     const useHierarchyTotals = !search.trim() && !incompleteOnly && filteredHierarchy.length > 0;
     const familiesCount = useHierarchyTotals
@@ -799,12 +863,13 @@ export function MbmcHouseholdManagementPage() {
 
   async function handleCreate(e) {
     e.preventDefault();
+    if (!hasPerm('HOUSEHOLD_MANAGE')) return;
     try {
       await mbmcApi.createHousehold({
         ...form,
         facilityId: form.facilityId ? Number(form.facilityId) : selectedFacilityId,
       });
-      toast.success('Family registered');
+      toast.success('Family added');
       setAddOpen(false);
       load();
     } catch (err) {
@@ -816,7 +881,7 @@ export function MbmcHouseholdManagementPage() {
     <div>
       <PageHeader
         title="Families & Houses"
-        subtitle="See areas, buildings, registered families, and homes due for a visit."
+        subtitle="Areas, buildings & visit status"
         actions={
           hasPerm('HOUSEHOLD_MANAGE') && (
             <button type="button" onClick={() => setAddOpen(true)} style={touchBtnStyle('primary')}>
@@ -938,7 +1003,7 @@ export function MbmcHouseholdManagementPage() {
       <div style={{ marginBottom: '20px' }}>
         <Panel
           title="Buildings & Streets"
-          subtitle={selectedArea ? `Showing buildings in ${selectedArea}` : 'Health Centre → Area → Building coverage'}
+          subtitle={selectedArea ? `${selectedArea} · ${filteredHierarchy.length} buildings` : `${filteredHierarchy.length} buildings`}
           noPadding
         >
           <DataTable
@@ -946,6 +1011,7 @@ export function MbmcHouseholdManagementPage() {
             error={error}
             onRetry={load}
             pageSize={8}
+            getRowId={(r) => r.id}
             columns={[
               { key: 'facilityName', label: 'Health Centre' },
               { key: 'locality', label: 'Area' },
@@ -965,7 +1031,7 @@ export function MbmcHouseholdManagementPage() {
 
       <Panel
         title="Registered Families"
-        subtitle={`${filteredHouseholds.length} families${selectedArea ? ` in ${selectedArea}` : ''}`}
+        subtitle={`${filteredHouseholds.length} families${selectedArea ? ` · ${selectedArea}` : ''}`}
         right={
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
             <label
@@ -989,11 +1055,11 @@ export function MbmcHouseholdManagementPage() {
                 onChange={(e) => setIncompleteOnly(e.target.checked)}
                 style={{ width: '16px', height: '16px' }}
               />
-              Missing House Info Only
+              Incomplete Address
             </label>
             <input
               type="search"
-              placeholder="Search family, building, flat..."
+              placeholder="Search family or flat..."
               value={search}
               onChange={(e) => updateSearch(e.target.value)}
               style={{ ...touchInputStyle, width: '220px' }}
@@ -1006,9 +1072,6 @@ export function MbmcHouseholdManagementPage() {
           loading={loading}
           error={error}
           onRetry={load}
-          selectable
-          selectedIds={selectedIds}
-          onSelectionChange={setSelectedIds}
           onRowClick={openHouseholdDetail}
           columns={[
             { key: 'headName', label: 'Head of Family', render: (r) => <strong>{r.headName}</strong> },
@@ -1058,10 +1121,10 @@ export function MbmcHouseholdManagementPage() {
 
       <DetailDrawer
         open={Boolean(selectedHousehold)}
-        breadcrumbs={['MBMC Health Admin', 'Families & Houses', selectedHousehold?.headName || 'Family']}
+        breadcrumbs={['Health Control', 'Families & Houses', selectedHousehold?.headName || 'Family']}
         title={selectedHousehold?.headName || 'Family Record'}
         subtitle={`${selectedHousehold?.facilityName || 'MBMC'} · ${selectedHousehold?.villageName || ''}`}
-        backLabel="Back to Families"
+        backLabel="Back"
         onClose={() => setSelectedHousehold(null)}
       >
         {selectedHousehold && (
@@ -1162,7 +1225,6 @@ export function MbmcBeneficiaryManagementPage() {
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [programme, setProgramme] = useState(searchParams.get('programme') || '');
   const [unmask, setUnmask] = useState(false);
-  const [selectedIds, setSelectedIds] = useState([]);
   const [detail, setDetail] = useState(null);
   const [benDocs, setBenDocs] = useState([]);
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -1225,7 +1287,7 @@ export function MbmcBeneficiaryManagementPage() {
 
   async function submitDupResolution(e) {
     e.preventDefault();
-    if (!dupDialog) return;
+    if (!dupDialog || !hasPerm('HOUSEHOLD_MANAGE')) return;
     const { pair, decision } = dupDialog;
     const note = dupReason.trim() || (decision === 'ARCHIVE_DUPLICATE' ? 'Confirmed duplicate entry' : 'Verified separate person');
     try {
@@ -1248,7 +1310,7 @@ export function MbmcBeneficiaryManagementPage() {
     <div>
       <PageHeader
         title="People & Patients"
-        subtitle="Click any person to view health details, visit history, and linked documents."
+        subtitle="Health status, visits & records"
         actions={
           hasPerm('BENEFICIARY_SENSITIVE_UNMASK') && (
             <button type="button" onClick={() => setUnmask((u) => !u)} style={touchBtnStyle(unmask ? 'danger' : 'secondary')}>
@@ -1262,8 +1324,8 @@ export function MbmcBeneficiaryManagementPage() {
       {dups.length > 0 && (
         <div style={{ marginBottom: '20px' }}>
           <Panel
-            title={`Possible Repeat Entries (${dups.length})`}
-            subtitle="Check if two entries belong to the same person — nothing is merged automatically"
+            title={`Possible Duplicates (${dups.length})`}
+            subtitle="Review matching names"
             noPadding
           >
             <DataTable
@@ -1271,21 +1333,24 @@ export function MbmcBeneficiaryManagementPage() {
               columns={[
                 { key: 'memberAName', label: 'First Entry', render: (r) => `${r.memberAName} (${r.memberAAge ?? '?'} yrs, ${r.villageA || '—'})` },
                 { key: 'memberBName', label: 'Second Entry', render: (r) => `${r.memberBName} (${r.memberBAge ?? '?'} yrs, ${r.villageB || '—'})` },
-                {
-                  key: 'actions',
-                  label: 'Decision',
-                  render: (r) =>
-                    hasPerm('HOUSEHOLD_MANAGE') && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                        <button type="button" onClick={() => openDupDialog(r, 'NOT_DUPLICATE')} style={touchBtnStyle('secondary')}>
-                          Keep Separate
-                        </button>
-                        <button type="button" onClick={() => openDupDialog(r, 'ARCHIVE_DUPLICATE')} style={touchBtnStyle('danger')}>
-                          Merge Duplicate
-                        </button>
-                      </div>
-                    ),
-                },
+                ...(hasPerm('HOUSEHOLD_MANAGE')
+                  ? [
+                      {
+                        key: 'actions',
+                        label: 'Decision',
+                        render: (r) => (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                            <button type="button" onClick={() => openDupDialog(r, 'NOT_DUPLICATE')} style={touchBtnStyle('secondary')}>
+                              Keep Separate
+                            </button>
+                            <button type="button" onClick={() => openDupDialog(r, 'ARCHIVE_DUPLICATE')} style={touchBtnStyle('danger')}>
+                              Merge Duplicate
+                            </button>
+                          </div>
+                        ),
+                      },
+                    ]
+                  : []),
               ]}
               rows={dups}
             />
@@ -1294,7 +1359,7 @@ export function MbmcBeneficiaryManagementPage() {
       )}
 
       <Panel
-        title="People & Patients List"
+        title="People & Patients"
         subtitle={`${rows.length} people`}
         right={
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', width: '100%', maxWidth: '420px' }}>
@@ -1325,9 +1390,6 @@ export function MbmcBeneficiaryManagementPage() {
           loading={loading}
           error={error}
           onRetry={load}
-          selectable
-          selectedIds={selectedIds}
-          onSelectionChange={setSelectedIds}
           onRowClick={openDetail}
           columns={[
             { key: 'name', label: 'Person', render: (r) => <strong>{r.name}</strong> },
@@ -1396,15 +1458,15 @@ export function MbmcBeneficiaryManagementPage() {
 
       <DetailDrawer
         open={Boolean(detail)}
-        breadcrumbs={['MBMC Health Admin', 'People & Patients', detail?.beneficiary?.name || 'Record']}
+        breadcrumbs={['Health Control', 'People & Patients', detail?.beneficiary?.name || 'Record']}
         title={detail?.beneficiary?.name || 'Patient Record'}
         subtitle={`#${detail?.beneficiary?.id} · ${detail?.beneficiary?.facility_name || 'MBMC'}`}
-        backLabel="Back to People & Patients"
+        backLabel="Back"
         onClose={() => setDetail(null)}
       >
         {detail && (
           <div>
-            <DetailSection title="Basic Details & Assigned Worker">
+            <DetailSection title="Details & Worker">
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', fontSize: '13px' }}>
                 <div><strong>Head of Family:</strong> {detail.beneficiary.head_name}</div>
                 <div><strong>Contact:</strong> {detail.beneficiary.phone || '—'}</div>
@@ -1415,12 +1477,12 @@ export function MbmcBeneficiaryManagementPage() {
               </div>
             </DetailSection>
 
-            <DetailSection title={`Health Care & Programmes (${detail.enrolments.length})`}>
+            <DetailSection title={`Programmes (${detail.enrolments.length})`}>
               <DataTable
                 pageSize={5}
-                emptyText="No active health programmes recorded."
+                emptyText="No active programmes"
                 columns={[
-                  { key: 'programme', label: 'Programme' },
+                  { key: 'programme', label: 'Programme', render: (r) => humanStatusLabel(r.programme) },
                   { key: 'riskLevel', label: 'Priority', render: (r) => <StatusBadge label={r.riskLevel} /> },
                   { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
                   { key: 'riskReason', label: 'Notes' },
@@ -1429,15 +1491,15 @@ export function MbmcBeneficiaryManagementPage() {
               />
             </DetailSection>
 
-            <DetailSection title={`Visit History (${detail.visits.length} visits · ${detail.followUps.length} follow-ups)`}>
+            <DetailSection title={`Visits (${detail.visits.length})`}>
               <DataTable
                 pageSize={5}
-                emptyText="No visits logged yet."
+                emptyText="No visits logged"
                 columns={[
                   { key: 'visitDate', label: 'Date', render: (r) => fmtDate(r.visitDate) },
                   { key: 'visitStatus', label: 'Status', render: (r) => <StatusBadge label={r.visitStatus} /> },
-                  { key: 'localTime', label: 'Recorded Time', render: (r) => fmtDateTime(r.localTime) },
-                  { key: 'serverTime', label: 'Saved Time', render: (r) => fmtDateTime(r.serverTime) },
+                  { key: 'localTime', label: 'Visit Time', render: (r) => fmtDateTime(r.localTime) },
+                  { key: 'serverTime', label: 'Logged At', render: (r) => fmtDateTime(r.serverTime) },
                 ]}
                 rows={detail.visits}
               />
@@ -1447,7 +1509,7 @@ export function MbmcBeneficiaryManagementPage() {
               <DetailSection title={`Documents (${benDocs.length})`}>
                 <DataTable
                   pageSize={5}
-                  emptyText="No documents attached to this person."
+                  emptyText="No documents found"
                   columns={[
                     { key: 'title', label: 'Document', render: (r) => <strong>{r.title}</strong> },
                     { key: 'docType', label: 'Category', render: (r) => DOC_TYPE_LABELS[r.docType] || r.docType },

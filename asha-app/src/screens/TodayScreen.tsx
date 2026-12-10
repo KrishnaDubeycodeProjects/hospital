@@ -336,7 +336,9 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                 {visiblePriorities.slice(0, visibleCount).map((item) => {
                   const level = getLevel(item);
                   const pm = priorityMeta(level);
-                  const prog = programmeLabel(item.programme);
+                  const prog = item.isSupervisorTask
+                    ? { icon: Route, label: tr('MHO Task', 'MHO कार्य') }
+                    : programmeLabel(item.programme);
                   const PrioIcon = pm.icon;
                   const ProgIcon = prog.icon;
                   const dueLabel =

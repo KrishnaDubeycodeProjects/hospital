@@ -91,6 +91,7 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
   const [gpsStatusMsg, setGpsStatusMsg] = useState('');
   const [explicitAttendanceConfirmed, setExplicitAttendanceConfirmed] = useState(false);
   const [capturingGps, setCapturingGps] = useState(false);
+  const [savingMeeting, setSavingMeeting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [uploadBusy, setUploadBusy] = useState(false);
@@ -134,12 +135,16 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
       } else {
         setGpsStatusMsg(res.message || tr('Location unavailable', 'ठिकाण उपलब्ध नाही'));
       }
+    } catch {
+      setGpsStatusMsg(tr('Location unavailable. Please check GPS and retry.', 'ठिकाण उपलब्ध नाही. कृपया GPS तपासून पुन्हा प्रयत्न करा.'));
     } finally {
       setCapturingGps(false);
     }
   };
 
   const handleSaveMeeting = async () => {
+    if (savingMeeting) return;
+    setError(null);
     const err = validateMeetingInput(
       { meetingDate, attendeesCount, venue, decisionsTaken },
       tr
@@ -158,24 +163,31 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
       return;
     }
 
-    await saveMeeting({
-      ashaWorkerPhone: getStorageWorkerPhone(),
-      meetingType,
-      meetingDate: meetingDate.trim(),
-      venue: venue.trim().replace(/\s+/g, ' '),
-      attendeesCount: Number(attendeesCount),
-      materialsAvailable: materialsAvailable.trim() || '',
-      discussionPoints: '',
-      decisionsTaken: decisionsTaken.trim(),
-      gpsCaptured: meetingGps || undefined,
-      location: meetingGps || undefined,
-      attendanceMarked: true,
-      attendanceMarkedAt: new Date().toISOString(),
-      attendanceConfirmed: true,
-      attendanceConfirmedAt: new Date().toISOString(),
-    });
-    resetForm();
-    setOpen(false);
+    setSavingMeeting(true);
+    try {
+      await saveMeeting({
+        ashaWorkerPhone: getStorageWorkerPhone(),
+        meetingType,
+        meetingDate: meetingDate.trim(),
+        venue: venue.trim().replace(/\s+/g, ' '),
+        attendeesCount: Number(attendeesCount),
+        materialsAvailable: materialsAvailable.trim() || '',
+        discussionPoints: '',
+        decisionsTaken: decisionsTaken.trim(),
+        gpsCaptured: meetingGps || undefined,
+        location: meetingGps || undefined,
+        attendanceMarked: true,
+        attendanceMarkedAt: new Date().toISOString(),
+        attendanceConfirmed: true,
+        attendanceConfirmedAt: new Date().toISOString(),
+      });
+      resetForm();
+      setOpen(false);
+    } catch (e: any) {
+      setError(e?.message || tr('Could not save meeting. Please try again.', 'बैठक जतन करता आली नाही. कृपया पुन्हा प्रयत्न करा.'));
+    } finally {
+      setSavingMeeting(false);
+    }
   };
 
   const uploadedCount = outbox.filter((o) => o.status === 'SYNCED').length;
@@ -482,7 +494,7 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
             </Card>
           ) : null}
 
-          <Button label={tr('Save Meeting & Attendance', 'बैठक व हजेरी जतन करा')} icon={CircleCheck} onPress={handleSaveMeeting} />
+          <Button label={tr('Save Meeting & Attendance', 'बैठक व हजेरी जतन करा')} icon={CircleCheck} loading={savingMeeting} onPress={handleSaveMeeting} />
         </View>
       </Sheet>
     </View>

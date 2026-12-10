@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { CheckCircle2, MapPin, RefreshCw, Settings, ShieldAlert } from 'lucide-react-native';
 import { FamilyUnit, LocationEvidence } from '../types/storage';
 import * as locationService from '../services/locationService';
@@ -215,7 +215,8 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
               {checking ? '...' : tr('Check', 'तपासा')}
             </Text>
           </TouchableOpacity>
-          {result &&
+          {Platform.OS !== 'web' &&
+          result &&
           (result.errorCode === 'permission_denied' ||
             result.errorCode === 'permission_blocked' ||
             result.errorCode === 'gps_disabled') ? (

@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bell,
   Building2,
+  ChevronRight,
   ClipboardList,
   FileText,
   HeartPulse,
@@ -15,7 +16,6 @@ import {
   Menu,
   Package,
   Search,
-  Settings,
   ShieldAlert,
   ShieldCheck,
   Syringe,
@@ -34,8 +34,8 @@ const NAV_GROUPS = [
     heading: 'Daily Work',
     items: [
       { to: '/mbmc', end: true, label: 'Overview', icon: LayoutDashboard, perm: 'OVERVIEW_VIEW' },
-      { to: '/mbmc/reports', label: 'All-in-One PDF Reports', icon: BarChart3, perm: 'REPORT_VIEW' },
-      { to: '/mbmc/assignments', label: 'ASHA Work & Confirmation', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/reports', label: 'PDF Reports', icon: BarChart3, perm: 'REPORT_VIEW' },
+      { to: '/mbmc/assignments', label: 'ASHA Work', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
     ],
   },
   {
@@ -44,31 +44,72 @@ const NAV_GROUPS = [
       { to: '/mbmc/ashas', label: 'ASHA Workers', icon: UserCheck, perm: 'ASHA_VIEW' },
       { to: '/mbmc/households', label: 'Families & Houses', icon: Home, perm: 'HOUSEHOLD_VIEW' },
       { to: '/mbmc/beneficiaries', label: 'People & Patients', icon: Users, perm: 'BENEFICIARY_VIEW' },
-      { to: '/mbmc/incentives', label: 'Incentive Approvals', icon: Award, perm: 'INCENTIVE_VIEW' },
-      { to: '/mbmc/documents', label: 'Health Forms & Circulars', icon: FileText, perm: 'DOCUMENT_VIEW' },
-      { to: '/mbmc/organisation', label: 'Areas & Health Centres', icon: Building2, perm: 'ORG_VIEW' },
+      { to: '/mbmc/incentives', label: 'Incentives', icon: Award, perm: 'INCENTIVE_VIEW' },
+      { to: '/mbmc/documents', label: 'Forms & Circulars', icon: FileText, perm: 'DOCUMENT_VIEW' },
+      { to: '/mbmc/organisation', label: 'Centres & Areas', icon: Building2, perm: 'ORG_VIEW' },
     ],
   },
   {
-    heading: 'Health Programmes',
+    heading: 'Programmes',
     items: [
-      { to: '/mbmc/programmes/mch', label: 'Maternal & Child Care', icon: Baby, perm: 'PROGRAMME_MCH_VIEW' },
-      { to: '/mbmc/programmes/immunisation', label: 'Child Vaccinations', icon: Syringe, perm: 'PROGRAMME_IMMUNIZATION_VIEW' },
-      { to: '/mbmc/programmes/ncd', label: 'BP & Sugar Care', icon: HeartPulse, perm: 'PROGRAMME_NCD_VIEW' },
+      { to: '/mbmc/programmes/mch', label: 'Maternal & Child', icon: Baby, perm: 'PROGRAMME_MCH_VIEW' },
+      { to: '/mbmc/programmes/immunisation', label: 'Child Vaccines', icon: Syringe, perm: 'PROGRAMME_IMMUNIZATION_VIEW' },
+      { to: '/mbmc/programmes/ncd', label: 'BP & Sugar', icon: HeartPulse, perm: 'PROGRAMME_NCD_VIEW' },
       { to: '/mbmc/programmes/tb', label: 'TB Follow-up', icon: ShieldAlert, perm: 'PROGRAMME_TB_VIEW' },
-      { to: '/mbmc/programmes/vector', label: 'Mosquito & Fever Check', icon: Bug, perm: 'PROGRAMME_VECTOR_VIEW' },
-      { to: '/mbmc/programmes/outreach', label: 'Camps & Meetings', icon: Tent, perm: 'OVERVIEW_VIEW' },
+      { to: '/mbmc/programmes/vector', label: 'Fever & Vector', icon: Bug, perm: 'PROGRAMME_VECTOR_VIEW' },
+      { to: '/mbmc/programmes/outreach', label: 'Health Camps', icon: Tent, perm: 'OVERVIEW_VIEW' },
     ],
   },
   {
     heading: 'Administration',
     items: [
       { to: '/mbmc/inventory', label: 'Supplies & Kits', icon: Package, perm: 'INVENTORY_VIEW' },
-      { to: '/mbmc/users', label: 'Officer Accounts', icon: ShieldCheck, perm: 'USER_VIEW' },
-      { to: '/mbmc/settings', label: 'Settings', icon: Settings, perm: 'SETTINGS_VIEW' },
+      { to: '/mbmc/users', label: 'Officers', icon: ShieldCheck, perm: 'USER_VIEW' },
     ],
   },
 ];
+
+const ROUTE_PERM_RULES = [
+  ['/mbmc/programmes/mch', 'PROGRAMME_MCH_VIEW'],
+  ['/mbmc/programmes/immunisation', 'PROGRAMME_IMMUNIZATION_VIEW'],
+  ['/mbmc/programmes/ncd', 'PROGRAMME_NCD_VIEW'],
+  ['/mbmc/programmes/tb', 'PROGRAMME_TB_VIEW'],
+  ['/mbmc/programmes/vector', 'PROGRAMME_VECTOR_VIEW'],
+  ['/mbmc/programmes/outreach', 'OVERVIEW_VIEW'],
+  ['/mbmc/households', 'HOUSEHOLD_VIEW'],
+  ['/mbmc/beneficiaries', 'BENEFICIARY_VIEW'],
+  ['/mbmc/assignments', 'ASSIGNMENT_VIEW'],
+  ['/mbmc/visits', 'VISIT_MONITOR_VIEW'],
+  ['/mbmc/ashas', 'ASHA_VIEW'],
+  ['/mbmc/incentives', 'INCENTIVE_VIEW'],
+  ['/mbmc/inventory', 'INVENTORY_VIEW'],
+  ['/mbmc/reports', 'REPORT_VIEW'],
+  ['/mbmc/documents', 'DOCUMENT_VIEW'],
+  ['/mbmc/organisation', 'ORG_VIEW'],
+  ['/mbmc/users', 'USER_VIEW'],
+];
+
+export function getRequiredPermForRoute(route) {
+  if (!route) return null;
+  const hit = ROUTE_PERM_RULES.find(([prefix]) => route.startsWith(prefix));
+  return hit ? hit[1] : null;
+}
+
+const ALERT_SHORT_TITLES = {
+  MATERNAL_HRP: 'High-Risk Mothers',
+  OVERDUE_ASSIGNMENT: 'Visits Due',
+  VERIFICATION: 'Pending ASHA Work',
+  INCENTIVE_APPROVE: 'Incentives Due',
+  INVENTORY_LOW_STOCK: 'Low Stock Kits',
+};
+
+function formatAlertSummary(alert) {
+  const rawTitle = String(alert?.title || '');
+  const countMatch = rawTitle.match(/^(\d+)\s+/);
+  const count = countMatch ? Number(countMatch[1]) : null;
+  const shortTitle = ALERT_SHORT_TITLES[alert?.category] || rawTitle.replace(/^\d+\s+/, '') || humanStatusLabel(alert?.category);
+  return { shortTitle, count };
+}
 
 export default function MbmcShell() {
   const navigate = useNavigate();
@@ -99,15 +140,20 @@ export default function MbmcShell() {
       if (u?.facilityId) {
         setSelectedFacilityId(String(u.facilityId));
       }
+      const perms = new Set(u?.permissions || []);
       const [orgRes, ovRes] = await Promise.allSettled([
-        mbmcApi.orgTree(),
-        mbmcApi.overview(u?.facilityId || undefined),
+        perms.has('ORG_VIEW') ? mbmcApi.orgTree() : Promise.resolve(null),
+        perms.has('OVERVIEW_VIEW') ? mbmcApi.overview(u?.facilityId || undefined) : Promise.resolve(null),
       ]);
-      if (orgRes.status === 'fulfilled') {
+      if (orgRes.status === 'fulfilled' && orgRes.value) {
         setFacilities(orgRes.value.facilities || []);
+      } else {
+        setFacilities([]);
       }
-      if (ovRes.status === 'fulfilled') {
+      if (ovRes.status === 'fulfilled' && ovRes.value) {
         setAlerts(ovRes.value.actionQueue || []);
+      } else {
+        setAlerts([]);
       }
     } catch (err) {
       setAuthError(err.message || 'Unable to verify MBMC session.');
@@ -120,8 +166,39 @@ export default function MbmcShell() {
     loadSession();
   }, [loadSession]);
 
+  useEffect(() => {
+    setAlertsOpen(false);
+  }, [location.pathname]);
+
   const permissions = useMemo(() => new Set(user?.permissions || []), [user]);
   const hasPerm = useCallback((perm) => !perm || permissions.has(perm), [permissions]);
+
+  const visibleAlerts = useMemo(
+    () => alerts.filter((a) => hasPerm(getRequiredPermForRoute(a.actionRoute))),
+    [alerts, hasPerm],
+  );
+
+  const bottomNavItems = useMemo(() => {
+    const candidates = [
+      { to: '/mbmc', end: true, label: 'Overview', icon: LayoutDashboard, perm: 'OVERVIEW_VIEW' },
+      { to: '/mbmc/assignments', label: 'ASHA Work', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/households', label: 'Families', icon: Home, perm: 'HOUSEHOLD_VIEW' },
+      { to: '/mbmc/incentives', label: 'Incentives', icon: Award, perm: 'INCENTIVE_VIEW', hideIf: 'HOUSEHOLD_VIEW' },
+      { to: '/mbmc/organisation', label: 'Centres', icon: Building2, perm: 'ORG_MANAGE', hideIf: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/users', label: 'Officers', icon: ShieldCheck, perm: 'USER_VIEW', hideIf: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/ashas', label: 'ASHAs', icon: UserCheck, perm: 'ASHA_VIEW', hideIf: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/reports', label: 'Reports', icon: BarChart3, perm: 'REPORT_VIEW' },
+    ];
+    return candidates
+      .filter((it) => hasPerm(it.perm) && (!it.hideIf || !hasPerm(it.hideIf)))
+      .slice(0, 4);
+  }, [hasPerm]);
+
+  const canGlobalSearch =
+    hasPerm('BENEFICIARY_VIEW') ||
+    hasPerm('HOUSEHOLD_VIEW') ||
+    hasPerm('ASHA_VIEW') ||
+    hasPerm('DOCUMENT_VIEW');
 
   const activeNavItem = useMemo(() => {
     for (const g of NAV_GROUPS) {
@@ -141,8 +218,8 @@ export default function MbmcShell() {
   const activeFacilityName = useMemo(() => {
     if (!effectiveFacilityId) return 'All Centres';
     const match = facilities.find((f) => Number(f.id) === Number(effectiveFacilityId));
-    return match ? match.name : 'Selected Centre';
-  }, [effectiveFacilityId, facilities]);
+    return match ? match.name : (user?.facilityName || 'Assigned Centre');
+  }, [effectiveFacilityId, facilities, user?.facilityName]);
 
   if (!token) {
     return <Navigate to={`/mbmc/login?redirect=${encodeURIComponent(location.pathname)}`} replace />;
@@ -151,7 +228,7 @@ export default function MbmcShell() {
   if (loading) {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: '#F8FAFC', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <LoadingBlock text="Loading MBMC Health Control..." />
+        <LoadingBlock text="Loading..." />
       </div>
     );
   }
@@ -159,8 +236,8 @@ export default function MbmcShell() {
   if (authError || !user) {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: '#F8FAFC', padding: '40px 20px', maxWidth: '520px', margin: '0 auto' }}>
-        <NoticeBanner tone="error" title="Please Sign In">
-          {authError || 'Could not load your officer profile.'}
+        <NoticeBanner tone="error" title="Session Expired">
+          {authError || 'Please sign in again.'}
         </NoticeBanner>
         <button
           type="button"
@@ -170,7 +247,7 @@ export default function MbmcShell() {
           }}
           style={{ backgroundColor: '#0F766E', color: '#FFF', border: 'none', borderRadius: '8px', minHeight: '44px', padding: '10px 16px', fontWeight: 700, cursor: 'pointer' }}
         >
-          Go to Sign In
+          Sign In
         </button>
       </div>
     );
@@ -188,6 +265,7 @@ export default function MbmcShell() {
     if (hasPerm('BENEFICIARY_VIEW')) navigate(`/mbmc/beneficiaries?q=${q}`);
     else if (hasPerm('HOUSEHOLD_VIEW')) navigate(`/mbmc/households?q=${q}`);
     else if (hasPerm('ASHA_VIEW')) navigate(`/mbmc/ashas?q=${q}`);
+    else if (hasPerm('DOCUMENT_VIEW')) navigate(`/mbmc/documents?q=${q}`);
   }
 
   const ctxValue = {
@@ -335,7 +413,7 @@ export default function MbmcShell() {
               gap: '10px',
               position: 'sticky',
               top: 0,
-              zIndex: 35,
+              zIndex: alertsOpen ? 65 : 35,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 200px' }}>
@@ -371,53 +449,84 @@ export default function MbmcShell() {
 
             <div className="mbmc-header-controls" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 }}>
               {/* Centre Filter */}
-              <select
-                aria-label="Select health centre"
-                value={selectedFacilityId}
-                disabled={!user.departmentWide}
-                onChange={(e) => setSelectedFacilityId(e.target.value)}
-                className="mbmc-header-select"
-                style={{
-                  minHeight: '44px',
-                  padding: '8px 10px',
-                  fontSize: '13px',
-                  borderRadius: '8px',
-                  border: '1px solid #CBD5E1',
-                  backgroundColor: user.departmentWide ? '#FFFFFF' : '#F1F5F9',
-                  color: '#0F172A',
-                  fontWeight: 600,
-                  minWidth: 0,
-                  maxWidth: '100%',
-                }}
-              >
-                {user.departmentWide && <option value="">All MBMC Centres</option>}
-                {facilities.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-
-              {/* Global Search */}
-              <form onSubmit={handleSearchSubmit} className="mbmc-header-search" style={{ position: 'relative', minWidth: 0 }}>
-                <Search size={15} color="#64748B" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
-                <input
-                  type="search"
-                  placeholder="Search family, worker, person..."
-                  value={globalSearch}
-                  onChange={(e) => setGlobalSearch(e.target.value)}
+              {hasPerm('ORG_VIEW') || !user.departmentWide ? (
+                <select
+                  aria-label="Select health centre"
+                  value={selectedFacilityId}
+                  disabled={!user.departmentWide}
+                  onChange={(e) => setSelectedFacilityId(e.target.value)}
+                  className="mbmc-header-select"
                   style={{
                     minHeight: '44px',
-                    padding: '8px 12px 8px 34px',
+                    padding: '8px 10px',
                     fontSize: '13px',
                     borderRadius: '8px',
                     border: '1px solid #CBD5E1',
-                    width: '100%',
+                    backgroundColor: user.departmentWide ? '#FFFFFF' : '#F1F5F9',
+                    color: '#0F172A',
+                    fontWeight: 600,
                     minWidth: 0,
-                    boxSizing: 'border-box',
+                    maxWidth: '100%',
                   }}
-                />
-              </form>
+                >
+                  {user.departmentWide && <option value="">All Centres</option>}
+                  {facilities.length > 0 ? (
+                    facilities.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))
+                  ) : (
+                    effectiveFacilityId && (
+                      <option value={effectiveFacilityId}>{user?.facilityName || 'Assigned Centre'}</option>
+                    )
+                  )}
+                </select>
+              ) : (
+                <div
+                  style={{
+                    minHeight: '44px',
+                    padding: '0 12px',
+                    fontSize: '12.5px',
+                    borderRadius: '8px',
+                    border: '1px solid #E2E8F0',
+                    backgroundColor: '#F8FAFC',
+                    color: '#334155',
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  All Centres
+                </div>
+              )}
+
+              {/* Global Search */}
+              {canGlobalSearch && (
+                <form onSubmit={handleSearchSubmit} className="mbmc-header-search" style={{ position: 'relative', minWidth: 0 }}>
+                  <Search size={15} color="#64748B" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                  <input
+                    type="search"
+                    placeholder={
+                      hasPerm('HOUSEHOLD_VIEW') || hasPerm('BENEFICIARY_VIEW')
+                        ? 'Search family or ASHA...'
+                        : 'Search ASHA or files...'
+                    }
+                    value={globalSearch}
+                    onChange={(e) => setGlobalSearch(e.target.value)}
+                    style={{
+                      minHeight: '44px',
+                      padding: '8px 12px 8px 34px',
+                      fontSize: '13px',
+                      borderRadius: '8px',
+                      border: '1px solid #CBD5E1',
+                      width: '100%',
+                      minWidth: 0,
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                </form>
+              )}
 
               {/* Notifications Bell */}
               <div style={{ position: 'relative' }}>
@@ -425,9 +534,10 @@ export default function MbmcShell() {
                   type="button"
                   onClick={() => setAlertsOpen((o) => !o)}
                   aria-label="Priority alerts"
+                  aria-expanded={alertsOpen}
                   style={{
-                    background: '#F8FAFC',
-                    border: '1px solid #CBD5E1',
+                    background: alertsOpen ? '#F0FDFA' : '#F8FAFC',
+                    border: alertsOpen ? '1px solid #5EEAD4' : '1px solid #CBD5E1',
                     borderRadius: '8px',
                     minWidth: '44px',
                     minHeight: '44px',
@@ -442,57 +552,127 @@ export default function MbmcShell() {
                     color: '#0F172A',
                   }}
                 >
-                  <Bell size={16} color={alerts.length > 0 ? '#B45309' : '#475569'} />
-                  <span>{alerts.length}</span>
+                  <Bell size={16} color={visibleAlerts.length > 0 ? '#B45309' : '#475569'} />
+                  <span>{visibleAlerts.length}</span>
                 </button>
                 {alertsOpen && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      right: 0,
-                      top: '110%',
-                      width: 'min(300px, calc(100vw - 24px))',
-                      backgroundColor: '#FFFFFF',
-                      border: '1px solid #E2E8F0',
-                      borderRadius: '12px',
-                      boxShadow: '0 12px 30px rgba(15,23,42,0.14)',
-                      padding: '12px',
-                      zIndex: 60,
-                    }}
-                  >
-                    <div style={{ fontWeight: 800, fontSize: '13.5px', marginBottom: '8px' }}>Priority Actions</div>
-                    {alerts.length === 0 ? (
-                      <div style={{ fontSize: '12.5px', color: '#64748B' }}>All centres are up to date.</div>
-                    ) : (
-                      alerts.map((a, idx) => (
+                  <>
+                    <div
+                      className="mbmc-alerts-backdrop mbmc-no-print"
+                      onClick={() => setAlertsOpen(false)}
+                    />
+                    <div
+                      role="dialog"
+                      aria-label="Priority alerts"
+                      className="mbmc-alerts-panel"
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          paddingBottom: '8px',
+                          marginBottom: '8px',
+                          borderBottom: '1px solid #E2E8F0',
+                        }}
+                      >
+                        <div style={{ fontWeight: 800, fontSize: '13.5px', color: '#0F172A' }}>
+                          Priority Alerts ({visibleAlerts.length})
+                        </div>
                         <button
-                          key={idx}
                           type="button"
-                          onClick={() => {
-                            setAlertsOpen(false);
-                            navigate(a.actionRoute);
-                          }}
+                          aria-label="Close alerts"
+                          onClick={() => setAlertsOpen(false)}
                           style={{
-                            width: '100%',
-                            minHeight: '44px',
-                            textAlign: 'left',
-                            padding: '8px 10px',
+                            background: '#F1F5F9',
+                            border: '1px solid #E2E8F0',
                             borderRadius: '8px',
-                            border: '1px solid #F1F5F9',
-                            backgroundColor: '#F8FAFC',
-                            marginBottom: '6px',
+                            minWidth: '34px',
+                            minHeight: '34px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
                             cursor: 'pointer',
-                            fontSize: '12.5px',
+                            color: '#334155',
                           }}
                         >
-                          <div style={{ fontWeight: 700, color: a.severity === 'HIGH' ? '#B91C1C' : '#B45309' }}>
-                            {humanStatusLabel(a.category)}
-                          </div>
-                          <div style={{ color: '#0F172A' }}>{a.title}</div>
+                          <X size={15} />
                         </button>
-                      ))
-                    )}
-                  </div>
+                      </div>
+                      {visibleAlerts.length === 0 ? (
+                        <div style={{ fontSize: '12.5px', color: '#64748B', padding: '8px 4px' }}>
+                          No pending alerts
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {visibleAlerts.map((a, idx) => {
+                            const { shortTitle, count } = formatAlertSummary(a);
+                            const isHigh = a.severity === 'HIGH';
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => {
+                                  setAlertsOpen(false);
+                                  navigate(a.actionRoute);
+                                }}
+                                style={{
+                                  width: '100%',
+                                  minHeight: '48px',
+                                  textAlign: 'left',
+                                  padding: '9px 11px',
+                                  borderRadius: '10px',
+                                  border: '1px solid #E2E8F0',
+                                  backgroundColor: '#F8FAFC',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '10px',
+                                }}
+                              >
+                                <div style={{ minWidth: 0 }}>
+                                  <div
+                                    style={{
+                                      fontSize: '11px',
+                                      fontWeight: 800,
+                                      textTransform: 'uppercase',
+                                      letterSpacing: '0.03em',
+                                      color: isHigh ? '#B91C1C' : '#B45309',
+                                    }}
+                                  >
+                                    {humanStatusLabel(a.category)}
+                                  </div>
+                                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A', marginTop: '1px' }}>
+                                    {shortTitle}
+                                  </div>
+                                </div>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                  {count !== null && (
+                                    <span
+                                      style={{
+                                        padding: '2px 8px',
+                                        borderRadius: '9999px',
+                                        fontSize: '12px',
+                                        fontWeight: 800,
+                                        backgroundColor: isHigh ? '#FEF2F2' : '#FFFBEB',
+                                        color: isHigh ? '#B91C1C' : '#B45309',
+                                        border: `1px solid ${isHigh ? '#FECACA' : '#FDE68A'}`,
+                                      }}
+                                    >
+                                      {count}
+                                    </span>
+                                  )}
+                                  <ChevronRight size={16} color="#64748B" />
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
             </div>
@@ -507,36 +687,22 @@ export default function MbmcShell() {
         <nav
           aria-label="Mobile quick navigation"
           className="mbmc-bottom-nav mbmc-no-print"
+          style={{ gridTemplateColumns: `repeat(${bottomNavItems.length + 1}, 1fr)` }}
         >
-          <NavLink
-            to="/mbmc"
-            end
-            className={({ isActive }) => `mbmc-bottom-tab ${isActive ? 'active' : ''}`}
-          >
-            <LayoutDashboard size={20} />
-            <span>Overview</span>
-          </NavLink>
-          <NavLink
-            to="/mbmc/assignments"
-            className={({ isActive }) => `mbmc-bottom-tab ${isActive ? 'active' : ''}`}
-          >
-            <ClipboardList size={20} />
-            <span>ASHA Work</span>
-          </NavLink>
-          <NavLink
-            to="/mbmc/households"
-            className={({ isActive }) => `mbmc-bottom-tab ${isActive ? 'active' : ''}`}
-          >
-            <Home size={20} />
-            <span>Families</span>
-          </NavLink>
-          <NavLink
-            to="/mbmc/reports"
-            className={({ isActive }) => `mbmc-bottom-tab ${isActive ? 'active' : ''}`}
-          >
-            <BarChart3 size={20} />
-            <span>Reports</span>
-          </NavLink>
+          {bottomNavItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) => `mbmc-bottom-tab ${isActive ? 'active' : ''}`}
+              >
+                <Icon size={20} />
+                <span>{item.label}</span>
+              </NavLink>
+            );
+          })}
           <button
             type="button"
             onClick={() => setMenuOpen(true)}
@@ -555,6 +721,27 @@ export default function MbmcShell() {
         .mbmc-cards-mobile { display: none; }
         .mbmc-header-search { width: 220px; }
         .mbmc-bottom-nav { display: none; }
+        .mbmc-alerts-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 60;
+          background: transparent;
+        }
+        .mbmc-alerts-panel {
+          position: absolute;
+          right: 0;
+          top: calc(100% + 8px);
+          width: 320px;
+          max-height: 70vh;
+          overflow-y: auto;
+          background-color: #FFFFFF;
+          border: 1px solid #E2E8F0;
+          border-radius: 12px;
+          box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+          padding: 12px;
+          z-index: 70;
+          box-sizing: border-box;
+        }
 
         @media (max-width: 960px) {
           .mbmc-mobile-only { display: inline-flex; }
@@ -582,7 +769,6 @@ export default function MbmcShell() {
           }
           .mbmc-bottom-nav {
             display: grid;
-            grid-template-columns: repeat(5, 1fr);
             position: fixed;
             bottom: 0;
             left: 0;
@@ -614,6 +800,21 @@ export default function MbmcShell() {
             color: #0F766E;
             background-color: #F0FDFA;
             font-weight: 700;
+          }
+        }
+        @media (max-width: 640px) {
+          .mbmc-alerts-backdrop {
+            background: rgba(15, 23, 42, 0.28);
+          }
+          .mbmc-alerts-panel {
+            position: fixed;
+            left: 12px;
+            right: 12px;
+            top: 68px;
+            width: auto;
+            max-height: 72vh;
+            overflow-y: auto;
+            z-index: 70;
           }
         }
         @media (max-width: 768px) {

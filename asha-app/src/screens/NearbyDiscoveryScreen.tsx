@@ -201,6 +201,16 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
     [nearbyFamilies]
   );
 
+  const uniqueClusters = useMemo(
+    () => (drillArea ? Array.from(new Set(nearbyFamilies.map((f) => f.clusterName))) : []),
+    [nearbyFamilies, drillArea]
+  );
+
+  const uniqueBuildings = useMemo(
+    () => (drillArea && drillCluster ? Array.from(new Set(nearbyFamilies.map((f) => f.buildingLabel))) : []),
+    [nearbyFamilies, drillArea, drillCluster]
+  );
+
   const badgeStyle = (level: string) => {
     if (level === 'Urgent') return { bg: color.redSoft, text: color.redText, label: tr('Urgent', 'तातडीचे') };
     if (level === 'Due') return { bg: color.amberSoft, text: color.amberText, label: tr('Due', 'देय') };
@@ -258,19 +268,40 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
             ))}
           </View>
         ) : drillArea ? (
-          <TouchableOpacity
-            onPress={() => {
-              if (drillBuilding) setDrillBuilding(null);
-              else if (drillCluster) setDrillCluster(null);
-              else setDrillArea(null);
-            }}
-            style={styles.crumbBar}
-          >
-            <ArrowLeft size={14} color={color.accent} />
-            <Text style={styles.crumbText}>
-              {[drillArea, drillCluster, drillBuilding].filter(Boolean).join(' › ')}
-            </Text>
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity
+              onPress={() => {
+                if (drillBuilding) setDrillBuilding(null);
+                else if (drillCluster) setDrillCluster(null);
+                else setDrillArea(null);
+              }}
+              style={styles.crumbBar}
+            >
+              <ArrowLeft size={14} color={color.accent} />
+              <Text style={styles.crumbText}>
+                {[drillArea, drillCluster, drillBuilding].filter(Boolean).join(' › ')}
+              </Text>
+            </TouchableOpacity>
+            {!drillCluster && uniqueClusters.length > 0 ? (
+              <View style={styles.areaChips}>
+                {uniqueClusters.map((c) => (
+                  <TouchableOpacity key={c} onPress={() => setDrillCluster(c)} style={styles.areaChip}>
+                    <Layers size={13} color={color.accent} />
+                    <Text style={styles.areaChipText}>{c}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : drillCluster && !drillBuilding && uniqueBuildings.length > 0 ? (
+              <View style={styles.areaChips}>
+                {uniqueBuildings.map((b) => (
+                  <TouchableOpacity key={b} onPress={() => setDrillBuilding(b)} style={styles.areaChip}>
+                    <Building2 size={13} color={color.accent} />
+                    <Text style={styles.areaChipText}>{b}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+          </>
         ) : null}
 
         <Text style={styles.ruleHint}>

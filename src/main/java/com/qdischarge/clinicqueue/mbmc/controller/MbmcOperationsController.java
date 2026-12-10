@@ -140,35 +140,54 @@ public class MbmcOperationsController {
             dailyTrend.add(Map.of("date", ds, "completed", comp, "followUpOrLocked", fu));
         }
 
-        // Actionable alerts summary (plain officer wording)
+        // Actionable alerts summary (strictly scoped to signed-in officer's permissions)
         List<Map<String, Object>> actionQueue = new ArrayList<>();
         int hrpCount = ((Number) kpis.get("highRiskPregnancies")).intValue();
-        if (hrpCount > 0) {
-            actionQueue.add(Map.of("category", "MATERNAL_HRP", "severity", "HIGH",
+        if ((p.can(MbmcPermission.PROGRAMME_MCH_VIEW) || p.can(MbmcPermission.BENEFICIARY_VIEW)) && hrpCount > 0) {
+            actionQueue.add(Map.of(
+                    "category", "MATERNAL_HRP",
+                    "severity", "HIGH",
                     "title", hrpCount + " High-Risk Pregnancy cases tracked",
-                    "actionRoute", "/mbmc/programmes/mch"));
+                    "actionRoute", p.can(MbmcPermission.PROGRAMME_MCH_VIEW) ? "/mbmc/programmes/mch" : "/mbmc/beneficiaries"));
         }
         int dueHomes = ((Number) kpis.get("householdsDue")).intValue();
-        if (dueHomes > 0) {
-            actionQueue.add(Map.of("category", "OVERDUE_ASSIGNMENT", "severity", "MEDIUM",
+        if (p.can(MbmcPermission.HOUSEHOLD_VIEW) && dueHomes > 0) {
+            actionQueue.add(Map.of(
+                    "category", "OVERDUE_ASSIGNMENT",
+                    "severity", "MEDIUM",
                     "title", dueHomes + " households due for routine visit",
                     "actionRoute", "/mbmc/households"));
         }
         int pendingRev = ((Number) kpis.get("pendingReviews")).intValue();
         int openTasks = ((Number) kpis.get("openAssignments")).intValue();
-        if (pendingRev > 0 || openTasks > 0) {
-            actionQueue.add(Map.of("category", "VERIFICATION", "severity", "MEDIUM",
+        if (p.can(MbmcPermission.ASSIGNMENT_VERIFY) && (pendingRev > 0 || openTasks > 0)) {
+            actionQueue.add(Map.of(
+                    "category", "VERIFICATION",
+                    "severity", "MEDIUM",
                     "title", (pendingRev + openTasks) + " field work items ready to review or confirm",
                     "actionRoute", "/mbmc/assignments"));
         }
-        int lowStock = queryInt(
-                "SELECT COUNT(*) FROM clinicqueue.mbmc_inventory_batches b " +
-                "JOIN clinicqueue.mbmc_inventory_items i ON i.id = b.item_id " +
-                "WHERE b.quantity_on_hand <= i.reorder_threshold" + (scopedFac != null ? " AND b.facility_id = :fid" : ""), fp);
-        if (lowStock > 0) {
-            actionQueue.add(Map.of("category", "INVENTORY_LOW_STOCK", "severity", "MEDIUM",
-                    "title", lowStock + " supply items running low in stock",
-                    "actionRoute", "/mbmc/inventory"));
+        int pendingClaims = ((Number) kpis.get("pendingIncentiveClaims")).intValue();
+        if (p.can(MbmcPermission.INCENTIVE_VIEW) && pendingClaims > 0) {
+            actionQueue.add(Map.of(
+                    "category", "INCENTIVE_APPROVE",
+                    "severity", "MEDIUM",
+                    "title", pendingClaims + " incentive claims awaiting approval",
+                    "actionRoute", "/mbmc/incentives"));
+        }
+        if (p.can(MbmcPermission.INVENTORY_VIEW)) {
+            int lowStock = queryInt(
+                    "SELECT COUNT(*) FROM clinicqueue.mbmc_inventory_batches b " +
+                    "JOIN clinicqueue.mbmc_inventory_items i ON i.id = b.item_id " +
+                    "WHERE (b.quantity_on_hand <= i.reorder_threshold OR (b.expiry_date IS NOT NULL AND b.expiry_date < CURRENT_DATE))" +
+                    (scopedFac != null ? " AND b.facility_id = :fid" : ""), fp);
+            if (lowStock > 0) {
+                actionQueue.add(Map.of(
+                        "category", "INVENTORY_LOW_STOCK",
+                        "severity", "MEDIUM",
+                        "title", lowStock + " supply items running low or expired",
+                        "actionRoute", "/mbmc/inventory"));
+            }
         }
 
         return ResponseEntity.ok(Map.of(
@@ -384,13 +403,18 @@ public class MbmcOperationsController {
                 new MapSqlParameterSource("id", id));
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Assignment not found");
         Map<String, Object> a = rows.get(0);
-        if (!"DRAFT".equals(a.get("status"))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only DRAFT assignments can be published");
+        Integer facId = a.get("facility_id") instanceof Number n ? n.intValue() : null;
+        if (facId != null) {
+            accessService.resolveFacilityScope(p, facId);
+        }
+        String prevStatus = String.valueOf(a.get("status"));
+        if (!"DRAFT".equals(prevStatus) && !"RETURNED".equals(prevStatus)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only DRAFT or RETURNED assignments can be published");
         }
         jdbc.update("UPDATE clinicqueue.mbmc_assignments SET status = 'ASSIGNED', updated_at = NOW() WHERE id = :id",
                 new MapSqlParameterSource("id", id));
-        jdbc.update("INSERT INTO clinicqueue.mbmc_assignment_history (assignment_id, from_status, to_status, actor, reason) VALUES (:id, 'DRAFT', 'ASSIGNED', :actor, 'Published to mobile sync')",
-                new MapSqlParameterSource("id", id).addValue("actor", p.actorId()));
+        jdbc.update("INSERT INTO clinicqueue.mbmc_assignment_history (assignment_id, from_status, to_status, actor, reason) VALUES (:id, :prev, 'ASSIGNED', :actor, 'Published to mobile sync')",
+                new MapSqlParameterSource("id", id).addValue("prev", prevStatus).addValue("actor", p.actorId()));
         Integer linkedId = syncAssignmentToMobileFollowUp(
                 id,
                 String.valueOf(a.get("assignment_code")),
@@ -400,10 +424,10 @@ public class MbmcOperationsController {
                 String.valueOf(a.get("task_type")),
                 String.valueOf(a.get("title")),
                 str(a.get("instructions")),
-                ((java.sql.Date) a.get("due_at")).toLocalDate());
+                toLocalDate(a.get("due_at"), LocalDate.now().plusDays(3)));
         auditService.record(p.actorId(), p.mbmcRole().name(), "ASSIGNMENT_PUBLISHED", "ASSIGNMENT",
-                String.valueOf(id), "DRAFT", "ASSIGNED", null, "WEB_ADMIN");
-        return ResponseEntity.ok(Map.of("success", true, "linkedFollowUpTaskId", linkedId != null ? linkedId : 0));
+                String.valueOf(id), prevStatus, "ASSIGNED", null, "WEB_ADMIN");
+        return ResponseEntity.ok(Map.of("success", true, "status", "ASSIGNED", "linkedFollowUpTaskId", linkedId != null ? linkedId : 0));
     }
 
     @PostMapping("/assignments/{id}/cancel")
@@ -414,9 +438,13 @@ public class MbmcOperationsController {
         String reason = str(body != null ? body.get("reason") : null);
         if (reason == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cancellation reason is mandatory");
 
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT status, linked_follow_up_task_id FROM clinicqueue.mbmc_assignments WHERE id = :id",
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT status, facility_id, linked_follow_up_task_id FROM clinicqueue.mbmc_assignments WHERE id = :id",
                 new MapSqlParameterSource("id", id));
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Assignment not found");
+        Integer facId = rows.get(0).get("facility_id") instanceof Number n ? n.intValue() : null;
+        if (facId != null) {
+            accessService.resolveFacilityScope(p, facId);
+        }
         String prev = String.valueOf(rows.get(0).get("status"));
         if ("CANCELLED".equals(prev) || "VERIFIED".equals(prev)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot cancel assignment in status " + prev);
@@ -428,8 +456,11 @@ public class MbmcOperationsController {
 
         Object linked = rows.get(0).get("linked_follow_up_task_id");
         if (linked instanceof Number n) {
-            jdbc.update("UPDATE clinicqueue.follow_up_tasks SET status = 'CANCELLED' WHERE id = :tid",
-                    new MapSqlParameterSource("tid", n.intValue()));
+            jdbc.update("UPDATE clinicqueue.follow_up_tasks SET status = 'CANCELLED' WHERE id = :tid OR offline_id = :oid",
+                    new MapSqlParameterSource("tid", n.intValue()).addValue("oid", "mbmc-assign-" + id));
+        } else {
+            jdbc.update("UPDATE clinicqueue.follow_up_tasks SET status = 'CANCELLED' WHERE offline_id = :oid",
+                    new MapSqlParameterSource("oid", "mbmc-assign-" + id));
         }
         auditService.record(p.actorId(), p.mbmcRole().name(), "ASSIGNMENT_CANCELLED", "ASSIGNMENT",
                 String.valueOf(id), prev, "CANCELLED", reason, "WEB_ADMIN");
@@ -454,20 +485,37 @@ public class MbmcOperationsController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Target worker not found or inactive");
         }
         String normWorker = String.valueOf(w.get(0).get("phone"));
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT assigned_to_phone, status, linked_follow_up_task_id FROM clinicqueue.mbmc_assignments WHERE id = :id",
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM clinicqueue.mbmc_assignments WHERE id = :id",
                 new MapSqlParameterSource("id", id));
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Assignment not found");
+        Map<String, Object> a = rows.get(0);
+        Integer facId = a.get("facility_id") instanceof Number n ? n.intValue() : null;
+        if (facId != null) {
+            accessService.resolveFacilityScope(p, facId);
+        }
 
         jdbc.update("UPDATE clinicqueue.mbmc_assignments SET assigned_to_phone = :w, updated_at = NOW() WHERE id = :id",
                 new MapSqlParameterSource("w", normWorker).addValue("id", id));
         jdbc.update("INSERT INTO clinicqueue.mbmc_assignment_history (assignment_id, from_status, to_status, actor, reason) VALUES (:id, :st, :st, :actor, :r)",
-                new MapSqlParameterSource("id", id).addValue("st", rows.get(0).get("status")).addValue("actor", p.actorId()).addValue("r", "Reassigned to " + normWorker + ": " + reason));
-        if (rows.get(0).get("linked_follow_up_task_id") instanceof Number n) {
-            jdbc.update("UPDATE clinicqueue.follow_up_tasks SET asha_worker_phone = :w WHERE id = :tid",
+                new MapSqlParameterSource("id", id).addValue("st", a.get("status")).addValue("actor", p.actorId()).addValue("r", "Reassigned to " + normWorker + ": " + reason));
+        String curStatus = String.valueOf(a.get("status"));
+        if (a.get("linked_follow_up_task_id") instanceof Number n) {
+            jdbc.update("UPDATE clinicqueue.follow_up_tasks SET asha_worker_phone = :w, created_at = NOW() WHERE id = :tid",
                     new MapSqlParameterSource("w", normWorker).addValue("tid", n.intValue()));
+        } else if (!"DRAFT".equals(curStatus) && !"CANCELLED".equals(curStatus) && !"VERIFIED".equals(curStatus)) {
+            syncAssignmentToMobileFollowUp(
+                    id,
+                    String.valueOf(a.get("assignment_code")),
+                    a.get("family_unit_id") instanceof Number fn ? fn.intValue() : null,
+                    a.get("family_member_id") instanceof Number mn ? mn.intValue() : null,
+                    normWorker,
+                    String.valueOf(a.get("task_type")),
+                    String.valueOf(a.get("title")),
+                    str(a.get("instructions")),
+                    toLocalDate(a.get("due_at"), LocalDate.now().plusDays(3)));
         }
         auditService.record(p.actorId(), p.mbmcRole().name(), "ASSIGNMENT_REASSIGNED", "ASSIGNMENT",
-                String.valueOf(id), String.valueOf(rows.get(0).get("assigned_to_phone")), normWorker, reason, "WEB_ADMIN");
+                String.valueOf(id), String.valueOf(a.get("assigned_to_phone")), normWorker, reason, "WEB_ADMIN");
         return ResponseEntity.ok(Map.of("success", true));
     }
 
@@ -478,18 +526,52 @@ public class MbmcOperationsController {
         init();
         MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.ASSIGNMENT_VERIFY);
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, status, facility_id FROM clinicqueue.mbmc_assignments WHERE id = :id",
+                "SELECT * FROM clinicqueue.mbmc_assignments WHERE id = :id",
                 new MapSqlParameterSource("id", id));
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Assignment not found");
 
         Map<String, Object> a = rows.get(0);
         Integer facId = a.get("facility_id") instanceof Number n ? n.intValue() : null;
-        accessService.resolveFacilityScope(p, facId);
+        if (facId != null) {
+            accessService.resolveFacilityScope(p, facId);
+        }
 
         String prev = String.valueOf(a.get("status"));
         if ("CANCELLED".equals(prev) || "DRAFT".equals(prev)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot confirm assignment in status " + prev);
         }
+        String decision = Optional.ofNullable(str(body != null ? body.get("decision") : null))
+                .map(String::toUpperCase).orElse("VERIFIED");
+        if (!Set.of("VERIFIED", "RETURNED").contains(decision)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "decision must be VERIFIED or RETURNED");
+        }
+        if ("RETURNED".equals(decision)) {
+            String reason = Optional.ofNullable(str(body != null ? body.get("reason") : null))
+                    .orElse("Sent back to ASHA worker for follow-up");
+            jdbc.update("UPDATE clinicqueue.mbmc_assignments SET status = 'RETURNED', updated_at = NOW() WHERE id = :id",
+                    new MapSqlParameterSource("id", id));
+            jdbc.update("INSERT INTO clinicqueue.mbmc_assignment_history (assignment_id, from_status, to_status, actor, reason) " +
+                    "VALUES (:id, :prev, 'RETURNED', :actor, :reason)",
+                    new MapSqlParameterSource("id", id).addValue("prev", prev).addValue("actor", p.actorId()).addValue("reason", reason));
+            Integer linkedId = syncAssignmentToMobileFollowUp(
+                    id,
+                    String.valueOf(a.get("assignment_code")),
+                    a.get("family_unit_id") instanceof Number fn ? fn.intValue() : null,
+                    a.get("family_member_id") instanceof Number mn ? mn.intValue() : null,
+                    String.valueOf(a.get("assigned_to_phone")),
+                    String.valueOf(a.get("task_type")),
+                    String.valueOf(a.get("title")),
+                    str(a.get("instructions")),
+                    toLocalDate(a.get("due_at"), LocalDate.now().plusDays(3)));
+            auditService.record(p.actorId(), p.mbmcRole().name(), "ASSIGNMENT_RETURNED", "ASSIGNMENT",
+                    String.valueOf(id), prev, "RETURNED", reason, "WEB_ADMIN");
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "id", id,
+                    "status", "RETURNED",
+                    "linkedFollowUpTaskId", linkedId != null ? linkedId : 0));
+        }
+
         if ("VERIFIED".equals(prev)) {
             return ResponseEntity.ok(Map.of("success", true, "id", id, "status", "VERIFIED"));
         }
@@ -504,6 +586,70 @@ public class MbmcOperationsController {
         auditService.record(p.actorId(), p.mbmcRole().name(), "ASSIGNMENT_VERIFIED", "ASSIGNMENT",
                 String.valueOf(id), prev, "VERIFIED", reason, "WEB_ADMIN");
         return ResponseEntity.ok(Map.of("success", true, "id", id, "status", "VERIFIED"));
+    }
+
+    @PostMapping("/assignments/{id}/reopen")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> reopenAssignment(@PathVariable int id,
+                                                                @RequestBody(required = false) Map<String, Object> body) {
+        init();
+        MbmcAccessService.MbmcPrincipal p = accessService.requirePrincipal();
+        if (!p.can(MbmcPermission.ASSIGNMENT_VERIFY) && !p.can(MbmcPermission.ASSIGNMENT_CREATE)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Missing assignment reopen permission");
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT * FROM clinicqueue.mbmc_assignments WHERE id = :id",
+                new MapSqlParameterSource("id", id));
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Assignment not found");
+
+        Map<String, Object> a = rows.get(0);
+        Integer facId = a.get("facility_id") instanceof Number n ? n.intValue() : null;
+        if (facId != null) {
+            accessService.resolveFacilityScope(p, facId);
+        }
+        String prev = String.valueOf(a.get("status"));
+        if ("CANCELLED".equals(prev) || "DRAFT".equals(prev)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot reopen assignment in status " + prev);
+        }
+        String targetStatus = Optional.ofNullable(str(body != null ? body.get("status") : null))
+                .map(String::toUpperCase).orElse("RETURNED");
+        if (!Set.of("RETURNED", "ASSIGNED").contains(targetStatus)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reopen target status must be RETURNED or ASSIGNED");
+        }
+        String reason = Optional.ofNullable(str(body != null ? body.get("reason") : null))
+                .orElse("Reopened for ASHA follow-up");
+        LocalDate nextDue = body != null && str(body.get("dueAt")) != null
+                ? LocalDate.parse(str(body.get("dueAt")))
+                : toLocalDate(a.get("due_at"), LocalDate.now().plusDays(3));
+        String nextInstructions = body != null && str(body.get("instructions")) != null
+                ? str(body.get("instructions"))
+                : str(a.get("instructions"));
+
+        jdbc.update(
+                "UPDATE clinicqueue.mbmc_assignments SET status = :st, due_at = :due, instructions = :inst, updated_at = NOW() WHERE id = :id",
+                new MapSqlParameterSource("st", targetStatus).addValue("due", nextDue).addValue("inst", nextInstructions).addValue("id", id));
+        jdbc.update(
+                "INSERT INTO clinicqueue.mbmc_assignment_history (assignment_id, from_status, to_status, actor, reason) " +
+                "VALUES (:id, :prev, :st, :actor, :reason)",
+                new MapSqlParameterSource("id", id).addValue("prev", prev).addValue("st", targetStatus)
+                        .addValue("actor", p.actorId()).addValue("reason", reason));
+        Integer linkedId = syncAssignmentToMobileFollowUp(
+                id,
+                String.valueOf(a.get("assignment_code")),
+                a.get("family_unit_id") instanceof Number fn ? fn.intValue() : null,
+                a.get("family_member_id") instanceof Number mn ? mn.intValue() : null,
+                String.valueOf(a.get("assigned_to_phone")),
+                String.valueOf(a.get("task_type")),
+                String.valueOf(a.get("title")),
+                nextInstructions,
+                nextDue);
+        auditService.record(p.actorId(), p.mbmcRole().name(), "ASSIGNMENT_REOPENED", "ASSIGNMENT",
+                String.valueOf(id), prev, targetStatus, reason, "WEB_ADMIN");
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "id", id,
+                "status", targetStatus,
+                "linkedFollowUpTaskId", linkedId != null ? linkedId : 0));
     }
 
     @PostMapping("/assignments/confirm-all")
@@ -592,35 +738,85 @@ public class MbmcOperationsController {
     private Integer syncAssignmentToMobileFollowUp(int assignId, String code, Integer famId, Integer memId,
                                                    String workerPhone, String taskType, String title,
                                                    String instructions, LocalDate dueDate) {
+        String normPhone = PhoneNormalizer.normalize(workerPhone);
         if (famId == null) {
-            // Find any active family of this ASHA so follow_up_tasks NOT NULL family_unit_id constraint is satisfied cleanly
+            // Prefer an active family of this ASHA when available so mobile task links directly to a household
             List<Integer> fams = jdbc.queryForList(
                     "SELECT id FROM clinicqueue.family_units WHERE " + d10("asha_worker_phone") + " = :w10 " +
                     "AND (is_deleted IS NULL OR is_deleted = FALSE) ORDER BY id LIMIT 1",
                     new MapSqlParameterSource("w10", ChoReferralService.lastTenDigits(workerPhone)), Integer.class);
             if (!fams.isEmpty()) famId = fams.get(0);
         }
-        if (famId == null) return null;
 
         String oid = "mbmc-assign-" + assignId;
-        List<Integer> ids = jdbc.query(
-                "INSERT INTO clinicqueue.follow_up_tasks (family_unit_id, family_member_id, asha_worker_phone, task_type, title, description, due_date, status, offline_id) " +
-                "VALUES (:fid, :mid, :w, :tt, :title, :desc, :due, 'PENDING', :oid) " +
-                "ON CONFLICT (offline_id) DO UPDATE SET due_date = EXCLUDED.due_date, title = EXCLUDED.title RETURNING id",
-                new MapSqlParameterSource("fid", famId).addValue("mid", memId)
-                        .addValue("w", PhoneNormalizer.normalize(workerPhone))
-                        .addValue("tt", taskType.length() > 50 ? taskType.substring(0, 50) : taskType)
-                        .addValue("title", ("[" + code + "] " + title).substring(0, Math.min(200, code.length() + 3 + title.length())))
-                        .addValue("desc", instructions)
-                        .addValue("due", dueDate)
-                        .addValue("oid", oid),
-                (rs, rn) -> rs.getInt(1));
+        String safeCode = code != null ? code : ("MBMC-" + assignId);
+        String safeTitle = title != null ? title : "MBMC Field Task";
+        String fullTitle = "[" + safeCode + "] " + safeTitle;
+        if (fullTitle.length() > 200) fullTitle = fullTitle.substring(0, 200);
+        String safeTaskType = taskType != null && taskType.length() > 50 ? taskType.substring(0, 50)
+                : (taskType != null ? taskType : "GENERAL_VISIT");
+        LocalDate safeDue = dueDate != null ? dueDate : LocalDate.now().plusDays(3);
+
+        String upsertSql =
+                "INSERT INTO clinicqueue.follow_up_tasks " +
+                "(family_unit_id, family_member_id, asha_worker_phone, task_type, title, description, due_date, status, offline_id, created_at) " +
+                "VALUES (:fid, :mid, :w, :tt, :title, :desc, :due, 'PENDING', :oid, NOW()) " +
+                "ON CONFLICT (offline_id) DO UPDATE SET " +
+                "family_unit_id = COALESCE(EXCLUDED.family_unit_id, clinicqueue.follow_up_tasks.family_unit_id), " +
+                "family_member_id = COALESCE(EXCLUDED.family_member_id, clinicqueue.follow_up_tasks.family_member_id), " +
+                "title = EXCLUDED.title, " +
+                "description = EXCLUDED.description, " +
+                "due_date = EXCLUDED.due_date, " +
+                "status = 'PENDING', " +
+                "completed_at = NULL, " +
+                "cho_approved_at = NULL, " +
+                "asha_worker_phone = EXCLUDED.asha_worker_phone, " +
+                "task_type = EXCLUDED.task_type, " +
+                "created_at = NOW() " +
+                "RETURNING id";
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("fid", famId)
+                .addValue("mid", memId)
+                .addValue("w", normPhone)
+                .addValue("tt", safeTaskType)
+                .addValue("title", fullTitle)
+                .addValue("desc", instructions)
+                .addValue("due", safeDue)
+                .addValue("oid", oid);
+
+        List<Integer> ids;
+        try {
+            ids = jdbc.query(upsertSql, params, (rs, rn) -> rs.getInt(1));
+        } catch (Exception ex) {
+            if (famId == null) {
+                try {
+                    jdbc.getJdbcTemplate().execute("ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_unit_id DROP NOT NULL");
+                    ids = jdbc.query(upsertSql, params, (rs, rn) -> rs.getInt(1));
+                } catch (Exception retryEx) {
+                    return null;
+                }
+            } else {
+                throw ex;
+            }
+        }
         Integer ftId = ids.isEmpty() ? null : ids.get(0);
         if (ftId != null) {
             jdbc.update("UPDATE clinicqueue.mbmc_assignments SET linked_follow_up_task_id = :ft WHERE id = :id",
                     new MapSqlParameterSource("ft", ftId).addValue("id", assignId));
         }
         return ftId;
+    }
+
+    private static LocalDate toLocalDate(Object o, LocalDate fallback) {
+        if (o instanceof LocalDate ld) return ld;
+        if (o instanceof java.sql.Date d) return d.toLocalDate();
+        if (o instanceof java.sql.Timestamp ts) return ts.toLocalDateTime().toLocalDate();
+        if (o != null) {
+            try {
+                return LocalDate.parse(o.toString().trim().substring(0, 10));
+            } catch (Exception ignored) {}
+        }
+        return fallback;
     }
 
     // -------------------------------------------------------------------------

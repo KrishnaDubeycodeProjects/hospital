@@ -53,8 +53,11 @@ public class MbmcAuthController {
 
         // 1. Check MBMC staff users table
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, username, full_name, employee_code, password_hash, role, facility_id, org_unit_id, is_active " +
-                "FROM clinicqueue.mbmc_staff_users WHERE LOWER(username) = LOWER(:u) LIMIT 1",
+                "SELECT u.id, u.username, u.full_name, u.employee_code, u.password_hash, u.role, u.facility_id, u.org_unit_id, u.is_active, " +
+                "f.name AS facility_name " +
+                "FROM clinicqueue.mbmc_staff_users u " +
+                "LEFT JOIN clinicqueue.mbmc_facilities f ON f.id = u.facility_id " +
+                "WHERE LOWER(u.username) = LOWER(:u) LIMIT 1",
                 new MapSqlParameterSource("u", username));
 
         if (!rows.isEmpty()) {
@@ -98,6 +101,7 @@ public class MbmcAuthController {
             userDto.put("mbmcRole", mbmcRole.name());
             userDto.put("roleLabel", mbmcRole.getDisplayName());
             userDto.put("facilityId", facId);
+            userDto.put("facilityName", u.get("facility_name"));
             userDto.put("orgUnitId", orgId);
             userDto.put("departmentWide", mbmcRole.isDepartmentWideByDefault() && facId == null);
             userDto.put("permissions", mbmcRole.getPermissions().stream().map(Enum::name).sorted().toList());
@@ -114,6 +118,7 @@ public class MbmcAuthController {
             userDto.put("fullName", "MBMC Department Administrator");
             userDto.put("mbmcRole", MbmcRole.DEPT_ADMIN.name());
             userDto.put("roleLabel", MbmcRole.DEPT_ADMIN.getDisplayName());
+            userDto.put("facilityName", null);
             userDto.put("departmentWide", true);
             userDto.put("permissions", MbmcRole.DEPT_ADMIN.getPermissions().stream().map(Enum::name).sorted().toList());
             return ResponseEntity.ok(Map.of("success", true, "token", token, "user", userDto));
@@ -132,16 +137,33 @@ public class MbmcAuthController {
 
         String fullName = p.actorId();
         Integer staffId = null;
+        String facilityName = null;
         if (JwtService.MBMC_STAFF_ROLE.equals(p.rawJwtRole())) {
             List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT id, full_name FROM clinicqueue.mbmc_staff_users WHERE LOWER(username) = LOWER(:u) LIMIT 1",
+                    "SELECT u.id, u.full_name, f.name AS facility_name " +
+                    "FROM clinicqueue.mbmc_staff_users u " +
+                    "LEFT JOIN clinicqueue.mbmc_facilities f ON f.id = u.facility_id " +
+                    "WHERE LOWER(u.username) = LOWER(:u) LIMIT 1",
                     new MapSqlParameterSource("u", p.actorId()));
             if (!rows.isEmpty()) {
                 staffId = ((Number) rows.get(0).get("id")).intValue();
                 fullName = String.valueOf(rows.get(0).get("full_name"));
+                if (rows.get(0).get("facility_name") != null) {
+                    facilityName = String.valueOf(rows.get(0).get("facility_name"));
+                }
             }
         } else if (JwtService.ADMIN_ROLE.equals(p.rawJwtRole())) {
             fullName = "MBMC Department Administrator";
+        }
+        if (facilityName == null && p.facilityId() != null) {
+            try {
+                List<Map<String, Object>> facs = jdbc.queryForList(
+                        "SELECT name FROM clinicqueue.mbmc_facilities WHERE id = :fid LIMIT 1",
+                        new MapSqlParameterSource("fid", p.facilityId()));
+                if (!facs.isEmpty() && facs.get(0).get("name") != null) {
+                    facilityName = String.valueOf(facs.get(0).get("name"));
+                }
+            } catch (Exception ignored) {}
         }
 
         Map<String, Object> userDto = new LinkedHashMap<>();
@@ -151,6 +173,7 @@ public class MbmcAuthController {
         userDto.put("mbmcRole", p.mbmcRole().name());
         userDto.put("roleLabel", p.mbmcRole().getDisplayName());
         userDto.put("facilityId", p.facilityId());
+        userDto.put("facilityName", facilityName);
         userDto.put("orgUnitId", p.orgUnitId());
         userDto.put("sectorPhone", p.sectorPhone());
         userDto.put("departmentWide", p.departmentWide());

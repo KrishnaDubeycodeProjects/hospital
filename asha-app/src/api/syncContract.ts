@@ -484,14 +484,14 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
       }
       case 'COMPLETE_FOLLOWUP': {
         const taskId = p.offlineId || p.taskId;
-        const task = taskById.get(taskId);
+        const task = (p.taskId ? taskById.get(p.taskId) : undefined) || taskById.get(taskId);
         const familyId = p.familyUnitId || task?.familyUnitId;
-        const rawSource = p.serverId ?? task?.sourceReferralId;
+        const rawSource = p.serverId ?? task?.serverId ?? task?.sourceReferralId;
         const sourceMatch = rawSource != null ? String(rawSource).match(/^(?:remote-)?(\d+)$/) : null;
         const serverId = sourceMatch ? Number(sourceMatch[1]) : undefined;
         body.followUps.push({
           ...base,
-          offlineId: String(taskId).slice(0, 50),
+          offlineId: String(task?.offlineId || taskId).slice(0, 50),
           ...(serverId != null ? { serverId } : {}),
           status: p.isCompleted ? 'COMPLETED' : 'PENDING',
           familyClientUuid: familyId || null,
@@ -500,8 +500,9 @@ export function buildUploadPayload(pending: OutboxItem[], ledger: LocalLedger): 
           memberClientUuid: p.familyMemberId || task?.familyMemberId || null,
           memberName: task?.name || null,
           taskType: p.taskType || task?.taskType || null,
-          title: p.title || task?.taskType || null,
-          dueDate: today(),
+          title: p.title || task?.title || task?.taskType || null,
+          ...(p.description || task?.description ? { description: p.description || task?.description } : {}),
+          dueDate: toIsoDate(p.dueDate || task?.dueDate) || today(),
         });
         uploadedIds.push(item.id);
         break;

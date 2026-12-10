@@ -23,7 +23,7 @@ function formatNow() {
 
 /**
  * Generates a structured, paginated A4 PDF report with municipal header,
- * summary cards, clean bordered table, and page numbers.
+ * summary cards, clean bordered table, optional cumulative totals foot row, and page numbers.
  */
 export function downloadFormattedMbmcPdf({
   title = 'Public Health Summary Report',
@@ -33,6 +33,8 @@ export function downloadFormattedMbmcPdf({
   summaryPairs = [],
   columns = [],
   rows = [],
+  totalsRow = null,
+  footerTotals = null,
   filename = 'mbmc_report.pdf',
 }) {
   const safeCols = (columns || []).map((c) =>
@@ -105,11 +107,41 @@ export function downloadFormattedMbmcPdf({
     safeCols.map((c) => (typeof c.pdfRender === 'function' ? safeCell(c.pdfRender(row)) : safeCell(row?.[c.key]))),
   );
 
+  let footRowCells = null;
+  if (totalsRow && body.length > 0 && safeCols.length > 0) {
+    if (Array.isArray(totalsRow)) {
+      footRowCells = safeCols.map((c, idx) => {
+        const raw = totalsRow[idx];
+        const text = idx === 0 && (raw == null || raw === '')
+          ? 'Cumulative Total'
+          : (raw == null || raw === '' ? '' : safeCell(raw));
+        return {
+          content: text,
+          styles: { halign: c.align === 'right' ? 'right' : 'left' },
+        };
+      });
+    } else if (typeof totalsRow === 'object') {
+      footRowCells = safeCols.map((c, idx) => {
+        const raw = totalsRow[c.key];
+        const text = idx === 0 && (raw == null || raw === '')
+          ? 'Cumulative Total'
+          : (raw == null || raw === '' ? '' : safeCell(raw));
+        return {
+          content: text,
+          styles: { halign: c.align === 'right' ? 'right' : 'left' },
+        };
+      });
+    }
+  }
+
+  let tableEndY = y + 20;
+
   if (body.length === 0) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(10.5);
     doc.setTextColor(100, 116, 139);
     doc.text('No records match the selected filters.', marginX, y + 16);
+    tableEndY = y + 32;
   } else {
     const columnStyles = {};
     safeCols.forEach((c, idx) => {
@@ -122,6 +154,8 @@ export function downloadFormattedMbmcPdf({
       startY: y,
       head,
       body,
+      foot: footRowCells ? [footRowCells] : undefined,
+      showFoot: 'lastPage',
       margin: { left: marginX, right: marginX, bottom: 42 },
       theme: 'grid',
       styles: {
@@ -139,30 +173,69 @@ export function downloadFormattedMbmcPdf({
         fontStyle: 'bold',
         fontSize: 8.5,
       },
+      footStyles: {
+        fillColor: [204, 251, 241], // #CCFBF1 light teal highlight
+        textColor: [15, 23, 42],
+        fontStyle: 'bold',
+        fontSize: 8.5,
+        lineColor: [153, 246, 228],
+        lineWidth: 0.7,
+      },
       alternateRowStyles: {
         fillColor: [248, 250, 252],
       },
       columnStyles,
-      didDrawPage: () => {
-        const pageNum = doc.getNumberOfPages();
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.setTextColor(100, 116, 139);
-        doc.text('Mira-Bhayandar Municipal Corporation · Health Administration Report', marginX, pageHeight - 18);
-        doc.text(`Page ${pageNum}`, pageWidth - marginX, pageHeight - 18, { align: 'right' });
-      },
+    });
+    tableEndY = (doc.lastAutoTable?.finalY || y) + 14;
+  }
+
+  // Compact Cumulative Totals summary block at the bottom when totals exist
+  const bottomTotals =
+    Array.isArray(footerTotals) && footerTotals.length > 0
+      ? footerTotals
+      : (footRowCells && Array.isArray(summaryPairs) && summaryPairs.length > 0 ? summaryPairs : []);
+
+  if (bottomTotals.length > 0) {
+    const items = bottomTotals.slice(0, 5);
+    const blockH = 50;
+    if (tableEndY + blockH > pageHeight - 36) {
+      doc.addPage();
+      tableEndY = 36;
+    }
+    const usableW = pageWidth - marginX * 2;
+    doc.setFillColor(240, 253, 250); // #F0FDFA
+    doc.setDrawColor(153, 246, 228); // #99F6E4
+    doc.roundedRect(marginX, tableEndY, usableW, blockH, 5, 5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(15, 118, 110);
+    doc.text('CUMULATIVE TOTALS', marginX + 10, tableEndY + 13);
+
+    const colW = (usableW - 20) / items.length;
+    items.forEach((pair, idx) => {
+      const ix = marginX + 10 + idx * colW;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7);
+      doc.setTextColor(71, 85, 105);
+      doc.text(safeCell(pair.label).toUpperCase(), ix, tableEndY + 26, { maxWidth: colW - 8 });
+
+      doc.setFontSize(10.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(safeCell(pair.value), ix, tableEndY + 41, { maxWidth: colW - 8 });
     });
   }
 
-  // Stamp total pages cleanly across all pages
+  // Stamp municipal footer and total pages cleanly across all pages
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
     doc.setFillColor(255, 255, 255);
-    doc.rect(pageWidth - 110, pageHeight - 30, 80, 18, 'F');
+    doc.rect(marginX, pageHeight - 30, pageWidth - marginX * 2, 18, 'F');
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
+    doc.text('Mira-Bhayandar Municipal Corporation · Health Administration Report', marginX, pageHeight - 18);
     doc.text(`Page ${p} of ${totalPages}`, pageWidth - marginX, pageHeight - 18, { align: 'right' });
   }
 

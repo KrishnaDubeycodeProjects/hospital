@@ -132,12 +132,13 @@ public class SyncService {
                     "  (table_name = 'family_members' AND column_name IN ('client_uuid', 'lmp_date', 'is_hrp', 'pregnancy_care', 'delivery_outcome', 'child_vaccinations_json')) OR " +
                     "  (table_name = 'asha_buildings' AND column_name IN ('client_uuid', 'latitude')) OR " +
                     "  (table_name = 'follow_up_tasks' AND column_name = 'family_member_id' AND is_nullable = 'YES') OR " +
+                    "  (table_name = 'follow_up_tasks' AND column_name = 'family_unit_id' AND is_nullable = 'YES') OR " +
                     "  (table_name = 'visit_logs' AND column_name = 'distance_meters') OR " +
                     "  (table_name = 'worker_attendance' AND column_name = 'attendance_date') OR " +
                     "  (table_name = 'worker_location_nonces' AND column_name = 'evidence_nonce')" +
                     ")",
                     Integer.class);
-            if (readyCount != null && readyCount >= 20) {
+            if (readyCount != null && readyCount >= 21) {
                 syncSchemaReady.set(true);
                 return;
             }
@@ -159,6 +160,7 @@ public class SyncService {
             "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS lmp_date DATE",
             "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS is_hrp BOOLEAN DEFAULT FALSE",
             "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS pregnancy_care JSONB DEFAULT '{}'::jsonb",
+            "ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_unit_id DROP NOT NULL",
             "ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_member_id DROP NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_fu_client_uuid ON clinicqueue.family_units (client_uuid) WHERE client_uuid IS NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_fm_client_uuid ON clinicqueue.family_members (client_uuid) WHERE client_uuid IS NOT NULL",
@@ -1318,8 +1320,11 @@ public class SyncService {
     private SyncRecordResult upsertFollowUp(Map<String, Object> rec, String ashaPhone, String rawPhone) {
         String outboxId = str(rec.get("outboxId"));
         String offlineId = truncate(firstNonNull(str(rec.get("offlineId")), str(rec.get("clientUuid"))), 50);
-        if (offlineId == null) return SyncRecordResult.rejected(outboxId, null, "FOLLOW_UP", "MISSING_ID", false);
         Integer serverId = strictInt(rec.get("serverId"));
+        if (offlineId == null && serverId == null) {
+            return SyncRecordResult.rejected(outboxId, null, "FOLLOW_UP", "MISSING_ID", false);
+        }
+        String resultClientUuid = offlineId != null ? offlineId : ("srv-" + serverId);
         String status = truncate(firstNonNull(str(rec.get("status")), "PENDING").toUpperCase(), 20);
         String note = str(rec.get("note"));
 
@@ -1331,28 +1336,65 @@ public class SyncService {
                 "WHERE (offline_id = :oid OR (CAST(:serverId AS int) IS NOT NULL AND id = CAST(:serverId AS int))) AND " + PHONE_MATCH + " RETURNING id",
                 scoped(ashaPhone, rawPhone).addValue("status", status).addValue("note", note).addValue("oid", offlineId).addValue("serverId", serverId));
         if (!updated.isEmpty()) {
-            if ("COMPLETED".equals(status)) {
-                try {
-                    jdbcTemplate.update(
-                            "UPDATE clinicqueue.mbmc_assignments SET status = 'PENDING_VERIFICATION', updated_at = NOW() " +
-                            "WHERE linked_follow_up_task_id = :tid AND status IN ('ASSIGNED', 'ACCEPTED', 'IN_PROGRESS', 'OVERDUE')",
-                            new MapSqlParameterSource("tid", updated.get(0)));
-                    jdbcTemplate.update(
-                            "INSERT INTO clinicqueue.mbmc_review_events (entity_type, entity_id, client_event_id, asha_worker_phone, local_event_time, server_received_time, review_status) " +
-                            "VALUES ('FOLLOW_UP', :eid, :oid, :asha, NOW(), NOW(), 'PENDING_VERIFICATION') " +
-                            "ON CONFLICT (entity_type, entity_id) DO NOTHING",
-                            new MapSqlParameterSource("eid", updated.get(0)).addValue("oid", offlineId).addValue("asha", ashaPhone));
-                } catch (Exception ignored) {
-                    // Safe no-op if MBMC tables are absent or mocked in unit tests.
+            syncFollowUpCompletionToMbmc(updated.get(0), offlineId, status, ashaPhone);
+            return SyncRecordResult.accepted(outboxId, resultClientUuid, "FOLLOW_UP", updated.get(0), null);
+        }
+
+        // 1b. Recover MHO-assigned task completion if offline_id matches mbmc-assign-<id> even if follow_up_tasks wasn't linked yet
+        Integer mbmcAssignId = parseMbmcAssignId(offlineId);
+        if (mbmcAssignId != null) {
+            try {
+                List<Map<String, Object>> assignRows = jdbcTemplate.queryForList(
+                        "SELECT id, family_unit_id, family_member_id, task_type, assignment_code, title, instructions, due_at, linked_follow_up_task_id " +
+                        "FROM clinicqueue.mbmc_assignments WHERE id = :aid AND " +
+                        "(assigned_to_phone = :ashaPhone OR assigned_to_phone = :rawPhone " +
+                        " OR (:w10 <> '' AND RIGHT(regexp_replace(COALESCE(assigned_to_phone, ''), '[^0-9]', '', 'g'), 10) = :w10)) LIMIT 1",
+                        scoped(ashaPhone, rawPhone).addValue("aid", mbmcAssignId));
+                if (!assignRows.isEmpty()) {
+                    Map<String, Object> a = assignRows.get(0);
+                    Integer linkedFtId = a.get("linked_follow_up_task_id") instanceof Number n ? n.intValue() : null;
+                    if (linkedFtId != null) {
+                        List<Integer> linkedUpd = ids(
+                                "UPDATE clinicqueue.follow_up_tasks SET status = :status, offline_id = COALESCE(offline_id, :oid), " +
+                                "completed_at = CASE WHEN :status = 'COMPLETED' THEN COALESCE(completed_at, NOW()) ELSE NULL END, " +
+                                "description = CASE WHEN CAST(:note AS text) IS NULL THEN description ELSE COALESCE(description || E'\\n', '') || CAST(:note AS text) END " +
+                                "WHERE id = :tid RETURNING id",
+                                new MapSqlParameterSource("tid", linkedFtId).addValue("status", status).addValue("oid", offlineId).addValue("note", note));
+                        if (!linkedUpd.isEmpty()) {
+                            syncFollowUpCompletionToMbmc(linkedUpd.get(0), offlineId, status, ashaPhone);
+                            return SyncRecordResult.accepted(outboxId, resultClientUuid, "FOLLOW_UP", linkedUpd.get(0), null);
+                        }
+                    }
+                    String aTitle = "[" + a.get("assignment_code") + "] " + a.get("title");
+                    if (aTitle.length() > 200) aTitle = aTitle.substring(0, 200);
+                    String aDesc = str(a.get("instructions"));
+                    if (note != null) aDesc = aDesc != null ? aDesc + "\n" + note : note;
+                    List<Integer> insertedAssignFt = ids(
+                            "INSERT INTO clinicqueue.follow_up_tasks (family_unit_id, family_member_id, asha_worker_phone, task_type, title, description, due_date, status, completed_at, offline_id, created_at) " +
+                            "VALUES (:fid, :mid, :ashaPhone, :tt, :title, :desc, :due, :status, CASE WHEN :status = 'COMPLETED' THEN NOW() ELSE NULL END, :oid, NOW()) " +
+                            "ON CONFLICT (offline_id) DO UPDATE SET status = EXCLUDED.status, completed_at = EXCLUDED.completed_at RETURNING id",
+                            new MapSqlParameterSource("fid", a.get("family_unit_id")).addValue("mid", a.get("family_member_id"))
+                                    .addValue("ashaPhone", ashaPhone).addValue("tt", a.get("task_type"))
+                                    .addValue("title", aTitle).addValue("desc", aDesc)
+                                    .addValue("due", a.get("due_at") != null ? a.get("due_at") : LocalDate.now())
+                                    .addValue("status", status).addValue("oid", offlineId));
+                    if (!insertedAssignFt.isEmpty()) {
+                        syncFollowUpCompletionToMbmc(insertedAssignFt.get(0), offlineId, status, ashaPhone);
+                        return SyncRecordResult.accepted(outboxId, resultClientUuid, "FOLLOW_UP", insertedAssignFt.get(0), null);
+                    }
                 }
+            } catch (Exception ignored) {
+                // Fall through to standard follow-up insert if MBMC tables are absent or mocked.
             }
-            return SyncRecordResult.accepted(outboxId, offlineId, "FOLLOW_UP", updated.get(0), null);
+        }
+        if (offlineId == null) {
+            return SyncRecordResult.rejected(outboxId, resultClientUuid, "FOLLOW_UP", "TASK_NOT_FOUND", false);
         }
 
         // 2. New task — must bind to a real family member of this ASHA.
         Integer famId = resolveFamilyIdWithServer(firstNonNull(str(rec.get("familyClientUuid")), str(rec.get("familyUnitId"))),
                 strictInt(rec.get("familyServerId")), strictInt(rec.get("familySequentialNumber")), ashaPhone, rawPhone);
-        if (famId == null) return SyncRecordResult.rejected(outboxId, offlineId, "FOLLOW_UP", "FAMILY_NOT_FOUND", true);
+        if (famId == null) return SyncRecordResult.rejected(outboxId, resultClientUuid, "FOLLOW_UP", "FAMILY_NOT_FOUND", true);
         Integer memId = resolveMemberId(firstNonNull(str(rec.get("memberClientUuid")), str(rec.get("familyMemberId"))),
                 famId, str(rec.get("memberName")), ashaPhone, rawPhone);
         if (memId == null) {
@@ -1377,9 +1419,38 @@ public class SyncService {
                         .addValue("dueDate", dueDate).addValue("status", status).addValue("oid", offlineId));
         if (inserted.isEmpty()) {
             // offline_id exists but belongs to another worker — never overwrite it.
-            return SyncRecordResult.rejected(outboxId, offlineId, "FOLLOW_UP", "OWNED_BY_OTHER_WORKER", false);
+            return SyncRecordResult.rejected(outboxId, resultClientUuid, "FOLLOW_UP", "OWNED_BY_OTHER_WORKER", false);
         }
-        return SyncRecordResult.accepted(outboxId, offlineId, "FOLLOW_UP", inserted.get(0), null);
+        return SyncRecordResult.accepted(outboxId, resultClientUuid, "FOLLOW_UP", inserted.get(0), null);
+    }
+
+    private void syncFollowUpCompletionToMbmc(Integer taskId, String offlineId, String status, String ashaPhone) {
+        if (!"COMPLETED".equals(status) || taskId == null) return;
+        Integer assignId = parseMbmcAssignId(offlineId);
+        try {
+            jdbcTemplate.update(
+                    "UPDATE clinicqueue.mbmc_assignments SET status = 'PENDING_VERIFICATION', " +
+                    "linked_follow_up_task_id = COALESCE(linked_follow_up_task_id, :tid), updated_at = NOW() " +
+                    "WHERE (linked_follow_up_task_id = :tid OR (CAST(:aid AS int) IS NOT NULL AND id = CAST(:aid AS int))) " +
+                    "AND status IN ('ASSIGNED', 'ACCEPTED', 'IN_PROGRESS', 'OVERDUE', 'RETURNED')",
+                    new MapSqlParameterSource("tid", taskId).addValue("aid", assignId));
+            jdbcTemplate.update(
+                    "INSERT INTO clinicqueue.mbmc_review_events (entity_type, entity_id, client_event_id, asha_worker_phone, local_event_time, server_received_time, review_status) " +
+                    "VALUES ('FOLLOW_UP', :eid, :oid, :asha, NOW(), NOW(), 'PENDING_VERIFICATION') " +
+                    "ON CONFLICT (entity_type, entity_id) DO UPDATE SET review_status = 'PENDING_VERIFICATION', server_received_time = NOW()",
+                    new MapSqlParameterSource("eid", taskId).addValue("oid", offlineId).addValue("asha", ashaPhone));
+        } catch (Exception ignored) {
+            // Safe no-op if MBMC tables are absent or mocked in unit tests.
+        }
+    }
+
+    private static Integer parseMbmcAssignId(String offlineId) {
+        if (offlineId == null || !offlineId.startsWith("mbmc-assign-")) return null;
+        try {
+            return Integer.parseInt(offlineId.substring("mbmc-assign-".length()).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private SyncRecordResult upsertMeeting(Map<String, Object> rec, String ashaPhone) {
@@ -1831,7 +1902,7 @@ public class SyncService {
                 " AND (f.id IS NULL OR f.is_deleted = FALSE OR f.is_deleted IS NULL)" +
                 " AND (fm.id IS NULL OR fm.is_deleted = FALSE OR fm.is_deleted IS NULL)" +
                 " AND COALESCE(t.status, 'PENDING') <> 'CANCELLED'" +
-                (isDelta ? " AND COALESCE(t.cho_approved_at, t.completed_at, t.created_at) >= :since" : "");
+                (isDelta ? " AND (COALESCE(t.cho_approved_at, t.completed_at, t.created_at) >= :since OR t.created_at >= :since)" : "");
         List<FollowUpTaskDto> followUps = jdbcTemplate.query(followUpsSql, params, (rs, rowNum) -> {
             FollowUpTaskDto dto = new FollowUpTaskDto();
             dto.setId(rs.getInt("id"));

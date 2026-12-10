@@ -1,10 +1,17 @@
 package com.qdischarge.clinicqueue.mbmc;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.qdischarge.clinicqueue.asha.dto.SyncDownloadResponse;
+import com.qdischarge.clinicqueue.asha.dto.SyncRecordResult;
+import com.qdischarge.clinicqueue.asha.dto.SyncUploadRequest;
+import com.qdischarge.clinicqueue.asha.service.SurveyService;
+import com.qdischarge.clinicqueue.asha.service.SyncService;
 import com.qdischarge.clinicqueue.config.AppProperties;
+import com.qdischarge.clinicqueue.mbmc.controller.MbmcAuthController;
 import com.qdischarge.clinicqueue.mbmc.controller.MbmcDocumentController;
 import com.qdischarge.clinicqueue.mbmc.controller.MbmcFinanceAndReportsController;
 import com.qdischarge.clinicqueue.mbmc.controller.MbmcOperationsController;
+import com.qdischarge.clinicqueue.mbmc.controller.MbmcOrgAndUserController;
 import com.qdischarge.clinicqueue.mbmc.controller.MbmcRegistryController;
 import com.qdischarge.clinicqueue.mbmc.security.MbmcAccessService;
 import com.qdischarge.clinicqueue.mbmc.security.MbmcPermission;
@@ -13,6 +20,7 @@ import com.qdischarge.clinicqueue.mbmc.service.MbmcAuditService;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcSampleDocumentHelper;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcSchemaService;
 import com.qdischarge.clinicqueue.mbmc.service.MbmcSeedService;
+import com.qdischarge.clinicqueue.security.AdminAuthService;
 import com.qdischarge.clinicqueue.security.CurrentUser;
 import com.qdischarge.clinicqueue.security.JwtAuthFilter;
 import com.qdischarge.clinicqueue.security.JwtService;
@@ -23,12 +31,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -37,6 +47,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -406,5 +417,283 @@ class MbmcAdminPanelTests {
                 .thenReturn(List.of(dbDocFac2));
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                 () -> ctrl.streamContent(99, false)).getStatusCode());
+    }
+
+    @Test
+    void buildingHierarchyCollapsesWingAndFloorDuplicatesAndPreservesTotals() throws Exception {
+        authenticateWithToken(jwtService.generateMbmcStaffToken("mho_admin", "DEPT_ADMIN", 1, null, 1));
+        MbmcRegistryController ctrl = new MbmcRegistryController(jdbc, accessService, auditService, schemaService, seedService);
+
+        List<Map<String, Object>> collapsedRows = List.of(
+                Map.of("facilityName", "Navghar Urban Health Centre", "locality", "BP Road", "buildingName", "BP Road Residency",
+                        "wingCount", 3, "householdCount", 210, "visited30d", 95, "overdueCount", 98),
+                Map.of("facilityName", "Navghar Urban Health Centre", "locality", "Navghar East", "buildingName", "Sai Residency",
+                        "wingCount", 2, "householdCount", 212, "visited30d", 104, "overdueCount", 100)
+        );
+        when(jdbc.queryForList(contains("FROM clinicqueue.family_units f"), any(SqlParameterSource.class)))
+                .thenReturn(collapsedRows);
+
+        ResponseEntity<List<Map<String, Object>>> res = ctrl.buildingHierarchy(null);
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        assertNotNull(res.getBody());
+        assertEquals(2, res.getBody().size());
+        assertEquals(422, res.getBody().stream().mapToInt(r -> ((Number) r.get("householdCount")).intValue()).sum());
+        assertEquals(198, res.getBody().stream().mapToInt(r -> ((Number) r.get("overdueCount")).intValue()).sum());
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForList(sqlCaptor.capture(), any(SqlParameterSource.class));
+        String sql = sqlCaptor.getValue();
+        assertTrue(sql.contains("COALESCE(fac.name, 'Unassigned Facility')"), sql);
+        assertTrue(sql.contains("LOWER(COALESCE(NULLIF(TRIM(f.village_name), ''), 'Unspecified Locality'))"), sql);
+        assertTrue(sql.contains("LOWER(COALESCE(NULLIF(TRIM(f.building_name), ''), 'Independent Houses'))"), sql);
+        assertTrue(sql.contains("AS \"wingCount\""), sql);
+        assertFalse(sql.contains("GROUP BY fac.name, f.village_name, f.building_name, f.wing, f.floor"), sql);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void inventoryOverviewComputesDynamicStockStatusesAndSupportsFacilityFiltering() throws Exception {
+        authenticateWithToken(jwtService.generateMbmcStaffToken("mho_admin", "DEPT_ADMIN", 1, null, 1));
+        MbmcFinanceAndReportsController ctrl = new MbmcFinanceAndReportsController(jdbc, accessService, auditService, schemaService, seedService);
+
+        LocalDate today = LocalDate.now();
+        List<Map<String, Object>> mockBatches = List.of(
+                Map.ofEntries(
+                        Map.entry("batchId", 1), Map.entry("itemId", 10), Map.entry("itemCode", "KIT-1"),
+                        Map.entry("itemName", "BP Monitor"), Map.entry("category", "ASHA_KIT"), Map.entry("unit", "Units"),
+                        Map.entry("reorderThreshold", 5), Map.entry("facilityId", 1), Map.entry("facilityName", "Navghar UHC"),
+                        Map.entry("batchNumber", "B-0"), Map.entry("expiryDate", java.sql.Date.valueOf(today.plusDays(180))),
+                        Map.entry("quantityOnHand", 0)),
+                Map.ofEntries(
+                        Map.entry("batchId", 2), Map.entry("itemId", 11), Map.entry("itemCode", "CON-1"),
+                        Map.entry("itemName", "ORS Packets"), Map.entry("category", "CONSUMABLE"), Map.entry("unit", "Packets"),
+                        Map.entry("reorderThreshold", 20), Map.entry("facilityId", 1), Map.entry("facilityName", "Navghar UHC"),
+                        Map.entry("batchNumber", "B-LOW"), Map.entry("expiryDate", java.sql.Date.valueOf(today.plusDays(120))),
+                        Map.entry("quantityOnHand", 10)),
+                Map.ofEntries(
+                        Map.entry("batchId", 3), Map.entry("itemId", 12), Map.entry("itemCode", "DIAG-1"),
+                        Map.entry("itemName", "Malaria RDT"), Map.entry("category", "DIAGNOSTIC"), Map.entry("unit", "Kits"),
+                        Map.entry("reorderThreshold", 10), Map.entry("facilityId", 1), Map.entry("facilityName", "Navghar UHC"),
+                        Map.entry("batchNumber", "B-EXP"), Map.entry("expiryDate", java.sql.Date.valueOf(today.minusDays(5))),
+                        Map.entry("quantityOnHand", 25)),
+                Map.ofEntries(
+                        Map.entry("batchId", 4), Map.entry("itemId", 13), Map.entry("itemCode", "MED-1"),
+                        Map.entry("itemName", "IFA Tablets"), Map.entry("category", "CONSUMABLE"), Map.entry("unit", "Strips"),
+                        Map.entry("reorderThreshold", 10), Map.entry("facilityId", 1), Map.entry("facilityName", "Navghar UHC"),
+                        Map.entry("batchNumber", "B-NEAR"), Map.entry("expiryDate", java.sql.Date.valueOf(today.plusDays(15))),
+                        Map.entry("quantityOnHand", 30)),
+                Map.ofEntries(
+                        Map.entry("batchId", 5), Map.entry("itemId", 14), Map.entry("itemCode", "MED-2"),
+                        Map.entry("itemName", "Calcium"), Map.entry("category", "CONSUMABLE"), Map.entry("unit", "Strips"),
+                        Map.entry("reorderThreshold", 10), Map.entry("facilityId", 1), Map.entry("facilityName", "Navghar UHC"),
+                        Map.entry("batchNumber", "B-OK"), Map.entry("expiryDate", java.sql.Date.valueOf(today.plusDays(300))),
+                        Map.entry("quantityOnHand", 45))
+        );
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_inventory_batches b"), any(SqlParameterSource.class)))
+                .thenReturn(mockBatches);
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_inventory_ledger l"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("id", 100, "itemName", "ORS Packets", "txType", "RECEIPT", "quantityDelta", 10)));
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_inventory_items i"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(
+                        Map.of("id", 10, "itemCode", "KIT-1", "name", "BP Monitor", "reorderThreshold", 5, "totalOnHand", 0, "batchCount", 1),
+                        Map.of("id", 14, "itemCode", "MED-2", "name", "Calcium", "reorderThreshold", 10, "totalOnHand", 45, "batchCount", 1)
+                ));
+
+        ResponseEntity<Map<String, Object>> res = ctrl.inventoryOverview(1);
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        Map<String, Object> body = res.getBody();
+        assertNotNull(body);
+        assertEquals(1, body.get("facilityId"));
+
+        Map<String, Object> summary = (Map<String, Object>) body.get("summary");
+        assertEquals(5, summary.get("totalBatches"));
+        assertEquals(1, summary.get("inStockCount"));
+        assertEquals(1, summary.get("lowStockCount"));
+        assertEquals(1, summary.get("outOfStockCount"));
+        assertEquals(1, summary.get("nearExpiryCount"));
+        assertEquals(1, summary.get("expiredCount"));
+
+        List<Map<String, Object>> stock = (List<Map<String, Object>>) body.get("stock");
+        assertEquals("OUT_OF_STOCK", stock.get(0).get("stockStatus"));
+        assertEquals("LOW_STOCK", stock.get(1).get("stockStatus"));
+        assertEquals("EXPIRED", stock.get(2).get("stockStatus"));
+        assertEquals("NEAR_EXPIRY", stock.get(3).get("stockStatus"));
+        assertEquals("IN_STOCK", stock.get(4).get("stockStatus"));
+
+        List<Map<String, Object>> items = (List<Map<String, Object>>) body.get("items");
+        assertEquals("OUT_OF_STOCK", items.get(0).get("stockStatus"));
+        assertEquals("IN_STOCK", items.get(1).get("stockStatus"));
+
+        ArgumentCaptor<String> sqlCap = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<SqlParameterSource> paramCap = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc, times(3)).queryForList(sqlCap.capture(), paramCap.capture());
+        assertTrue(sqlCap.getAllValues().get(0).contains("b.facility_id = :fid"));
+        assertTrue(sqlCap.getAllValues().get(1).contains("l.facility_id = :fid"));
+        assertTrue(sqlCap.getAllValues().get(2).contains("b.facility_id = :fid"));
+        assertEquals(1, ((MapSqlParameterSource) paramCap.getAllValues().get(2)).getValue("fid"));
+
+        // Facility-scoped MO denied cross-facility inventory view
+        SecurityContextHolder.clearContext();
+        authenticateWithToken(jwtService.generateMbmcStaffToken("mo_navghar", "UHC_MEDICAL_OFFICER", 2, 1, 2));
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> ctrl.inventoryOverview(2)).getStatusCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void overviewActionQueueOrgTreeAndAuthMeAreStrictlyRoleScoped() throws Exception {
+        MbmcOperationsController opsCtrl = new MbmcOperationsController(jdbc, accessService, auditService, schemaService, seedService, new ObjectMapper());
+        MbmcOrgAndUserController orgCtrl = new MbmcOrgAndUserController(jdbc, accessService, auditService, schemaService, seedService, mock(PasswordEncoder.class));
+        MbmcAuthController authCtrl = new MbmcAuthController(jdbc, mock(PasswordEncoder.class), mock(AdminAuthService.class),
+                jwtService, accessService, auditService, schemaService, seedService, props);
+
+        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), eq(Integer.class))).thenReturn(4);
+        when(jdbc.queryForList(anyString(), any(SqlParameterSource.class))).thenReturn(Collections.emptyList());
+        when(jdbc.queryForMap(anyString(), any(SqlParameterSource.class))).thenReturn(Map.of("householdCount", 0L, "openAssignments", 0L));
+
+        // 1. DEPT_ADMIN sees all authorized alert categories
+        authenticateWithToken(jwtService.generateMbmcStaffToken("mho_admin", "DEPT_ADMIN", 1, null, 1));
+        List<String> adminCats = ((List<Map<String, Object>>) opsCtrl.overview(null).getBody().get("actionQueue"))
+                .stream().map(a -> String.valueOf(a.get("category"))).toList();
+        assertThat(adminCats).containsExactlyInAnyOrder(
+                "MATERNAL_HRP", "OVERDUE_ASSIGNMENT", "VERIFICATION", "INCENTIVE_APPROVE", "INVENTORY_LOW_STOCK");
+
+        // 2. ACCOUNTS_OFFICER sees ONLY INCENTIVE_APPROVE in actionQueue, and can load /org/tree cleanly without 403
+        SecurityContextHolder.clearContext();
+        authenticateWithToken(jwtService.generateMbmcStaffToken("accounts_mbmc", "ACCOUNTS_OFFICER", 4, null, 1));
+        List<String> accountsCats = ((List<Map<String, Object>>) opsCtrl.overview(null).getBody().get("actionQueue"))
+                .stream().map(a -> String.valueOf(a.get("category"))).toList();
+        assertThat(accountsCats).containsExactly("INCENTIVE_APPROVE");
+
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_org_units"), anyMap())).thenReturn(List.of(Map.of("id", 1, "name", "MBMC")));
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_facilities f"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("id", 1, "name", "Navghar Urban Health Centre")));
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_service_areas s"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("id", 1, "name", "Navghar Nagar", "assignedAshaPhone", "+919876543210")));
+        ResponseEntity<Map<String, Object>> orgRes = orgCtrl.orgTree();
+        assertEquals(HttpStatus.OK, orgRes.getStatusCode());
+        List<Map<String, Object>> areas = (List<Map<String, Object>>) orgRes.getBody().get("serviceAreas");
+        assertEquals("******3210", areas.get(0).get("assignedAshaPhone"));
+
+        // 3. AUDITOR sees ONLY INCENTIVE_APPROVE and INVENTORY_LOW_STOCK
+        SecurityContextHolder.clearContext();
+        authenticateWithToken(jwtService.generateMbmcStaffToken("auditor_mbmc", "AUDITOR", 5, null, 1));
+        List<String> auditorCats = ((List<Map<String, Object>>) opsCtrl.overview(null).getBody().get("actionQueue"))
+                .stream().map(a -> String.valueOf(a.get("category"))).toList();
+        assertThat(auditorCats).containsExactlyInAnyOrder("INCENTIVE_APPROVE", "INVENTORY_LOW_STOCK");
+
+        // 4. SYSTEM_ADMIN sees no clinical/incentive/inventory/visit-confirm alerts
+        SecurityContextHolder.clearContext();
+        authenticateWithToken(jwtService.generateMbmcStaffToken("sys_admin", "SYSTEM_ADMIN", 6, null, 1));
+        List<Map<String, Object>> sysAlerts = (List<Map<String, Object>>) opsCtrl.overview(null).getBody().get("actionQueue");
+        assertTrue(sysAlerts.isEmpty());
+
+        // 5. UHC_MEDICAL_OFFICER /auth/me returns facilityName
+        SecurityContextHolder.clearContext();
+        authenticateWithToken(jwtService.generateMbmcStaffToken("mo_navghar", "UHC_MEDICAL_OFFICER", 2, 1, 2));
+        when(jdbc.queryForList(contains("FROM clinicqueue.mbmc_staff_users"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("id", 2, "full_name", "Dr. Rajesh Patil", "facility_name", "Navghar Urban Health Centre")));
+        Map<String, Object> meUser = (Map<String, Object>) authCtrl.me().getBody().get("user");
+        assertEquals("Navghar Urban Health Centre", meUser.get("facilityName"));
+        assertEquals(1, meUser.get("facilityId"));
+    }
+
+    @Test
+    void mhoAssignmentSyncsToFollowUpTasksReopensAndTransitionsToPendingVerificationOnAshaCompletion() throws Exception {
+        authenticateWithToken(jwtService.generateMbmcStaffToken("mho_admin", "DEPT_ADMIN", 1, null, 1));
+        MbmcOperationsController opsCtrl = new MbmcOperationsController(jdbc, accessService, auditService, schemaService, seedService, new ObjectMapper());
+
+        when(jdbc.queryForList(contains("FROM clinicqueue.asha_workers"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of("phone", "+919876543210", "name", "Sunita", "facility_id", 1, "is_active", true)));
+        when(jdbc.queryForObject(contains("FROM clinicqueue.mbmc_assignments"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(0);
+        when(jdbc.queryForObject(contains("INSERT INTO clinicqueue.mbmc_assignments"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(55);
+        when(jdbc.queryForList(contains("FROM clinicqueue.family_units"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(Collections.emptyList()); // ASHA has no families yet -> family_unit_id null must still sync!
+        when(jdbc.query(contains("INSERT INTO clinicqueue.follow_up_tasks"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(701));
+
+        ResponseEntity<Map<String, Object>> createRes = opsCtrl.createAssignment(Map.of(
+                "title", "BP Road Mosquito Check",
+                "taskType", "VECTOR_CONTROL",
+                "priority", "HIGH",
+                "assignedToPhone", "9876543210",
+                "buildingName", "BP Road Residency",
+                "startDate", "2026-12-10",
+                "dueAt", "2026-12-12",
+                "instructions", "Check terrace tanks"
+        ));
+        assertEquals(HttpStatus.CREATED, createRes.getStatusCode());
+        assertEquals(701, createRes.getBody().get("linkedFollowUpTaskId"));
+
+        ArgumentCaptor<String> upsertSqlCap = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(upsertSqlCap.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        String upsertSql = upsertSqlCap.getValue();
+        assertTrue(upsertSql.contains("ON CONFLICT (offline_id) DO UPDATE"), upsertSql);
+        assertTrue(upsertSql.contains("status = 'PENDING'"), upsertSql);
+        assertTrue(upsertSql.contains("completed_at = NULL"), upsertSql);
+        assertTrue(upsertSql.contains("asha_worker_phone = EXCLUDED.asha_worker_phone"), upsertSql);
+
+        // Reopen / return assignment resets follow_up_tasks back to PENDING
+        when(jdbc.queryForList(contains("SELECT * FROM clinicqueue.mbmc_assignments WHERE id = :id"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(Map.of(
+                        "id", 55,
+                        "assignment_code", "MBMC-20261210-AAA111",
+                        "status", "PENDING_VERIFICATION",
+                        "facility_id", 1,
+                        "assigned_to_phone", "+919876543210",
+                        "task_type", "VECTOR_CONTROL",
+                        "title", "BP Road Mosquito Check",
+                        "instructions", "Re-check wing B",
+                        "due_at", java.sql.Date.valueOf("2026-12-14")
+                )));
+        ResponseEntity<Map<String, Object>> retRes = opsCtrl.verifyAssignment(55, Map.of(
+                "decision", "RETURNED",
+                "reason", "Need Wing B confirmation"
+        ));
+        assertEquals(HttpStatus.OK, retRes.getStatusCode());
+        assertEquals("RETURNED", retRes.getBody().get("status"));
+        assertEquals(701, retRes.getBody().get("linkedFollowUpTaskId"));
+
+        // ASHA completes mbmc-assign-55 via SyncService -> updates follow_up_tasks AND mbmc_assignments -> PENDING_VERIFICATION
+        SyncService syncService = new SyncService(jdbc, new ObjectMapper(), mock(SurveyService.class));
+        when(jdbc.query(contains("UPDATE clinicqueue.follow_up_tasks SET status = :status"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(701));
+        SyncUploadRequest uploadReq = new SyncUploadRequest();
+        uploadReq.setFollowUps(List.of(Map.of(
+                "outboxId", "ob-assign-55",
+                "offlineId", "mbmc-assign-55",
+                "status", "COMPLETED",
+                "note", "Checked Wing B"
+        )));
+        Map<String, Object> upRes = syncService.upload("+919876543210", uploadReq);
+        List<SyncRecordResult> results = (List<SyncRecordResult>) upRes.get("results");
+        assertEquals(SyncRecordResult.ACCEPTED, results.get(0).status());
+        assertEquals(701, results.get(0).serverId());
+
+        ArgumentCaptor<String> updSqlCap = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<SqlParameterSource> updParamCap = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc, atLeastOnce()).update(updSqlCap.capture(), updParamCap.capture());
+        int assignUpdIdx = -1;
+        for (int i = 0; i < updSqlCap.getAllValues().size(); i++) {
+            if (updSqlCap.getAllValues().get(i).contains("UPDATE clinicqueue.mbmc_assignments SET status = 'PENDING_VERIFICATION'")) {
+                assignUpdIdx = i;
+                break;
+            }
+        }
+        assertTrue(assignUpdIdx >= 0, "Expected mbmc_assignments transition to PENDING_VERIFICATION");
+        MapSqlParameterSource assignParams = (MapSqlParameterSource) updParamCap.getAllValues().get(assignUpdIdx);
+        assertEquals(701, assignParams.getValue("tid"));
+        assertEquals(55, assignParams.getValue("aid"));
+
+        // Delta download includes reopened/updated follow_up_tasks via created_at fallback
+        SyncDownloadResponse dl = syncService.download("+919876543210", "2026-12-09T00:00:00Z");
+        assertNotNull(dl.getServerTimestamp());
+        ArgumentCaptor<String> dlSqlCap = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, atLeastOnce()).query(dlSqlCap.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        assertTrue(dlSqlCap.getAllValues().stream().anyMatch(s ->
+                s.contains("FROM clinicqueue.follow_up_tasks t")
+                        && s.contains("COALESCE(t.cho_approved_at, t.completed_at, t.created_at) >= :since OR t.created_at >= :since")));
     }
 }

@@ -11,15 +11,37 @@ import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
 import { deduplicateTasks } from '../services/taskDeduplication';
 import { AppBar, Screen, Card, IconBadge, StatusPill, Segmented, EmptyState, SkeletonRows, Tone, color, radius, space, text, touch, useTr } from '../ui';
 
-/** Server/legacy task text can carry English prefixes like "[Hospital Referral Missed]" — never show them. */
-const stripLatinPrefix = (s?: string) => (s || '').replace(/^\[[^\]]*\]\s*/, '').trim();
-const hasLatinWords = (s?: string) => /[A-Za-z]{3,}/.test(s || '');
+/** Strip server code prefixes like "[MBMC-20261210-ABC]" or "[Hospital Referral Missed]" for readable display. */
+const stripTagPrefix = (s?: string) => (s || '').replace(/^\[[^\]]*\]\s*/, '').trim();
+
+const isSupervisorAssignedTask = (t: FollowUpTask): boolean =>
+  Boolean(
+    t.isSupervisorTask ||
+      String(t.offlineId || t.id).startsWith('mbmc-assign-') ||
+      (t.title && /^\[MBMC-/i.test(t.title))
+  );
 
 export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const tr = useTr();
-  const { followUps, families, visitLogs, toggleFollowUp, isLoading } = useOfflineData();
+  const { followUps, families, visitLogs, outbox, toggleFollowUp, isLoading } = useOfflineData();
   const [tab, setTab] = useState<'pending' | 'done'>('pending');
   const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+
+  const syncStateByTaskId = useMemo(() => {
+    const map = new Map<string, 'PENDING' | 'FAILED'>();
+    for (const o of outbox) {
+      if (o.status !== 'PENDING' && o.status !== 'FAILED') continue;
+      if (o.action !== 'COMPLETE_FOLLOWUP' && o.action !== 'APPROVE_REFERRAL') continue;
+      const keys = [o.payload?.taskId, o.payload?.offlineId].filter(Boolean).map(String);
+      for (const k of keys) {
+        if (o.status === 'FAILED' || !map.has(k)) {
+          map.set(k, o.status);
+        }
+      }
+    }
+    return map;
+  }, [outbox]);
 
   const latestVisitByTaskTarget = useMemo(() => {
     const map = new Map<string, string>();
@@ -38,7 +60,8 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
       deduplicateTasks(
         followUps.map((t) => ({
           ...t,
-          patientId: t.familyMemberId || t.familyUnitId,
+          // Keep distinct MHO/supervisor assignments separate even if targeting the same family
+          patientId: isSupervisorAssignedTask(t) ? undefined : t.familyMemberId || t.familyUnitId,
         }))
       ),
     [followUps]
@@ -51,10 +74,21 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
   const statusOf = (t: FollowUpTask): { tone: Tone; label: string } => {
     if (t.isCompleted) return { tone: 'green', label: tr('Done', 'पूर्ण') };
     if (t.choStatus === 'APPROVED_CHO') return { tone: 'green', label: tr('Verified', 'पडताळले') };
+    if (isSupervisorAssignedTask(t)) return { tone: 'accent', label: tr('MHO Task', 'MHO कार्य') };
     const missed = /missed/i.test(t.taskType) || (t.sourceReferralId != null && !t.referredToCho);
     if (missed) return { tone: 'red', label: tr('Missed referral', 'चुकलेला संदर्भ') };
     if (t.referredToCho) return { tone: 'amber', label: tr('CHO review', 'सीएचओ आढावा') };
     return { tone: 'amber', label: tr('Due', 'देय') };
+  };
+
+  const handleToggleComplete = async (taskId: string) => {
+    if (togglingId) return;
+    setTogglingId(taskId);
+    try {
+      await toggleFollowUp(taskId);
+    } finally {
+      setTogglingId(null);
+    }
   };
 
   return (
@@ -80,7 +114,15 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
         ) : (
           list.map((item) => {
             const st = statusOf(item);
-            const reason = stripLatinPrefix(item.referralReason || item.taskType);
+            const isMho = isSupervisorAssignedTask(item);
+            const reason = stripTagPrefix(item.title || item.referralReason || item.taskType);
+            const instructions = stripTagPrefix(item.description || item.vitals);
+            const syncStatus =
+              syncStateByTaskId.get(item.id) ||
+              (item.offlineId ? syncStateByTaskId.get(item.offlineId) : undefined);
+            const matchedFam = item.familyUnitId
+              ? families.find((f) => f.id === item.familyUnitId)
+              : undefined;
             const lastAttempt = !item.isCompleted
               ? (item.familyMemberId ? latestVisitByTaskTarget.get(`m:${item.familyMemberId}`) : undefined) ||
                 (item.familyUnitId ? latestVisitByTaskTarget.get(`f:${item.familyUnitId}`) : undefined)
@@ -90,7 +132,7 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                 <View style={styles.head}>
                   <IconBadge icon={st.tone === 'green' ? CircleCheck : Route} tone={st.tone} />
                   <View style={styles.flex}>
-                    <Text style={text.heading} numberOfLines={1}>
+                    <Text style={text.heading} numberOfLines={2}>
                       {item.name}
                     </Text>
                     {item.houseNumber ? (
@@ -102,12 +144,27 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                   <StatusPill tone={st.tone} label={st.label} />
                 </View>
 
-                {reason && !hasLatinWords(reason) ? <Text style={[text.body, styles.gapTop]}>{reason}</Text> : null}
+                {isMho || syncStatus ? (
+                  <View style={styles.pillRow}>
+                    {isMho ? (
+                      <StatusPill tone="accent" label={tr('Supervisor / MHO Task', 'पर्यवेक्षक / MHO कार्य')} />
+                    ) : null}
+                    {syncStatus === 'PENDING' ? (
+                      <StatusPill tone="amber" label={tr('Pending Sync', 'सिंक बाकी')} />
+                    ) : syncStatus === 'FAILED' ? (
+                      <StatusPill tone="red" label={tr('Sync Failed', 'सिंक अयशस्वी')} />
+                    ) : item.isCompleted ? (
+                      <StatusPill tone="green" label={tr('Synced', 'सिंक झाले')} />
+                    ) : null}
+                  </View>
+                ) : null}
 
-                {item.vitals && !hasLatinWords(item.vitals) ? (
+                {reason ? <Text style={[text.body, styles.gapTop]}>{reason}</Text> : null}
+
+                {instructions ? (
                   <View style={styles.meta}>
                     <Activity size={16} color={color.muted} strokeWidth={2} />
-                    <Text style={[text.caption, styles.flex]}>{item.vitals}</Text>
+                    <Text style={[text.caption, styles.flex]}>{instructions}</Text>
                   </View>
                 ) : null}
 
@@ -139,7 +196,7 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                   </View>
                 ) : null}
 
-                {item.dueDate && !hasLatinWords(item.dueDate) ? (
+                {item.dueDate ? (
                   <View style={styles.meta}>
                     <Clock size={16} color={color.muted} strokeWidth={2} />
                     <Text style={text.caption}>
@@ -160,33 +217,48 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
                       <Text style={styles.actionText}>{tr('Call', 'कॉल करा')}</Text>
                     </Pressable>
                   ) : null}
-                  <Pressable
-                    onPress={() => {
-                      if (item.isCompleted) {
-                        toggleFollowUp(item.id);
-                        return;
+                  {!item.isCompleted && matchedFam ? (
+                    <Pressable
+                      onPress={() =>
+                        setVisitTarget({
+                          familyUnitId: item.familyUnitId,
+                          familyMemberId: item.familyMemberId,
+                          followUpId: item.id,
+                          title: item.name,
+                          subtitle: reason,
+                          buildingName: matchedFam.buildingName,
+                          wing: matchedFam.wing,
+                          floor: matchedFam.floor,
+                          flatUnitNumber: matchedFam.flatUnitNumber,
+                        })
                       }
-                      const fam = families.find((f) => f.id === item.familyUnitId);
-                      setVisitTarget({
-                        familyUnitId: item.familyUnitId,
-                        familyMemberId: item.familyMemberId,
-                        followUpId: item.id,
-                        title: item.name,
-                        subtitle: reason,
-                        buildingName: fam?.buildingName,
-                        wing: fam?.wing,
-                        floor: fam?.floor,
-                        flatUnitNumber: fam?.flatUnitNumber,
-                      });
-                    }}
+                      accessibilityRole="button"
+                      accessibilityLabel={tr('Record visit', 'भेटीची नोंद')}
+                      style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
+                    >
+                      <Route size={18} color={color.accent} strokeWidth={2} />
+                      <Text style={styles.actionText}>{tr('Record visit', 'भेटीची नोंद')}</Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={() => handleToggleComplete(item.id)}
+                    disabled={togglingId === item.id}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: item.isCompleted }}
-                    accessibilityLabel={item.isCompleted ? tr('Remove completed', 'पूर्ण काढा') : tr('Record visit', 'भेटीची नोंद')}
-                    style={({ pressed }) => [styles.actionBtn, item.isCompleted && styles.actionDone, pressed && styles.pressed]}
+                    accessibilityLabel={item.isCompleted ? tr('Remove completed', 'पूर्ण काढा') : tr('Complete', 'पूर्ण करा')}
+                    style={({ pressed }) => [
+                      styles.actionBtn,
+                      item.isCompleted ? styles.actionDone : styles.actionComplete,
+                      pressed && styles.pressed,
+                    ]}
                   >
                     <Check size={18} color={item.isCompleted ? color.white : color.green} strokeWidth={2.4} />
                     <Text style={[styles.actionText, { color: item.isCompleted ? color.white : color.greenText }]}>
-                      {item.isCompleted ? tr('Done', 'पूर्ण') : tr('Record visit', 'भेटीची नोंद')}
+                      {togglingId === item.id
+                        ? '...'
+                        : item.isCompleted
+                        ? tr('Done', 'पूर्ण')
+                        : tr('Complete', 'पूर्ण करा')}
                     </Text>
                   </Pressable>
                 </View>
@@ -203,6 +275,7 @@ export const FollowUpScreen: React.FC<{ onBack?: () => void }> = ({ onBack }) =>
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   head: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: space.sm },
   gapTop: { marginTop: space.md },
   meta: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, marginTop: space.sm },
   rx: { backgroundColor: color.amberSoft, borderRadius: radius.control, padding: space.sm },
@@ -222,6 +295,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.surface,
   },
   actionDone: { backgroundColor: color.green, borderColor: color.green },
+  actionComplete: { backgroundColor: color.greenSoft, borderColor: color.green },
   actionText: { ...text.label, color: color.accent, flexShrink: 1 },
   pressed: { transform: [{ scale: 0.98 }] },
 });

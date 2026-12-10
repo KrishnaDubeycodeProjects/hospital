@@ -1044,3 +1044,100 @@ test('Sanitation/Ration card sync, PregnancyCare tags + calculatePregnancyMetric
   assert.equal((await OfflineStorageService.getFamilies()).some((f) => f.id === fam.id), false);
   assert.equal((await OfflineStorageService.getMembers()).some((m) => m.id === preg.id), false);
 });
+
+test('MHO-to-ASHA task delivery, local completion preservation, and upload contract', async () => {
+  const disk = new Map();
+  const rt = loadAppRuntime(disk);
+  const { OfflineStorageService, setStorageWorkerPhone } = rt.loadTsModule('src/storage/OfflineStorageService.ts');
+  const { buildUploadPayload } = rt.loadTsModule('src/api/syncContract.ts');
+  const { computeMyPriorities } = rt.loadTsModule('src/services/clinicalPriority.ts');
+
+  setStorageWorkerPhone('9876543210');
+  const fam = await OfflineStorageService.saveFamily({
+    houseNumber: '505',
+    headName: 'Patil Family',
+    villageName: 'Sector 2',
+    sequentialNumber: 505,
+    visitIntervalDays: 30,
+    nextVisitDate: '2026-12-30',
+    ashaWorkerPhone: '9876543210',
+    status: 'noData',
+    totalMembers: 0,
+    hasPregnancy: false,
+    hasDisease: false,
+    hasChild: false,
+  });
+  await OfflineStorageService.applyServerIds({ families: { [fam.id]: 777 }, members: {} });
+
+  // Download MHO-assigned tasks (linked by server familyUnitId + general task with no family)
+  const added = await OfflineStorageService.applyRemoteFollowUpStatus([
+    {
+      id: 41,
+      offlineId: 'mbmc-assign-123',
+      familyUnitId: 777,
+      taskType: 'HRP',
+      title: '[MBMC-20261210-AAA111] Visit HRP Mother',
+      description: 'Check BP and IFA tablets',
+      dueDate: '2026-12-15',
+      status: 'PENDING',
+      familyHeadName: 'Patil Family',
+      houseNumber: '505',
+    },
+    {
+      id: 42,
+      offlineId: 'mbmc-assign-124',
+      familyUnitId: null,
+      taskType: 'IMMUNISATION',
+      title: '[MBMC-20261210-BBB222] Polio Booth Mobilisation',
+      description: 'Visit cluster 2',
+      dueDate: '2026-12-16',
+      status: 'PENDING',
+    },
+  ]);
+  assert.equal(added, 2);
+
+  const tasks = await OfflineStorageService.getFollowUps();
+  const t1 = tasks.find((t) => t.id === 'mbmc-assign-123');
+  const t2 = tasks.find((t) => t.id === 'mbmc-assign-124');
+  assert.ok(t1, 'MHO task mbmc-assign-123 synced locally');
+  assert.equal(t1.familyUnitId, fam.id);
+  assert.equal(t1.isSupervisorTask, true);
+  assert.equal(t1.description, 'Check BP and IFA tablets');
+  assert.ok(t2, 'General MHO task mbmc-assign-124 synced locally even without family match');
+
+  const prios = computeMyPriorities({
+    families: [fam],
+    members: [],
+    followUps: tasks,
+    childVaccinations: [],
+  });
+  assert.ok(prios.some((p) => p.followUpId === 'mbmc-assign-123' && p.isSupervisorTask === true));
+
+  // Complete t1 locally -> queues COMPLETE_FOLLOWUP with offlineId + serverId + COMPLETED
+  await OfflineStorageService.toggleFollowUp('mbmc-assign-123');
+  const pending = await OfflineStorageService.getPendingOutbox();
+  const built = buildUploadPayload(pending, {
+    families: [fam],
+    members: [],
+    followUps: await OfflineStorageService.getFollowUps(),
+    vaccinations: [],
+  });
+  const uploaded = built.body.followUps.find((f) => f.offlineId === 'mbmc-assign-123');
+  assert.ok(uploaded, 'Completed MHO task is included in upload payload');
+  assert.equal(uploaded.serverId, 41);
+  assert.equal(uploaded.status, 'COMPLETED');
+
+  // Re-downloading PENDING from server while COMPLETE_FOLLOWUP is still pending upload must NOT overwrite local completion
+  await OfflineStorageService.applyRemoteFollowUpStatus([
+    {
+      id: 41,
+      offlineId: 'mbmc-assign-123',
+      familyUnitId: 777,
+      taskType: 'HRP',
+      title: '[MBMC-20261210-AAA111] Visit HRP Mother',
+      status: 'PENDING',
+    },
+  ]);
+  const t1AfterDl = (await OfflineStorageService.getFollowUps()).find((t) => t.id === 'mbmc-assign-123');
+  assert.equal(t1AfterDl.isCompleted, true, 'Local completion preserved while awaiting upload');
+});

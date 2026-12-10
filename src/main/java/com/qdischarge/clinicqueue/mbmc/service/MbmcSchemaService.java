@@ -33,6 +33,17 @@ public class MbmcSchemaService {
                     "'mbmc_audit_events','mbmc_system_settings','mbmc_documents')",
                     Integer.class);
             if (count != null && count >= 20) {
+                try {
+                    String nullable = jdbc.getJdbcTemplate().queryForObject(
+                            "SELECT is_nullable FROM information_schema.columns " +
+                            "WHERE table_schema = 'clinicqueue' AND table_name = 'follow_up_tasks' AND column_name = 'family_unit_id'",
+                            String.class);
+                    if ("NO".equalsIgnoreCase(nullable)) {
+                        jdbc.getJdbcTemplate().execute("ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_unit_id DROP NOT NULL");
+                    }
+                } catch (Exception ignored) {
+                    // Mocked JdbcTemplate or uninitialized schema falls through.
+                }
                 ready.set(true);
                 return;
             }
@@ -87,6 +98,8 @@ public class MbmcSchemaService {
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS service_area_id INT",
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS verification_status VARCHAR(30) DEFAULT 'UNVERIFIED'",
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMP",
+            "ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_unit_id DROP NOT NULL",
+            "ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_member_id DROP NOT NULL",
             "CREATE TABLE IF NOT EXISTS clinicqueue.mbmc_assignments (" +
                 "id SERIAL PRIMARY KEY, assignment_code VARCHAR(40) NOT NULL UNIQUE, title VARCHAR(200) NOT NULL, " +
                 "task_type VARCHAR(50) NOT NULL, priority VARCHAR(20) NOT NULL DEFAULT 'ROUTINE', " +

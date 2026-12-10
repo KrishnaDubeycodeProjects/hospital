@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { RoleShell, HealthRecordsLayout } from './components/Layout';
@@ -41,6 +41,7 @@ import MbmcLogin from './pages/mbmc/MbmcLogin';
 import MbmcShell from './pages/mbmc/MbmcShell';
 import MbmcOverviewPage from './pages/mbmc/MbmcOverviewPage';
 import MbmcDocumentsPage from './pages/mbmc/MbmcDocumentsPage';
+import { MbmcRequirePerm } from './pages/mbmc/mbmcUi';
 import { MbmcOrganisationPage, MbmcUsersPage } from './pages/mbmc/MbmcOrgAndUsersPages';
 import {
   MbmcAshaManagementPage,
@@ -60,9 +61,16 @@ import {
   MbmcIncentivesPage,
   MbmcInventoryPage,
   MbmcReportsPage,
-  MbmcAuditPage,
-  MbmcSettingsPage,
 } from './pages/mbmc/MbmcFinanceGovernancePages';
+
+function MbmcPermRoute({ perm, children }) {
+  const navigate = useNavigate();
+  return (
+    <MbmcRequirePerm perm={perm} onBack={() => navigate('/mbmc')}>
+      {children}
+    </MbmcRequirePerm>
+  );
+}
 
 export default function App() {
   return (
@@ -97,26 +105,27 @@ export default function App() {
               {/* MBMC Public Health ASHA Programme Administration Panel */}
               <Route path="/mbmc/login" element={<MbmcLogin />} />
               <Route path="/mbmc" element={<MbmcShell />}>
-                <Route index element={<MbmcOverviewPage />} />
-                <Route path="organisation" element={<MbmcOrganisationPage />} />
-                <Route path="users" element={<MbmcUsersPage />} />
-                <Route path="ashas" element={<MbmcAshaManagementPage />} />
-                <Route path="households" element={<MbmcHouseholdManagementPage />} />
-                <Route path="beneficiaries" element={<MbmcBeneficiaryManagementPage />} />
-                <Route path="assignments" element={<MbmcAssignmentsPage />} />
-                <Route path="visits" element={<MbmcVisitsPage />} />
-                <Route path="programmes/mch" element={<MbmcMchPage />} />
-                <Route path="programmes/immunisation" element={<MbmcImmunisationPage />} />
-                <Route path="programmes/ncd" element={<MbmcNcdPage />} />
-                <Route path="programmes/tb" element={<MbmcTbPage />} />
-                <Route path="programmes/vector" element={<MbmcVectorPage />} />
-                <Route path="programmes/outreach" element={<MbmcOutreachPage />} />
-                <Route path="incentives" element={<MbmcIncentivesPage />} />
-                <Route path="inventory" element={<MbmcInventoryPage />} />
-                <Route path="reports" element={<MbmcReportsPage />} />
-                <Route path="documents" element={<MbmcDocumentsPage />} />
-                <Route path="audit" element={<MbmcAuditPage />} />
-                <Route path="settings" element={<MbmcSettingsPage />} />
+                <Route index element={<MbmcPermRoute perm="OVERVIEW_VIEW"><MbmcOverviewPage /></MbmcPermRoute>} />
+                <Route path="organisation" element={<MbmcPermRoute perm="ORG_VIEW"><MbmcOrganisationPage /></MbmcPermRoute>} />
+                <Route path="users" element={<MbmcPermRoute perm="USER_VIEW"><MbmcUsersPage /></MbmcPermRoute>} />
+                <Route path="ashas" element={<MbmcPermRoute perm="ASHA_VIEW"><MbmcAshaManagementPage /></MbmcPermRoute>} />
+                <Route path="households" element={<MbmcPermRoute perm="HOUSEHOLD_VIEW"><MbmcHouseholdManagementPage /></MbmcPermRoute>} />
+                <Route path="beneficiaries" element={<MbmcPermRoute perm="BENEFICIARY_VIEW"><MbmcBeneficiaryManagementPage /></MbmcPermRoute>} />
+                <Route path="assignments" element={<MbmcPermRoute perm="ASSIGNMENT_VIEW"><MbmcAssignmentsPage /></MbmcPermRoute>} />
+                <Route path="visits" element={<MbmcPermRoute perm="VISIT_MONITOR_VIEW"><MbmcVisitsPage /></MbmcPermRoute>} />
+                <Route path="programmes/mch" element={<MbmcPermRoute perm="PROGRAMME_MCH_VIEW"><MbmcMchPage /></MbmcPermRoute>} />
+                <Route path="programmes/immunisation" element={<MbmcPermRoute perm="PROGRAMME_IMMUNIZATION_VIEW"><MbmcImmunisationPage /></MbmcPermRoute>} />
+                <Route path="programmes/ncd" element={<MbmcPermRoute perm="PROGRAMME_NCD_VIEW"><MbmcNcdPage /></MbmcPermRoute>} />
+                <Route path="programmes/tb" element={<MbmcPermRoute perm="PROGRAMME_TB_VIEW"><MbmcTbPage /></MbmcPermRoute>} />
+                <Route path="programmes/vector" element={<MbmcPermRoute perm="PROGRAMME_VECTOR_VIEW"><MbmcVectorPage /></MbmcPermRoute>} />
+                <Route path="programmes/outreach" element={<MbmcPermRoute perm="OVERVIEW_VIEW"><MbmcOutreachPage /></MbmcPermRoute>} />
+                <Route path="incentives" element={<MbmcPermRoute perm="INCENTIVE_VIEW"><MbmcIncentivesPage /></MbmcPermRoute>} />
+                <Route path="inventory" element={<MbmcPermRoute perm="INVENTORY_VIEW"><MbmcInventoryPage /></MbmcPermRoute>} />
+                <Route path="reports" element={<MbmcPermRoute perm="REPORT_VIEW"><MbmcReportsPage /></MbmcPermRoute>} />
+                <Route path="documents" element={<MbmcPermRoute perm="DOCUMENT_VIEW"><MbmcDocumentsPage /></MbmcPermRoute>} />
+                <Route path="audit" element={<Navigate to="/mbmc" replace />} />
+                <Route path="settings" element={<Navigate to="/mbmc" replace />} />
+                <Route path="*" element={<Navigate to="/mbmc" replace />} />
               </Route>
 
               {/* Hospital Admin & Counter Staff Console */}

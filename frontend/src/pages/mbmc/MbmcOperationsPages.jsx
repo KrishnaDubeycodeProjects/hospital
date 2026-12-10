@@ -100,9 +100,10 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
 
-  const [viewTab, setViewTab] = useState(
-    searchParams.get('tab') === 'visits' ? 'visits' : initialView,
-  );
+  const [viewTab, setViewTab] = useState(() => {
+    if (!hasPerm('ASSIGNMENT_VIEW') && hasPerm('VISIT_MONITOR_VIEW')) return 'visits';
+    return searchParams.get('tab') === 'visits' ? 'visits' : initialView;
+  });
   const [assignments, setAssignments] = useState([]);
   const [visits, setVisits] = useState([]);
   const [workers, setWorkers] = useState([]);
@@ -155,14 +156,20 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
     setError('');
     try {
       const [aRes, wRes, pRes, vRes] = await Promise.allSettled([
-        mbmcApi.listAssignments({
-          facilityId: selectedFacilityId || undefined,
-          status: statusFilter || undefined,
-          workerPhone: workerFilter || undefined,
-          search: search || undefined,
-        }),
-        mbmcApi.listAshas({ facilityId: selectedFacilityId || undefined }),
-        mbmcApi.pendingWorkByAsha(selectedFacilityId || undefined),
+        hasPerm('ASSIGNMENT_VIEW')
+          ? mbmcApi.listAssignments({
+              facilityId: selectedFacilityId || undefined,
+              status: statusFilter || undefined,
+              workerPhone: workerFilter || undefined,
+              search: search || undefined,
+            })
+          : Promise.resolve([]),
+        hasPerm('ASHA_VIEW')
+          ? mbmcApi.listAshas({ facilityId: selectedFacilityId || undefined })
+          : Promise.resolve([]),
+        hasPerm('ASSIGNMENT_VIEW')
+          ? mbmcApi.pendingWorkByAsha(selectedFacilityId || undefined)
+          : Promise.resolve([]),
         hasPerm('VISIT_MONITOR_VIEW')
           ? mbmcApi.listVisits({
               facilityId: selectedFacilityId || undefined,
@@ -174,6 +181,9 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
         setAssignments(Array.isArray(aRes.value) ? aRes.value : []);
       } else {
         setError(aRes.reason?.message || 'Unable to load ASHA work');
+      }
+      if (vRes.status !== 'fulfilled' && !hasPerm('ASSIGNMENT_VIEW')) {
+        setError(vRes.reason?.message || 'Unable to load visits');
       }
       setWorkers(wRes.status === 'fulfilled' && Array.isArray(wRes.value) ? wRes.value : []);
       setAshaWorkSummary(pRes.status === 'fulfilled' && Array.isArray(pRes.value) ? pRes.value : []);
@@ -242,6 +252,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
   }
 
   async function handleConfirmBySelectedAshas(phonesToConfirm = null) {
+    if (!hasPerm('ASSIGNMENT_VERIFY')) return;
     const targets = phonesToConfirm || selectedAshaPhones;
     setBusyAction(true);
     try {
@@ -252,8 +263,8 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
       const count = res?.confirmedCount ?? 0;
       toast.success(
         count > 0
-          ? `Confirmed ${count} work items (${res.confirmedVisits ?? 0} visits, ${res.confirmedActivities ?? 0} tasks)`
-          : 'All work for the selected ASHA workers is already confirmed',
+          ? `Confirmed ${count} items (${res.confirmedVisits ?? 0} visits, ${res.confirmedActivities ?? 0} tasks)`
+          : 'All work already confirmed',
       );
       setSelectedAshaPhones([]);
       load();
@@ -266,9 +277,10 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
 
   async function handleCreate(e) {
     e.preventDefault();
+    if (!hasPerm('ASSIGNMENT_CREATE')) return;
     try {
       const res = await mbmcApi.createAssignment({ ...form, facilityId: selectedFacilityId });
-      toast.success(`Activity ${res.assignmentCode} ${res.status === 'ASSIGNED' ? 'sent to ASHA worker' : 'saved as draft'}`);
+      toast.success(`Activity ${res.assignmentCode} ${res.status === 'ASSIGNED' ? 'sent' : 'saved as draft'}`);
       setCreateOpen(false);
       setForm((prev) => ({ ...prev, title: '', buildingName: '', wing: '', floor: '', flatUnitNumber: '', instructions: '' }));
       load();
@@ -278,9 +290,10 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
   }
 
   async function handlePublish(a) {
+    if (!hasPerm('ASSIGNMENT_CREATE')) return;
     try {
       await mbmcApi.publishAssignment(a.id);
-      toast.success(`${a.assignmentCode} sent to ASHA worker`);
+      toast.success(`${a.assignmentCode} sent`);
       load();
     } catch (e) {
       toast.error(e.message);
@@ -288,6 +301,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
   }
 
   async function handlePublishAllDrafts() {
+    if (!hasPerm('ASSIGNMENT_CREATE')) return;
     setBusyAction(true);
     try {
       const res = await mbmcApi.confirmAllAssignments({
@@ -295,7 +309,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
         facilityId: selectedFacilityId || undefined,
       });
       const count = res?.publishedCount ?? res?.confirmedCount ?? 0;
-      toast.success(count > 0 ? `Sent ${count} draft task${count === 1 ? '' : 's'} to ASHA workers` : 'No drafts to send');
+      toast.success(count > 0 ? `Sent ${count} draft${count === 1 ? '' : 's'}` : 'No drafts to send');
       load();
     } catch (e) {
       toast.error(e.message);
@@ -305,6 +319,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
   }
 
   async function handleConfirmSelectedTasks() {
+    if (!hasPerm('ASSIGNMENT_VERIFY')) return;
     setBusyAction(true);
     try {
       const res = await mbmcApi.confirmAllAssignments({
@@ -313,7 +328,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
         facilityId: selectedFacilityId || undefined,
       });
       const count = res?.confirmedCount ?? 0;
-      toast.success(count > 0 ? `Confirmed ${count} task${count === 1 ? '' : 's'}` : 'Selected tasks already confirmed');
+      toast.success(count > 0 ? `Confirmed ${count} task${count === 1 ? '' : 's'}` : 'Already confirmed');
       setSelectedIds([]);
       load();
     } catch (e) {
@@ -324,6 +339,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
   }
 
   async function handleConfirmSelectedVisits() {
+    if (!hasPerm('ASSIGNMENT_VERIFY')) return;
     setBusyAction(true);
     try {
       const res = await mbmcApi.confirmAllVisits({
@@ -331,7 +347,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
         facilityId: selectedFacilityId || undefined,
       });
       const count = res?.confirmedCount ?? 0;
-      toast.success(count > 0 ? `Confirmed ${count} visit${count === 1 ? '' : 's'}` : 'Selected visits already confirmed');
+      toast.success(count > 0 ? `Confirmed ${count} visit${count === 1 ? '' : 's'}` : 'Already confirmed');
       setSelectedVisitIds([]);
       load();
     } catch (e) {
@@ -343,7 +359,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
 
   async function submitReassign(e) {
     e.preventDefault();
-    if (!reassignTarget || !reassignForm.assignedToPhone) return;
+    if (!hasPerm('ASSIGNMENT_CREATE') || !reassignTarget || !reassignForm.assignedToPhone) return;
     try {
       await mbmcApi.reassignAssignment(reassignTarget.id, {
         assignedToPhone: reassignForm.assignedToPhone,
@@ -360,7 +376,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
 
   async function submitCancel(e) {
     e.preventDefault();
-    if (!cancelTarget || !cancelReason.trim()) return;
+    if (!hasPerm('ASSIGNMENT_CREATE') || !cancelTarget || !cancelReason.trim()) return;
     try {
       await mbmcApi.cancelAssignment(cancelTarget.id, cancelReason.trim());
       toast.success('Activity cancelled');
@@ -374,7 +390,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
 
   async function submitDecision(e) {
     e.preventDefault();
-    if (!decisionTarget || !decisionNote.trim()) return;
+    if (!hasPerm('ASSIGNMENT_VERIFY') || !decisionTarget || !decisionNote.trim()) return;
     try {
       await mbmcApi.reviewVisit(decisionTarget.visit.id, decisionTarget.decision, decisionNote.trim());
       toast.success(`Visit #${decisionTarget.visit.id} updated`);
@@ -403,7 +419,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
     <div>
       <PageHeader
         title="ASHA Work & Confirmation"
-        subtitle="Select ASHA workers to confirm all their pending work together, or assign new healthcare tasks."
+        subtitle="Assign work & confirm completed visits"
         actions={
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', width: '100%' }}>
             <button type="button" onClick={load} style={touchBtn('secondary')}>
@@ -424,11 +440,11 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
       />
 
       {/* Batch Confirmation by ASHA Worker Selection */}
-      {hasPerm('ASSIGNMENT_VERIFY') && (
+      {hasPerm('ASSIGNMENT_VERIFY') && hasPerm('ASSIGNMENT_VIEW') && (
         <div style={{ marginBottom: '16px' }}>
           <Panel
-            title="Confirm Work by ASHA Worker"
-            subtitle="Select one or more ASHA workers below to confirm all their visits and tasks in one click"
+            title="Confirm Work by ASHA"
+            subtitle="Select ASHAs to confirm pending work"
             right={
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                 <button type="button" onClick={toggleSelectAllPendingAshas} style={touchBtn('secondary')}>
@@ -458,7 +474,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
             }
           >
             {workersWithWork.length === 0 ? (
-              <div style={{ fontSize: '13px', color: '#64748B' }}>No ASHA workers found in this centre.</div>
+              <div style={{ fontSize: '13px', color: '#64748B' }}>No ASHA workers found</div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px' }}>
                 {workersWithWork.map((w) => {
@@ -515,13 +531,15 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
 
       {/* Single-View Switcher: Assigned Tasks | Home Visits */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '14px' }}>
-        <button
-          type="button"
-          onClick={() => setViewTab('tasks')}
-          style={touchBtn(viewTab === 'tasks' ? 'primary' : 'secondary')}
-        >
-          <ClipboardList size={15} /> Assigned Work ({assignments.length})
-        </button>
+        {hasPerm('ASSIGNMENT_VIEW') && (
+          <button
+            type="button"
+            onClick={() => setViewTab('tasks')}
+            style={touchBtn(viewTab === 'tasks' ? 'primary' : 'secondary')}
+          >
+            <ClipboardList size={15} /> Assigned Work ({assignments.length})
+          </button>
+        )}
         {hasPerm('VISIT_MONITOR_VIEW') && (
           <button
             type="button"
@@ -533,23 +551,25 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
         )}
       </div>
 
-      {viewTab === 'tasks' ? (
+      {viewTab === 'tasks' && hasPerm('ASSIGNMENT_VIEW') ? (
         <Panel
-          title="Assigned Healthcare Work"
+          title="Assigned Work"
           subtitle={`${assignments.length} tasks · ${counts.confirmedTasks} confirmed · ${counts.openTasks} open`}
           right={
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%', maxWidth: '580px' }}>
-              <select
-                aria-label="Filter by ASHA worker"
-                value={workerFilter}
-                onChange={(e) => updateFilter('worker', e.target.value)}
-                style={{ ...touchInput, flex: '1 1 170px' }}
-              >
-                <option value="">All ASHA Workers</option>
-                {activeWorkers.map((w) => (
-                  <option key={w.phone} value={w.phone}>{w.name}</option>
-                ))}
-              </select>
+              {hasPerm('ASHA_VIEW') && (
+                <select
+                  aria-label="Filter by ASHA worker"
+                  value={workerFilter}
+                  onChange={(e) => updateFilter('worker', e.target.value)}
+                  style={{ ...touchInput, flex: '1 1 170px' }}
+                >
+                  <option value="">All ASHAs</option>
+                  {activeWorkers.map((w) => (
+                    <option key={w.phone} value={w.phone}>{w.name}</option>
+                  ))}
+                </select>
+              )}
               <select
                 aria-label="Filter by status"
                 value={statusFilter}
@@ -661,22 +681,24 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
             rows={assignments}
           />
         </Panel>
-      ) : (
+      ) : hasPerm('VISIT_MONITOR_VIEW') ? (
         <Panel
-          title="Submitted Field Visits"
+          title="Submitted Visits"
           subtitle={`${visits.length} visits · ${counts.confirmedVisits} confirmed · ${counts.pendingVisits} pending`}
           right={
-            <select
-              aria-label="Filter visits by ASHA"
-              value={workerFilter}
-              onChange={(e) => updateFilter('worker', e.target.value)}
-              style={{ ...touchInput, width: '100%', maxWidth: '240px' }}
-            >
-              <option value="">All ASHA Workers</option>
-              {activeWorkers.map((w) => (
-                <option key={w.phone} value={w.phone}>{w.name}</option>
-              ))}
-            </select>
+            hasPerm('ASHA_VIEW') ? (
+              <select
+                aria-label="Filter visits by ASHA"
+                value={workerFilter}
+                onChange={(e) => updateFilter('worker', e.target.value)}
+                style={{ ...touchInput, width: '100%', maxWidth: '240px' }}
+              >
+                <option value="">All ASHAs</option>
+                {activeWorkers.map((w) => (
+                  <option key={w.phone} value={w.phone}>{w.name}</option>
+                ))}
+              </select>
+            ) : null
           }
           noPadding
         >
@@ -723,41 +745,44 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
                 label: 'Status',
                 render: (r) => <StatusBadge label={plainStatus(r.reviewStatus || 'PENDING_VERIFICATION')} tone={statusToneFor(r.reviewStatus)} />,
               },
-              {
-                key: 'actions',
-                label: 'Action',
-                render: (r) =>
-                  hasPerm('ASSIGNMENT_VERIFY') && (
-                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDecisionTarget({ visit: r, decision: 'RETURNED' });
-                          setDecisionNote('');
-                        }}
-                        style={touchBtn('secondary')}
-                      >
-                        Send Back
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDecisionTarget({ visit: r, decision: 'REJECTED' });
-                          setDecisionNote('');
-                        }}
-                        style={touchBtn('danger')}
-                        aria-label={`Decline visit ${r.id}`}
-                      >
-                        <X size={13} /> Decline
-                      </button>
-                    </div>
-                  ),
-              },
+              ...(hasPerm('ASSIGNMENT_VERIFY')
+                ? [
+                    {
+                      key: 'actions',
+                      label: 'Action',
+                      render: (r) => (
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecisionTarget({ visit: r, decision: 'RETURNED' });
+                              setDecisionNote('');
+                            }}
+                            style={touchBtn('secondary')}
+                          >
+                            Send Back
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecisionTarget({ visit: r, decision: 'REJECTED' });
+                              setDecisionNote('');
+                            }}
+                            style={touchBtn('danger')}
+                            aria-label={`Decline visit ${r.id}`}
+                          >
+                            <X size={13} /> Decline
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]
+                : []),
             ]}
             rows={visits}
           />
         </Panel>
-      )}
+      ) : null}
 
       <ModalDialog open={createOpen} title="Assign New Healthcare Work" onClose={() => setCreateOpen(false)} width="620px">
         <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -831,7 +856,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
           </div>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', fontSize: '13.5px', fontWeight: 600, minHeight: '44px' }}>
             <input type="checkbox" checked={form.publish} onChange={(e) => setForm({ ...form, publish: e.target.checked })} />
-            Send directly to ASHA phone app
+            Send to ASHA app
           </label>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
             <button type="button" onClick={() => setCreateOpen(false)} style={touchBtn('secondary')}>Cancel</button>
@@ -904,10 +929,10 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
 
       <DetailDrawer
         open={Boolean(selectedAssignment)}
-        breadcrumbs={['MBMC Health Control', 'ASHA Work', selectedAssignment?.assignmentCode || 'Work']}
+        breadcrumbs={['Health Control', 'ASHA Work', selectedAssignment?.assignmentCode || 'Work']}
         title={selectedAssignment?.title || 'Activity Details'}
-        subtitle={`${selectedAssignment?.assignmentCode || ''} · Assigned to ${selectedAssignment?.assignedToName || selectedAssignment?.assignedToPhone || '—'}`}
-        backLabel="Back to ASHA Work"
+        subtitle={`${selectedAssignment?.assignmentCode || ''} · ${selectedAssignment?.assignedToName || selectedAssignment?.assignedToPhone || '—'}`}
+        backLabel="Back"
         onClose={() => setSelectedAssignment(null)}
       >
         {selectedAssignment && (
@@ -919,7 +944,7 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
                 <div><strong>Work Type:</strong> {TASK_TYPE_LABELS[selectedAssignment.taskType] || plainStatus(selectedAssignment.taskType)}</div>
                 <div><strong>Target Place:</strong> {selectedAssignment.buildingName || 'General Area'} {selectedAssignment.flatUnitNumber || ''}</div>
                 <div><strong>Due Date:</strong> {fmtDate(selectedAssignment.dueAt)}</div>
-                <div><strong>Phone Update:</strong> {plainStatus(selectedAssignment.mobileSyncTaskStatus || 'Pending')}</div>
+                <div><strong>App Sync:</strong> {plainStatus(selectedAssignment.mobileSyncTaskStatus || 'Pending')}</div>
               </div>
               {selectedAssignment.instructions && (
                 <div style={{ marginTop: '10px', padding: '10px', backgroundColor: '#F8FAFC', borderRadius: '8px', fontSize: '13px' }}>
@@ -947,10 +972,10 @@ export function MbmcAssignmentsPage({ initialView = 'tasks' }) {
 
       <DetailDrawer
         open={Boolean(selectedVisit)}
-        breadcrumbs={['MBMC Health Control', 'ASHA Work', `Visit #${selectedVisit?.id || ''}`]}
+        breadcrumbs={['Health Control', 'ASHA Work', `Visit #${selectedVisit?.id || ''}`]}
         title={`Field Visit #${selectedVisit?.id || ''}`}
         subtitle={`${selectedVisit?.ashaWorkerName || selectedVisit?.ashaWorkerPhone || ''} · ${selectedVisit?.facilityName || 'MBMC'}`}
-        backLabel="Back to ASHA Work"
+        backLabel="Back"
         onClose={() => setSelectedVisit(null)}
       >
         {selectedVisit && (

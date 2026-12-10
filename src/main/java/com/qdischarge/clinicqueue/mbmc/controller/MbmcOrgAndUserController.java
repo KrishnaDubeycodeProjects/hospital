@@ -49,7 +49,7 @@ public class MbmcOrgAndUserController {
     @GetMapping("/org/tree")
     public ResponseEntity<Map<String, Object>> orgTree() {
         init();
-        MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.ORG_VIEW);
+        MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.OVERVIEW_VIEW);
         List<Map<String, Object>> units = jdbc.queryForList(
                 "SELECT id, unit_type AS \"unitType\", name, official_code AS \"officialCode\", parent_id AS \"parentId\", " +
                 "is_active AS \"isActive\", effective_from AS \"effectiveFrom\", effective_to AS \"effectiveTo\", notes " +
@@ -79,6 +79,13 @@ public class MbmcOrgAndUserController {
                 (scopedFac != null ? "WHERE s.facility_id = :fid " : "") +
                 "ORDER BY s.name",
                 facParams);
+        if (!p.can(MbmcPermission.ASHA_VIEW)) {
+            areas = areas.stream().map(a -> {
+                Map<String, Object> copy = new LinkedHashMap<>(a);
+                copy.put("assignedAshaPhone", MbmcAccessService.maskPhone(str(a.get("assignedAshaPhone"))));
+                return copy;
+            }).toList();
+        }
 
         return ResponseEntity.ok(Map.of(
                 "units", units,

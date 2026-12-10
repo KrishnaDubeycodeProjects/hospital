@@ -227,16 +227,22 @@ export interface SurveyResponse {
 }
 
 export interface FollowUpTask {
-  id: string; // UUID
+  id: string; // UUID or server offlineId (e.g. mbmc-assign-123)
+  serverId?: number;
+  offlineId?: string;
   familyUnitId: string;
   familyMemberId: string;
   initials: string;
   name: string;
   taskType: string;
+  title?: string;
+  description?: string;
+  status?: string;
   dueDate: string;
   urgencyDays: string;
   isCompleted: boolean;
   completedAt?: string;
+  isSupervisorTask?: boolean;
   ashaWorkerPhone: string;
   phone?: string;
   abhaNumber?: string;

@@ -860,7 +860,6 @@ export class SyncApi {
           }
 
           if (remoteData.followUps && Array.isArray(remoteData.followUps)) {
-            await OfflineStorageService.applyRemoteFollowUpStatus(remoteData.followUps);
             for (const remTask of remoteData.followUps) {
               if (remTask.taskType === 'REFERRAL_MISSED' && remTask.status === 'PENDING') {
                 const days = remTask.title?.includes('15')
@@ -884,6 +883,8 @@ export class SyncApi {
                 newReferralsCount++;
               }
             }
+            const addedRemoteTasks = await OfflineStorageService.applyRemoteFollowUpStatus(remoteData.followUps);
+            newReferralsCount += addedRemoteTasks;
           }
 
           if (typeof remoteData?.serverTimestamp === 'string' && remoteData.serverTimestamp.trim()) {

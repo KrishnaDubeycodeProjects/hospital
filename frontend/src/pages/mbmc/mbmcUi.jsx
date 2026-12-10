@@ -31,6 +31,28 @@ export function useMbmc() {
   return ctx;
 }
 
+export function MbmcRequirePerm({ perm, children, onBack }) {
+  const { hasPerm } = useMbmc();
+  if (!perm || hasPerm(perm)) return children;
+  return (
+    <div style={{ maxWidth: '520px', margin: '28px auto' }}>
+      <NoticeBanner
+        tone="warning"
+        title="Access Restricted"
+        action={
+          onBack ? (
+            <button type="button" onClick={onBack} style={mbmcBtnStyle('secondary')}>
+              Overview
+            </button>
+          ) : null
+        }
+      >
+        Your role does not include this section.
+      </NoticeBanner>
+    </div>
+  );
+}
+
 export const fmtDate = fmtDateHelper;
 export const fmtDateTime = fmtDateTimeHelper;
 export const statusTone = statusToneHelper;
@@ -210,7 +232,7 @@ export function NoticeBanner({ tone = 'info', title, children, action }) {
   );
 }
 
-export function LoadingBlock({ text = 'Loading records...' }) {
+export function LoadingBlock({ text = 'Loading...' }) {
   return (
     <div style={{ padding: '36px 20px', textAlign: 'center', color: '#64748B', fontSize: '13.5px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
       <Loader2 size={18} className="spin" />
@@ -219,7 +241,7 @@ export function LoadingBlock({ text = 'Loading records...' }) {
   );
 }
 
-export function EmptyState({ title = 'No records found', description, action }) {
+export function EmptyState({ title = 'No records', description, action }) {
   return (
     <div style={{ padding: '34px 20px', textAlign: 'center', color: '#64748B' }}>
       <Clock size={26} style={{ opacity: 0.45, marginBottom: '8px' }} />
@@ -237,7 +259,7 @@ export function EmptyState({ title = 'No records found', description, action }) 
 export function DataTable({
   columns,
   rows,
-  emptyText = 'No records match your filters.',
+  emptyText = 'No records found',
   emptyDescription,
   onRowClick,
   loading = false,

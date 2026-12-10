@@ -182,6 +182,7 @@ export interface PriorityWorkItem {
   daysDelta: number; // positive = days overdue, negative = days until due, 0 = due today
   sortScore: number;
   openTarget: 'childVax' | 'pregnancy' | 'family' | 'followup';
+  isSupervisorTask?: boolean;
 }
 
 /**
@@ -1289,19 +1290,27 @@ export function computeMyPriorities(input: {
   const areaOf = (f?: FamilyUnit) => f?.areaName || f?.villageName || '—';
   const bldgOf = (f?: FamilyUnit) => (f ? formatBuildingLabel(f) : '—');
 
-  // 1. Unresolved hospital / CHO referrals & explicit follow-ups
+  // 1. Unresolved hospital / CHO referrals & explicit follow-ups & MHO-assigned tasks
   for (const task of input.followUps) {
     if (task.isCompleted) continue;
     const fam = famById.get(task.familyUnitId);
     const isHospitalMissed = task.taskType.includes('Hospital Referral Missed');
     const isChoPending = task.referredToCho && task.choStatus !== 'APPROVED_CHO';
+    const isSupervisor = Boolean(
+      task.isSupervisorTask ||
+        String(task.offlineId || task.id).startsWith('mbmc-assign-') ||
+        (task.title && /^\[MBMC-/i.test(task.title))
+    );
+    const cleanTitle = (task.title || task.referralReason || task.taskType || '')
+      .replace(/^\[[^\]]*\]\s*/, '')
+      .trim();
     const dueObj = parseClinicalDate(task.dueDate);
     const delta = dueObj ? diffDays(todayMidnight, dueObj) : 0;
     const isOverdue = isHospitalMissed || delta > 0 || task.dueDate.toLowerCase().includes('overdue');
     const level: HealthcarePriorityLevel =
       isOverdue || isChoPending
         ? 'Urgent'
-        : dueObj && delta >= -7
+        : isSupervisor || (dueObj && delta >= -7)
         ? 'Due'
         : dueObj && delta >= -30
         ? 'Upcoming'
@@ -1329,22 +1338,31 @@ export function computeMyPriorities(input: {
         ? `Missed hospital visit (${task.referralReason || task.taskType})`
         : isChoPending
         ? `Waiting for supervisor review (${task.referralReason || task.taskType})`
-        : task.taskType,
+        : isSupervisor
+        ? `MHO Task: ${cleanTitle || task.taskType}`
+        : cleanTitle || task.taskType,
       reasonMr: isHospitalMissed
         ? `चुकलेली रुग्णालय भेट (${task.referralReason || task.taskType})`
         : isChoPending
         ? `सीएचओ तपासणी बाकी (${task.referralReason || task.taskType})`
-        : task.taskType,
-      requiredActionEn: isOverdue
+        : isSupervisor
+        ? `MHO कार्य: ${cleanTitle || task.taskType}`
+        : cleanTitle || task.taskType,
+      requiredActionEn: isSupervisor
+        ? task.description || 'Complete supervisor-assigned task'
+        : isOverdue
         ? 'Call or visit family and complete follow-up'
         : 'Complete scheduled follow-up visit',
-      requiredActionMr: isOverdue
+      requiredActionMr: isSupervisor
+        ? task.description || 'पर्यवेक्षकाने दिलेले कार्य पूर्ण करा'
+        : isOverdue
         ? 'कुटुंबाशी संपर्क साधून पाठपुरावा पूर्ण करा'
         : 'नियोजित पाठपुरावा भेट पूर्ण करा',
       dueDateIso: dueObj ? formatClinicalDate(dueObj) : null,
       daysDelta: delta,
       sortScore: bandForPriority(level) - Math.min(365, Math.max(-365, delta)),
       openTarget: 'followup',
+      ...(isSupervisor ? { isSupervisorTask: true } : {}),
     });
   }
 

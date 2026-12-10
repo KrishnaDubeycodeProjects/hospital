@@ -454,16 +454,29 @@ public class MbmcFinanceAndReportsController {
                 new MapSqlParameterSource("id", id));
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Claim not found");
         Map<String, Object> claim = rows.get(0);
+        Integer claimFacId = claim.get("facility_id") instanceof Number n ? n.intValue() : null;
+        if (claimFacId != null) {
+            accessService.resolveFacilityScope(accessService.requirePrincipal(), claimFacId);
+        }
         String current = String.valueOf(claim.get("status"));
 
-        MbmcPermission requiredPerm = switch (targetStatus) {
-            case "VERIFIED" -> MbmcPermission.INCENTIVE_VERIFY;
-            case "MO_APPROVED" -> MbmcPermission.INCENTIVE_APPROVE;
-            case "ACCOUNTS_APPROVED", "EXPORTED", "PAID" -> MbmcPermission.INCENTIVE_ACCOUNTS_APPROVE;
-            case "REJECTED" -> MbmcPermission.INCENTIVE_VERIFY;
-            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid claim target status");
-        };
-        MbmcAccessService.MbmcPrincipal p = accessService.require(requiredPerm);
+        MbmcAccessService.MbmcPrincipal p;
+        if ("REJECTED".equals(targetStatus)) {
+            p = accessService.requirePrincipal();
+            if (!p.can(MbmcPermission.INCENTIVE_VERIFY)
+                    && !p.can(MbmcPermission.INCENTIVE_APPROVE)
+                    && !p.can(MbmcPermission.INCENTIVE_ACCOUNTS_APPROVE)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Missing permission to return claim");
+            }
+        } else {
+            MbmcPermission requiredPerm = switch (targetStatus) {
+                case "VERIFIED" -> MbmcPermission.INCENTIVE_VERIFY;
+                case "MO_APPROVED" -> MbmcPermission.INCENTIVE_APPROVE;
+                case "ACCOUNTS_APPROVED", "EXPORTED", "PAID" -> MbmcPermission.INCENTIVE_ACCOUNTS_APPROVE;
+                default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid claim target status");
+            };
+            p = accessService.require(requiredPerm);
+        }
 
         if ("REJECTED".equals(targetStatus) && reason == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rejection reason is mandatory");
@@ -510,25 +523,84 @@ public class MbmcFinanceAndReportsController {
     // Inventory & ASHA Kit Ledger
     // -------------------------------------------------------------------------
 
-    @GetMapping("/inventory")
+    @GetMapping({"/inventory", "/inventory/overview"})
     public ResponseEntity<Map<String, Object>> inventoryOverview(@RequestParam(required = false) Integer facilityId) {
         init();
         MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.INVENTORY_VIEW);
         Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
         MapSqlParameterSource fp = scopedFac != null ? new MapSqlParameterSource("fid", scopedFac) : new MapSqlParameterSource();
 
-        List<Map<String, Object>> stock = jdbc.queryForList(
+        List<Map<String, Object>> rawStock = jdbc.queryForList(
                 "SELECT b.id AS \"batchId\", i.id AS \"itemId\", i.item_code AS \"itemCode\", i.name AS \"itemName\", " +
                 "i.category, i.unit, i.reorder_threshold AS \"reorderThreshold\", " +
                 "b.facility_id AS \"facilityId\", fac.name AS \"facilityName\", b.batch_number AS \"batchNumber\", " +
                 "b.expiry_date AS \"expiryDate\", b.quantity_on_hand AS \"quantityOnHand\", " +
-                "(b.quantity_on_hand <= i.reorder_threshold) AS \"isLowStock\", " +
-                "(b.expiry_date IS NOT NULL AND b.expiry_date <= CURRENT_DATE + 60) AS \"isNearExpiry\" " +
+                "(b.quantity_on_hand <= 0) AS \"isOutOfStock\", " +
+                "(b.expiry_date IS NOT NULL AND b.expiry_date < CURRENT_DATE) AS \"isExpired\", " +
+                "(b.quantity_on_hand > 0 AND b.quantity_on_hand <= i.reorder_threshold) AS \"isLowStock\", " +
+                "(b.expiry_date IS NOT NULL AND b.expiry_date >= CURRENT_DATE AND b.expiry_date <= CURRENT_DATE + 60) AS \"isNearExpiry\" " +
                 "FROM clinicqueue.mbmc_inventory_batches b " +
                 "JOIN clinicqueue.mbmc_inventory_items i ON i.id = b.item_id " +
                 "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = b.facility_id " +
                 (scopedFac != null ? "WHERE b.facility_id = :fid " : "") +
-                "ORDER BY \"isLowStock\" DESC, \"isNearExpiry\" DESC, i.name", fp);
+                "ORDER BY \"isOutOfStock\" DESC, \"isExpired\" DESC, \"isLowStock\" DESC, \"isNearExpiry\" DESC, i.name", fp);
+
+        LocalDate today = LocalDate.now();
+        LocalDate nearExpiryCutoff = today.plusDays(60);
+        List<Map<String, Object>> stock = new ArrayList<>(rawStock.size());
+        Map<Integer, Integer> itemOnHandFromBatches = new HashMap<>();
+        Map<Integer, Integer> itemBatchCountFromBatches = new HashMap<>();
+
+        int inStockCount = 0;
+        int lowStockCount = 0;
+        int outOfStockCount = 0;
+        int nearExpiryCount = 0;
+        int expiredCount = 0;
+
+        for (Map<String, Object> row : rawStock) {
+            Map<String, Object> copy = new LinkedHashMap<>(row);
+            int qty = intOrZero(copy.get("quantityOnHand"));
+            Object rawThresh = copy.get("reorderThreshold") != null ? copy.get("reorderThreshold") : copy.get("reorderLevel");
+            int threshold = intOrZero(rawThresh);
+            LocalDate expiry = toLocalDateOrNull(copy.get("expiryDate"));
+
+            boolean isOutOfStock = qty <= 0;
+            boolean isExpired = expiry != null && expiry.isBefore(today);
+            boolean isLowStock = !isOutOfStock && qty <= threshold;
+            boolean isNearExpiry = !isExpired && expiry != null && !expiry.isAfter(nearExpiryCutoff);
+
+            String stockStatus;
+            if (isOutOfStock) {
+                stockStatus = "OUT_OF_STOCK";
+            } else if (isExpired) {
+                stockStatus = "EXPIRED";
+            } else if (isLowStock) {
+                stockStatus = "LOW_STOCK";
+            } else if (isNearExpiry) {
+                stockStatus = "NEAR_EXPIRY";
+            } else {
+                stockStatus = "IN_STOCK";
+            }
+
+            copy.put("isOutOfStock", isOutOfStock);
+            copy.put("isExpired", isExpired);
+            copy.put("isLowStock", isLowStock);
+            copy.put("isNearExpiry", isNearExpiry);
+            copy.put("stockStatus", stockStatus);
+            stock.add(copy);
+
+            if (isOutOfStock) outOfStockCount++;
+            if (isExpired) expiredCount++;
+            if (isLowStock) lowStockCount++;
+            if (isNearExpiry) nearExpiryCount++;
+            if ("IN_STOCK".equals(stockStatus)) inStockCount++;
+
+            Integer itemId = intOrNull(copy.get("itemId"));
+            if (itemId != null) {
+                itemOnHandFromBatches.merge(itemId, Math.max(0, qty), Integer::sum);
+                itemBatchCountFromBatches.merge(itemId, 1, Integer::sum);
+            }
+        }
 
         List<Map<String, Object>> ledger = jdbc.queryForList(
                 "SELECT l.id, i.name AS \"itemName\", b.batch_number AS \"batchNumber\", fac.name AS \"facilityName\", " +
@@ -541,11 +613,52 @@ public class MbmcFinanceAndReportsController {
                 (scopedFac != null ? "WHERE l.facility_id = :fid " : "") +
                 "ORDER BY l.created_at DESC, l.id DESC LIMIT 100", fp);
 
-        List<Map<String, Object>> items = jdbc.queryForList(
-                "SELECT id, item_code AS \"itemCode\", name, category, unit, reorder_threshold AS \"reorderThreshold\" " +
-                "FROM clinicqueue.mbmc_inventory_items WHERE is_active = TRUE ORDER BY name", Map.of());
+        List<Map<String, Object>> rawItems = jdbc.queryForList(
+                "SELECT i.id, i.item_code AS \"itemCode\", i.name, i.category, i.unit, i.reorder_threshold AS \"reorderThreshold\", " +
+                "COALESCE(SUM(b.quantity_on_hand), 0) AS \"totalOnHand\", COUNT(b.id) AS \"batchCount\" " +
+                "FROM clinicqueue.mbmc_inventory_items i " +
+                "LEFT JOIN clinicqueue.mbmc_inventory_batches b ON b.item_id = i.id " +
+                (scopedFac != null ? "AND b.facility_id = :fid " : "") +
+                "WHERE i.is_active = TRUE " +
+                "GROUP BY i.id, i.item_code, i.name, i.category, i.unit, i.reorder_threshold " +
+                "ORDER BY i.name", fp);
 
-        return ResponseEntity.ok(Map.of("stock", stock, "ledger", ledger, "items", items));
+        List<Map<String, Object>> items = new ArrayList<>(rawItems.size());
+        for (Map<String, Object> item : rawItems) {
+            Map<String, Object> copy = new LinkedHashMap<>(item);
+            Integer itemId = intOrNull(copy.get("id"));
+            int totalOnHand = copy.containsKey("totalOnHand")
+                    ? intOrZero(copy.get("totalOnHand"))
+                    : itemOnHandFromBatches.getOrDefault(itemId, 0);
+            int batchCount = copy.containsKey("batchCount")
+                    ? intOrZero(copy.get("batchCount"))
+                    : itemBatchCountFromBatches.getOrDefault(itemId, 0);
+            int threshold = intOrZero(copy.get("reorderThreshold") != null ? copy.get("reorderThreshold") : copy.get("reorderLevel"));
+            String itemStatus = totalOnHand <= 0 ? "OUT_OF_STOCK" : (totalOnHand <= threshold ? "LOW_STOCK" : "IN_STOCK");
+            copy.put("totalOnHand", totalOnHand);
+            copy.put("batchCount", batchCount);
+            copy.put("stockStatus", itemStatus);
+            if (scopedFac != null) {
+                copy.put("facilityId", scopedFac);
+            }
+            items.add(copy);
+        }
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("totalBatches", stock.size());
+        summary.put("inStockCount", inStockCount);
+        summary.put("lowStockCount", lowStockCount);
+        summary.put("outOfStockCount", outOfStockCount);
+        summary.put("nearExpiryCount", nearExpiryCount);
+        summary.put("expiredCount", expiredCount);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("facilityId", scopedFac);
+        response.put("summary", summary);
+        response.put("stock", stock);
+        response.put("ledger", ledger);
+        response.put("items", items);
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/inventory/transactions")
@@ -592,6 +705,10 @@ public class MbmcFinanceAndReportsController {
                     "SELECT quantity_on_hand, facility_id FROM clinicqueue.mbmc_inventory_batches WHERE id = :bid",
                     new MapSqlParameterSource("bid", batchId));
             if (bRows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found");
+            Integer batchFac = intOrNull(bRows.get(0).get("facility_id"));
+            if (batchFac != null && !batchFac.equals(facilityId)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected batch belongs to another health centre");
+            }
             int onHand = ((Number) bRows.get(0).get("quantity_on_hand")).intValue();
             if (onHand + delta < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Insufficient stock in batch (" + onHand + " available)");
@@ -1202,6 +1319,26 @@ public class MbmcFinanceAndReportsController {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    private static int intOrZero(Object o) {
+        Integer n = intOrNull(o);
+        return n != null ? n : 0;
+    }
+
+    private static LocalDate toLocalDateOrNull(Object o) {
+        if (o instanceof LocalDate ld) return ld;
+        if (o instanceof java.sql.Date d) return d.toLocalDate();
+        if (o instanceof java.sql.Timestamp ts) return ts.toLocalDateTime().toLocalDate();
+        if (o != null) {
+            String s = o.toString().trim();
+            if (s.length() >= 10) {
+                try {
+                    return LocalDate.parse(s.substring(0, 10));
+                } catch (Exception ignored) {}
+            }
+        }
+        return null;
     }
 
     private static BigDecimal decimalOrNull(Object o) {

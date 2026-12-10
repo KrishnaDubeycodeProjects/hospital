@@ -328,7 +328,7 @@ public class MbmcRegistryController {
             params.addValue("fid", scopedFac);
         }
         if (buildingName != null && !buildingName.isBlank()) {
-            sql.append(" AND LOWER(COALESCE(f.building_name,'')) = LOWER(:bname)");
+            sql.append(" AND LOWER(COALESCE(TRIM(f.building_name), '')) = LOWER(:bname)");
             params.addValue("bname", buildingName.trim());
         }
         if (Boolean.TRUE.equals(incompleteOnly)) {
@@ -361,10 +361,9 @@ public class MbmcRegistryController {
         Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
         StringBuilder sql = new StringBuilder(
                 "SELECT COALESCE(fac.name, 'Unassigned Facility') AS \"facilityName\", " +
-                "COALESCE(NULLIF(f.village_name, ''), 'Unspecified Locality') AS \"locality\", " +
-                "COALESCE(NULLIF(f.building_name, ''), 'Independent Houses') AS \"buildingName\", " +
-                "COALESCE(NULLIF(f.wing, ''), '-') AS \"wing\", " +
-                "COALESCE(NULLIF(f.floor, ''), '-') AS \"floor\", " +
+                "MIN(COALESCE(NULLIF(TRIM(f.village_name), ''), 'Unspecified Locality')) AS \"locality\", " +
+                "MIN(COALESCE(NULLIF(TRIM(f.building_name), ''), 'Independent Houses')) AS \"buildingName\", " +
+                "COUNT(DISTINCT NULLIF(TRIM(f.wing), '')) AS \"wingCount\", " +
                 "COUNT(*) AS \"householdCount\", " +
                 "COUNT(*) FILTER (WHERE f.last_visited_at >= NOW() - INTERVAL '30 days') AS \"visited30d\", " +
                 "COUNT(*) FILTER (WHERE (f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL)) AS \"overdueCount\" " +
@@ -376,8 +375,10 @@ public class MbmcRegistryController {
             sql.append(" AND f.facility_id = :fid");
             params.addValue("fid", scopedFac);
         }
-        sql.append(" GROUP BY fac.name, f.village_name, f.building_name, f.wing, f.floor " +
-                   "ORDER BY \"facilityName\", \"locality\", \"buildingName\", \"wing\", \"floor\"");
+        sql.append(" GROUP BY COALESCE(fac.name, 'Unassigned Facility'), " +
+                   "LOWER(COALESCE(NULLIF(TRIM(f.village_name), ''), 'Unspecified Locality')), " +
+                   "LOWER(COALESCE(NULLIF(TRIM(f.building_name), ''), 'Independent Houses')) " +
+                   "ORDER BY \"facilityName\", \"locality\", \"buildingName\"");
         return ResponseEntity.ok(jdbc.queryForList(sql.toString(), params));
     }
 
