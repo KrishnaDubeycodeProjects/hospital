@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -28,6 +27,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
+import { setBackGuard } from '../navigation/backGuard';
 import {
   FamilyProximityResult,
   validateProximityToFamily,
@@ -37,7 +37,7 @@ import { calculateEdd, parseClinicalDate, toIsoDate } from '../services/maternal
 import { color, useTr } from '../ui';
 import { LocationGateBanner } from './LocationGateBanner';
 import { SpeakButton } from './SpeakButton';
-import { MetricStrip, StepProgressTrack } from './VisualCharts';
+import { MetricStrip } from './VisualCharts';
 
 interface PregnancyCareModalProps {
   visible: boolean;
@@ -171,7 +171,16 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
     setCareTags(liveMember.pregnancyCare?.careTags || {});
   }, [liveMember?.id, visible]);
 
-  if (!liveMember || !timeline) return null;
+  useEffect(() => {
+    if (!visible || !liveMember || !timeline) return;
+    setBackGuard(() => {
+      onClose();
+      return true;
+    });
+    return () => setBackGuard(null);
+  }, [visible, liveMember, timeline, onClose]);
+
+  if (!visible || !liveMember || !timeline) return null;
 
   const handleLmpChange = (val: string) => {
     setLmpInput(val);
@@ -415,34 +424,37 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
           timeline.nextActionMilestone ? `Next action: ${timeline.nextActionMilestone.titleEn}.` : ''
         }`;
 
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.sheetKbd}
-        >
-          <View style={styles.sheet}>
-            <View style={styles.header}>
-              <View style={styles.headerText}>
-                <Text style={styles.title} numberOfLines={2}>{liveMember.name}</Text>
-                <Text style={styles.subtitle} numberOfLines={2}>
-                  {timeline.phase === 'POSTNATAL'
-                    ? tr('Postnatal Care (HBNC)', 'प्रसूतीपश्चात काळजी (HBNC)')
-                    : tr('Pregnancy Care (ANC)', 'गर्भवती काळजी (ANC)')}
-                  {timeline.gestationalWeeks != null ? ` · ${timeline.gestationalWeeks} ${tr('wks', 'आठवडे')}` : ''}
-                </Text>
-              </View>
-              <SpeakButton id={`preg-summary-${liveMember.id}`} text={progressSpeech} />
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel={tr('Close', 'बंद करा')}>
-                <X size={20} color={color.ink} />
-              </TouchableOpacity>
-            </View>
+  const shortEdd =
+    timeline.eddIso
+      ? timeline.eddIso.slice(0, 5)
+      : timeline.deliveryDateIso
+      ? timeline.deliveryDateIso.slice(0, 5)
+      : '—';
 
-            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+  return (
+    <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.sheetKbd}
+      >
+        <View style={styles.sheet}>
+          <View style={styles.header}>
+            <View style={styles.headerText}>
+              <Text style={styles.title} numberOfLines={1}>{liveMember.name}</Text>
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {timeline.phase === 'POSTNATAL' ? tr('PNC', 'प्रसूतीपश्चात') : tr('ANC', 'गर्भवती')}
+                {timeline.gestationalWeeks != null ? ` · ${timeline.gestationalWeeks}w` : ''}
+              </Text>
+            </View>
+            <SpeakButton id={`preg-summary-${liveMember.id}`} text={progressSpeech} />
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel={tr('Close', 'बंद करा')}>
+              <X size={20} color={color.ink} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <LocationGateBanner family={family} onStatusChange={setProximity} />
 
-            {/* Visual Progress & Milestone Track */}
             <MetricStrip
               items={[
                 {
@@ -468,7 +480,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                 },
                 {
                   key: 'edd',
-                  value: timeline.eddIso ? timeline.eddIso.slice(5) : timeline.deliveryDateIso ? timeline.deliveryDateIso.slice(5) : '—',
+                  value: shortEdd,
                   label: timeline.phase === 'POSTNATAL' ? tr('Delivered', 'प्रसूती') : 'EDD',
                   icon: HeartPulse,
                   tone: timeline.formallyHighRisk ? 'red' : 'neutral',
@@ -476,61 +488,36 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
               ]}
             />
 
-            <View style={styles.progressCard}>
-              <View style={styles.progressTop}>
-                <Text style={styles.sectionTitle}>
-                  {timeline.phase === 'POSTNATAL' ? tr('HBNC Stepper', 'प्रसूतीपश्चात टप्पे') : tr('ANC Stepper', 'ANC तपासणी टप्पे')}
-                </Text>
-                <SpeakButton id={`preg-progress-${liveMember.id}`} text={progressSpeech} />
-              </View>
-              <StepProgressTrack
-                steps={timeline.milestones.slice(0, 7).map((m) => ({
-                  key: m.id,
-                  label:
-                    timeline.phase === 'POSTNATAL'
-                      ? m.id.replace('PNC-', '')
-                      : m.id.replace('ANC-', 'ANC '),
-                  status:
-                    m.status === 'Completed'
-                      ? 'done'
-                      : m.status === 'Overdue' || m.status === 'Record Verification Required'
-                      ? 'overdue'
-                      : m.status === 'Due'
-                      ? 'active'
-                      : 'pending',
-                }))}
-              />
-              {timeline.nextActionMilestone ? (
-                <Text style={styles.nextActionText}>
-                  {tr('Next:', 'पुढील:')} {tr(timeline.nextActionMilestone.titleEn, timeline.nextActionMilestone.titleMr)}
-                  {timeline.nextActionMilestone.dueDateIso ? ` (${timeline.nextActionMilestone.dueDateIso})` : ''}
-                </Text>
-              ) : null}
-            </View>
+            {timeline.nextActionMilestone ? (
+              <Text style={styles.nextActionText} numberOfLines={1}>
+                {tr('Next:', 'पुढील:')} {tr(timeline.nextActionMilestone.titleEn, timeline.nextActionMilestone.titleMr)}
+                {timeline.nextActionMilestone.dueDateIso ? ` (${timeline.nextActionMilestone.dueDateIso})` : ''}
+              </Text>
+            ) : null}
 
             {/* Verification Alert (e.g. missing delivery date on postnatal record) */}
             {timeline.verificationIssueEn ? (
               <View style={styles.alertBox}>
                 <ShieldAlert size={16} color="#B91C1C" />
-                <Text style={[styles.alertText, { color: color.redText, fontWeight: '700' }]}>
+                <Text style={[styles.alertText, { color: color.redText, fontWeight: '700' }]} numberOfLines={2}>
                   {tr(timeline.verificationIssueEn, timeline.verificationIssueMr || timeline.verificationIssueEn)}
                 </Text>
               </View>
             ) : null}
 
             {/* Screening Alerts (Distinct from formal HRP diagnosis) */}
-            {timeline.screeningAlerts.map((alert, i) => (
+            {timeline.screeningAlerts.slice(0, 2).map((alert, i) => (
               <View key={i} style={styles.alertBox}>
-                <AlertTriangle size={16} color="#B45309" />
-                <Text style={styles.alertText}>{tr(alert.en, alert.mr)}</Text>
+                <AlertTriangle size={15} color="#B45309" />
+                <Text style={styles.alertText} numberOfLines={2}>{tr(alert.en, alert.mr)}</Text>
               </View>
             ))}
 
             {/* Dates & Registration */}
-            <Text style={styles.sectionTitle}>{tr('Registration & Gestation Dates', 'नोंदणी व तारखा')}</Text>
+            <Text style={styles.sectionTitle}>{tr('Dates', 'तारखा')}</Text>
             <View style={styles.row2}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.lbl}>{tr('Registration Date', 'नोंदणी तारीख')}</Text>
+                <Text style={styles.lbl}>{tr('Reg Date', 'नोंदणी')}</Text>
                 <TextInput
                   value={regDate}
                   onChangeText={setRegDate}
@@ -539,7 +526,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                 />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.lbl}>{tr('LMP Date', 'शेवटची मासिक पाळी')}</Text>
+                <Text style={styles.lbl}>{tr('LMP', 'शेवटची पाळी')}</Text>
                 <TextInput
                   value={lmpInput}
                   onChangeText={handleLmpChange}
@@ -549,7 +536,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
               </View>
             </View>
             <View>
-              <Text style={styles.lbl}>{tr('Expected Delivery Date (EDD)', 'संभाव्य प्रसूती तारीख (EDD)')}</Text>
+              <Text style={styles.lbl}>{tr('EDD', 'संभाव्य प्रसूती (EDD)')}</Text>
               <TextInput
                 value={eddInput}
                 onChangeText={setEddInput}
@@ -558,21 +545,12 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
               />
             </View>
 
-            {/* Read-only Formal HRP + Suspected High-Risk Screening Alert Toggle */}
+            {/* Formal HRP + Screening Alert */}
             <View style={styles.cardBox}>
-              <Text style={styles.checkTitle}>
-                {tr('Formal High-Risk Pregnancy (HRP) Status', 'अधिकृत उच्च-जोखीम गर्भधारणा (HRP) स्थिती')}
-              </Text>
               <Text style={styles.checkSub}>
                 {liveMember.isHrp
-                  ? tr(
-                      `Formally diagnosed HRP${liveMember.hrpRecordedBy ? ` (${liveMember.hrpRecordedBy})` : ''}.`,
-                      `अधिकृत HRP नोंदवलेले${liveMember.hrpRecordedBy ? ` (${liveMember.hrpRecordedBy})` : ''}.`
-                    )
-                  : tr(
-                      'Not formally diagnosed as HRP. Only CHO / ANM can authorise formal HRP status.',
-                      'अधिकृत HRP नोंदवलेले नाही. केवळ CHO / ANM अधिकृत HRP नोंदवू शकतात.'
-                    )}
+                  ? tr(`HRP (${liveMember.hrpRecordedBy || 'Verified'})`, `HRP (${liveMember.hrpRecordedBy || 'प्रमाणित'})`)
+                  : tr('HRP: None (CHO/ANM only)', 'HRP: नाही (केवळ CHO/ANM)')}
               </Text>
 
               {canAuthoriseHrp ? (
@@ -583,7 +561,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.checkTitle}>
-                        {tr('Authorise Formal HRP Status (CHO / ANM)', 'अधिकृत HRP स्थिती प्रमाणित करा (CHO / ANM)')}
+                        {tr('Formal HRP (CHO/ANM)', 'अधिकृत HRP (CHO/ANM)')}
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -591,7 +569,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                     <TextInput
                       value={hrpRecordedBy}
                       onChangeText={setHrpRecordedBy}
-                      placeholder={tr('Recorded by (Doctor / CHO / ANM name)', 'प्रमाणित करणाऱ्या डॉक्टर / ANM चे नाव')}
+                      placeholder={tr('Clinician name', 'डॉक्टर / ANM नाव')}
                       style={styles.input}
                     />
                   ) : null}
@@ -604,13 +582,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.checkTitle}>
-                    {tr('Suspected High-Risk Screening Alert', 'उच्च-जोखीम संशय तपासणी इशारा')}
-                  </Text>
-                  <Text style={styles.checkSub}>
-                    {tr(
-                      'Creates an ANM/CHO review referral without setting formal HRP diagnosis.',
-                      'अधिकृत HRP न लावता ANM/CHO तपासणीसाठी संदर्भ इशारा पाठवते.'
-                    )}
+                    {tr('High-Risk Screening Alert', 'उच्च-जोखीम संशय इशारा')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -823,12 +795,17 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
           </View>
         </KeyboardAvoidingView>
       </View>
-    </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'flex-end' },
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 100,
+    elevation: 24,
+    backgroundColor: 'rgba(15,23,42,0.55)',
+    justifyContent: 'flex-end',
+  },
   sheetKbd: { width: '100%', maxHeight: '92%' },
   sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '100%' },
   header: {

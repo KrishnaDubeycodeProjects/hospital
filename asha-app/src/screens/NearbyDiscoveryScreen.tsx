@@ -271,10 +271,7 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
         ) : null}
 
         <Text style={styles.ruleHint}>
-          {tr(
-            'Note: 500m discovery helps find households. Submitting family edits still requires being within 50m.',
-            'टीप: ५०० मी. शोध केवळ घरे शोधण्यासाठी आहे. नोंदीतील बदलांसाठी घरापासून ५० मीटरच्या आत असणे आवश्यक आहे.'
-          )}
+          {tr('500m discovery · 50m required to save', '५०० मी. शोध · जतन करण्यासाठी ५० मी. आवश्यक')}
         </Text>
       </View>
 

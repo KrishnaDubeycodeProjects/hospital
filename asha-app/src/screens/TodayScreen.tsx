@@ -30,7 +30,7 @@ import {
 import { ChildVaccinationModal } from '../components/ChildVaccinationModal';
 import { PregnancyCareModal } from '../components/PregnancyCareModal';
 import { SpeakButton } from '../components/SpeakButton';
-import { MetricStrip, StackedBarChart } from '../components/VisualCharts';
+import { MetricStrip } from '../components/VisualCharts';
 import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
@@ -220,11 +220,11 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   const actionButtonLabel = (item: PriorityWorkItem): string => {
     switch (item.openTarget) {
       case 'childVax':
-        return tr('Open Vaccine Card', 'लसीकरण कार्ड उघडा');
+        return tr('Vaccine Card', 'लसीकरण कार्ड');
       case 'pregnancy':
-        return tr('Open Pregnancy Care', 'गर्भधारणा कार्ड उघडा');
+        return tr('Pregnancy Care', 'गर्भधारणा कार्ड');
       case 'followup':
-        return tr('Open Follow-up', 'पाठपुरावा पहा');
+        return tr('Follow-up', 'पाठपुरावा');
       default:
         return tr('Open Family', 'कुटुंब उघडा');
     }
@@ -291,17 +291,6 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                   active: prioFilter === 'Routine',
                   onPress: () => setPrioFilter(prioFilter === 'Routine' ? 'all' : 'Routine'),
                 },
-              ]}
-            />
-
-            <StackedBarChart
-              title={tr('Health Priority Mix', 'आरोग्य प्राधान्य विभाग')}
-              totalLabel={prioFilter === 'all' ? `${priorities.length}` : `${visiblePriorities.length}/${priorities.length}`}
-              segments={[
-                { key: 'u', label: tr('Urgent', 'तातडीचे'), value: counts.urgent, tone: 'red', onPress: () => setPrioFilter(prioFilter === 'Urgent' ? 'all' : 'Urgent') },
-                { key: 'd', label: tr('Due', 'देय'), value: counts.due, tone: 'amber', onPress: () => setPrioFilter(prioFilter === 'Due' ? 'all' : 'Due') },
-                { key: 'up', label: tr('Upcoming', 'पुढील'), value: counts.upcoming, tone: 'info', onPress: () => setPrioFilter(prioFilter === 'Upcoming' ? 'all' : 'Upcoming') },
-                { key: 'r', label: tr('Routine', 'नियमित'), value: counts.routine, tone: 'neutral', onPress: () => setPrioFilter(prioFilter === 'Routine' ? 'all' : 'Routine') },
               ]}
             />
           </>
@@ -408,7 +397,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                           </Text>
                         </View>
 
-                        <Text style={styles.reasonText} numberOfLines={3}>
+                        <Text style={styles.reasonText} numberOfLines={1}>
                           {tr(item.reasonEn, item.reasonMr)}
                         </Text>
                       </Pressable>

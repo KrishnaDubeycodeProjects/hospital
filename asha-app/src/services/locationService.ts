@@ -2,7 +2,7 @@
  * Geodesic location capture, Haversine distance calculation, 50m family edit validation,
  * baseline capture for legacy households, and 500m nearby discovery helpers.
  */
-import { Linking, Platform } from 'react-native';
+import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import { GeoPointRecord, LocationEvidence } from '../types/storage';
 import { cachedLanguage } from '../utils/storedLanguage';
 
@@ -292,54 +292,119 @@ export async function acquireCurrentLocation(options?: {
   }
 
   try {
-    const existing = await Location.getForegroundPermissionsAsync();
-    let status = existing.status;
-    let canAskAgain = existing.canAskAgain;
+    let status: string = 'denied';
+    let canAskAgain = true;
 
-    if (status !== 'granted') {
-      if (!canAskAgain) {
-        return {
-          ok: false,
-          permissionStatus: 'blocked_permanent',
-          gpsEnabled: true,
-          errorCode: 'permission_blocked',
-          message: msg(
-            'Location permission is permanently denied. Open Android Settings to enable location access.',
-            'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
-          ),
-        };
-      }
-      if (!promptPermission) {
+    const canUseRnPerm =
+      Platform.OS === 'android' &&
+      PermissionsAndroid != null &&
+      typeof PermissionsAndroid.check === 'function' &&
+      typeof PermissionsAndroid.requestMultiple === 'function';
+
+    if (canUseRnPerm) {
+      const fineOk = await PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION
+      ).catch(() => false);
+      const coarseOk = fineOk
+        ? true
+        : await PermissionsAndroid.check(
+            PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION
+          ).catch(() => false);
+      if (fineOk || coarseOk) {
+        status = 'granted';
+      } else if (!promptPermission) {
         return {
           ok: false,
           permissionStatus: 'denied',
           gpsEnabled: true,
           errorCode: 'permission_denied',
           message: msg(
-            'Tap "Check Location" to grant GPS permission for 50m visit verification.',
-            '५० मी. पडताळणीसाठी GPS परवानगी देण्यासाठी "ठिकाण तपासा" दाबा.'
+            'Tap Check to allow GPS (50m check).',
+            '५० मी. तपासणीसाठी "तपासा" दाबा.'
           ),
         };
+      } else {
+        const reqMap = await PermissionsAndroid.requestMultiple([
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+          PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+        ]);
+        const fineRes = reqMap[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION];
+        const coarseRes = reqMap[PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION];
+        const granted =
+          fineRes === PermissionsAndroid.RESULTS.GRANTED ||
+          coarseRes === PermissionsAndroid.RESULTS.GRANTED;
+        if (!granted) {
+          const blocked =
+            fineRes === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN &&
+            coarseRes === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
+          return {
+            ok: false,
+            permissionStatus: blocked ? 'blocked_permanent' : 'denied',
+            gpsEnabled: true,
+            errorCode: blocked ? 'permission_blocked' : 'permission_denied',
+            message: blocked
+              ? msg(
+                  'Location blocked. Enable it in Settings.',
+                  'लोकेशन बंद आहे. सेटिंग्जमध्ये सुरू करा.'
+                )
+              : msg(
+                  'Location permission required.',
+                  'लोकेशन परवानगी आवश्यक आहे.'
+                ),
+          };
+        }
+        status = 'granted';
       }
-      const req = await Location.requestForegroundPermissionsAsync();
-      status = req.status;
-      canAskAgain = req.canAskAgain;
+    } else {
+      const existing = await Location.getForegroundPermissionsAsync();
+      status = existing.status;
+      canAskAgain = existing.canAskAgain;
+
       if (status !== 'granted') {
-        return {
-          ok: false,
-          permissionStatus: canAskAgain ? 'denied' : 'blocked_permanent',
-          gpsEnabled: true,
-          errorCode: canAskAgain ? 'permission_denied' : 'permission_blocked',
-          message: canAskAgain
-            ? msg(
-                'Location permission is required to record building and family locations.',
-                'इमारत आणि कुटुंबाचे लोकेशन नोंदवण्यासाठी लोकेशन परवानगी आवश्यक आहे.'
-              )
-            : msg(
-                'Location permission is permanently denied. Open Android Settings to enable location access.',
-                'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
-              ),
-        };
+        if (!canAskAgain) {
+          return {
+            ok: false,
+            permissionStatus: 'blocked_permanent',
+            gpsEnabled: true,
+            errorCode: 'permission_blocked',
+            message: msg(
+              'Location permission is permanently denied. Open Android Settings to enable location access.',
+              'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
+            ),
+          };
+        }
+        if (!promptPermission) {
+          return {
+            ok: false,
+            permissionStatus: 'denied',
+            gpsEnabled: true,
+            errorCode: 'permission_denied',
+            message: msg(
+              'Tap Check to allow GPS (50m check).',
+              '५० मी. तपासणीसाठी "तपासा" दाबा.'
+            ),
+          };
+        }
+        const req = await Location.requestForegroundPermissionsAsync();
+        status = req.status;
+        canAskAgain = req.canAskAgain;
+        if (status !== 'granted') {
+          return {
+            ok: false,
+            permissionStatus: canAskAgain ? 'denied' : 'blocked_permanent',
+            gpsEnabled: true,
+            errorCode: canAskAgain ? 'permission_denied' : 'permission_blocked',
+            message: canAskAgain
+              ? msg(
+                  'Location permission is required to record building and family locations.',
+                  'इमारत आणि कुटुंबाचे लोकेशन नोंदवण्यासाठी लोकेशन परवानगी आवश्यक आहे.'
+                )
+              : msg(
+                  'Location permission is permanently denied. Open Android Settings to enable location access.',
+                  'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
+                ),
+          };
+        }
       }
     }
 

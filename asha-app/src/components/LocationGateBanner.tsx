@@ -11,7 +11,6 @@ import {
 } from '../services/locationService';
 import { useOptionalOfflineData } from '../context/OfflineDataContext';
 import { color, useTr } from '../ui';
-import { SpeakButton } from './SpeakButton';
 
 type ExtendedProximityResult = FamilyProximityResult & {
   requiresBaselineCapture?: boolean;
@@ -26,7 +25,7 @@ interface LocationGateBannerProps {
 
 export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
   family,
-  autoCheck = true,
+  autoCheck = false,
   onStatusChange,
   onBaselineCaptured,
 }) => {
@@ -146,31 +145,17 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
   const isPoorAccuracy = Boolean(errCode === 'accuracy_poor');
 
   const message = isMockRejected
-    ? result?.message ||
-      tr(
-        'Mock or simulated GPS detected. Disable fake location apps and use real device GPS.',
-        'बनावट (Mock) GPS आढळले आहे. बनावट लोकेशन अ‍ॅप बंद करून खरे GPS वापरा.'
-      )
+    ? tr('Mock GPS detected. Disable fake GPS.', 'बनावट GPS आढळले. ते बंद करा.')
     : isPoorAccuracy
-    ? result?.message ||
-      tr(
-        'GPS signal accuracy is missing or poorer than 35 m. Step outside and retry.',
-        'GPS अचूकता उपलब्ध नाही किंवा ३५ मीटरपेक्षा जास्त आहे. मोकळ्या जागेत जाऊन पुन्हा प्रयत्न करा.'
-      )
+    ? tr(`Weak GPS (>35m). Step outside.`, `GPS सिग्नल कमी (>35 मी). मोकळ्या जागेत या.`)
     : result
     ? result.message
     : hasSavedGps
-    ? tr(
-        `Be within ${FAMILY_EDIT_RADIUS_METERS}m of this house (GPS accuracy ≤ 35m) to save changes.`,
-        `बदल जतन करण्यासाठी या घरापासून ${FAMILY_EDIT_RADIUS_METERS} मीटरच्या आत (GPS अचूकता ≤ ३५ मी) असणे आवश्यक आहे.`
-      )
-    : tr(
-        'Baseline house GPS location is missing. Stand at this house and tap "Capture Baseline House Location" before saving.',
-        'या घराचे मूळ GPS ठिकाण नोंदवलेले नाही. घरावर उभे राहून "घराचे मूळ ठिकाण नोंदवा" दाबा.'
-      );
+    ? tr(`50m GPS required on save`, `जतन करताना ५० मी. GPS आवश्यक`)
+    : tr(`No house GPS saved yet`, `घराचे GPS नोंदवलेले नाही`);
 
   const isPass = result?.valid === true && !isMockRejected && !isPoorAccuracy;
-  const isBlocked = (result != null && !result.valid) || isMockRejected || isPoorAccuracy || (!result && !hasSavedGps);
+  const isBlocked = Boolean(result && !result.valid) || isMockRejected || isPoorAccuracy || (!result && !hasSavedGps);
 
   return (
     <View
@@ -185,11 +170,11 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
           {checking ? (
             <ActivityIndicator size="small" color={color.accent} />
           ) : isPass ? (
-            <CheckCircle2 size={18} color={color.green} />
+            <CheckCircle2 size={16} color={color.green} />
           ) : isBlocked ? (
-            <ShieldAlert size={18} color={color.red} />
+            <ShieldAlert size={16} color={color.red} />
           ) : (
-            <MapPin size={18} color={color.accent} />
+            <MapPin size={16} color={color.accent} />
           )}
           <Text
             style={[
@@ -197,72 +182,61 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
               isPass && { color: color.greenText },
               isBlocked && { color: color.redText },
             ]}
+            numberOfLines={2}
           >
-            {tr('Location Check (50m)', 'ठिकाण तपासणी (५० मी.)')}
+            {message}
           </Text>
         </View>
-        <SpeakButton id={`loc-gate-${family?.id || 'none'}`} text={message} />
-      </View>
 
-      <Text style={styles.msg}>{message}</Text>
+        <View style={styles.actions}>
+          {needsBaseline && family ? (
+            <TouchableOpacity
+              onPress={handleCaptureBaseline}
+              disabled={capturingBaseline || checking}
+              style={styles.baselineBtn}
+              accessibilityRole="button"
+              accessibilityLabel={tr('Save House GPS', 'घर GPS जतन करा')}
+            >
+              <MapPin size={13} color={color.white} />
+              <Text style={styles.baselineText}>
+                {capturingBaseline ? '...' : tr('Set GPS', 'GPS नोंदवा')}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            onPress={() => runCheck(true)}
+            disabled={checking || capturingBaseline}
+            style={styles.retryBtn}
+            accessibilityRole="button"
+            accessibilityLabel={tr('Check Location', 'ठिकाण तपासा')}
+          >
+            <RefreshCw size={13} color={color.accent} />
+            <Text style={styles.retryText}>
+              {checking ? '...' : tr('Check', 'तपासा')}
+            </Text>
+          </TouchableOpacity>
+          {result &&
+          (result.errorCode === 'permission_denied' ||
+            result.errorCode === 'permission_blocked' ||
+            result.errorCode === 'gps_disabled') ? (
+            <TouchableOpacity
+              onPress={() => openDeviceLocationSettings()}
+              style={styles.settingsBtn}
+              accessibilityRole="button"
+              accessibilityLabel={tr('Open Location Settings', 'ठिकाण सेटिंग्ज उघडा')}
+            >
+              <Settings size={13} color={color.ink} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
 
       {result?.currentPoint ? (
         <Text style={styles.meta}>
-          {tr('Location:', 'ठिकाण:')} {result.currentPoint.latitude.toFixed(5)},{' '}
-          {result.currentPoint.longitude.toFixed(5)}
-          {result.currentPoint.accuracy != null
-            ? ` · ${tr('Signal', 'सिग्नल')}: ±${Math.round(result.currentPoint.accuracy)}m`
-            : ''}
-          {result.distanceMeters != null
-            ? ` · ${tr('Distance', 'अंतर')}: ${Math.round(result.distanceMeters)}m / ${FAMILY_EDIT_RADIUS_METERS}m`
-            : ''}
+          ±{result.currentPoint.accuracy != null ? Math.round(result.currentPoint.accuracy) : '?'}m
+          {result.distanceMeters != null ? ` · ${Math.round(result.distanceMeters)}m / ${FAMILY_EDIT_RADIUS_METERS}m` : ''}
         </Text>
       ) : null}
-
-      <View style={styles.actions}>
-        {needsBaseline && family ? (
-          <TouchableOpacity
-            onPress={handleCaptureBaseline}
-            disabled={capturingBaseline || checking}
-            style={styles.baselineBtn}
-            accessibilityRole="button"
-            accessibilityLabel={tr('Capture Baseline House Location', 'घराचे मूळ ठिकाण नोंदवा')}
-          >
-            <MapPin size={14} color={color.white} />
-            <Text style={styles.baselineText}>
-              {capturingBaseline
-                ? tr('Capturing Baseline...', 'मूळ ठिकाण घेत आहे...')
-                : tr('Capture Baseline House Location', 'घराचे मूळ ठिकाण नोंदवा')}
-            </Text>
-          </TouchableOpacity>
-        ) : null}
-        <TouchableOpacity
-          onPress={() => runCheck(true)}
-          disabled={checking || capturingBaseline}
-          style={styles.retryBtn}
-          accessibilityRole="button"
-          accessibilityLabel={tr('Check Location', 'ठिकाण तपासा')}
-        >
-          <RefreshCw size={14} color={color.accent} />
-          <Text style={styles.retryText}>
-            {checking ? tr('Checking location...', 'ठिकाण तपासत आहे...') : tr('Check Location', 'ठिकाण तपासा')}
-          </Text>
-        </TouchableOpacity>
-        {result &&
-        (result.errorCode === 'permission_denied' ||
-          result.errorCode === 'permission_blocked' ||
-          result.errorCode === 'gps_disabled') ? (
-          <TouchableOpacity
-            onPress={() => openDeviceLocationSettings()}
-            style={styles.settingsBtn}
-            accessibilityRole="button"
-            accessibilityLabel={tr('Open Location Settings', 'ठिकाण सेटिंग्ज उघडा')}
-          >
-            <Settings size={14} color={color.ink} />
-            <Text style={styles.settingsText}>{tr('Open Settings', 'सेटिंग्ज उघडा')}</Text>
-          </TouchableOpacity>
-        ) : null}
-      </View>
     </View>
   );
 };
@@ -273,13 +247,14 @@ export function extractLocationEvidence(res: FamilyProximityResult | null): Loca
 
 const styles = StyleSheet.create({
   box: {
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.canvas,
-    padding: 12,
-    marginBottom: 12,
-    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 8,
+    gap: 4,
   },
   boxOk: {
     borderColor: color.green,
@@ -298,40 +273,35 @@ const styles = StyleSheet.create({
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     flex: 1,
     minWidth: 0,
   },
   title: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     color: color.ink,
     flexShrink: 1,
   },
-  msg: {
-    fontSize: 13,
-    color: color.ink,
-    lineHeight: 19,
-  },
   meta: {
-    fontSize: 12,
+    fontSize: 11,
     color: color.muted,
     fontVariant: ['tabular-nums'],
   },
   actions: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 2,
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
   },
   retryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    minHeight: 44,
-    borderRadius: 10,
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 36,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: color.accent,
     backgroundColor: color.surface,
@@ -339,37 +309,35 @@ const styles = StyleSheet.create({
   baselineBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    minHeight: 44,
-    borderRadius: 10,
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 36,
+    borderRadius: 8,
     backgroundColor: color.accent,
   },
   baselineText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     color: color.white,
   },
   retryText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     color: color.accent,
   },
   settingsBtn: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    minHeight: 44,
-    borderRadius: 10,
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    minHeight: 36,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
   settingsText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
     color: color.ink,
   },

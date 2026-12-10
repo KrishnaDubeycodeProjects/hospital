@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -12,10 +11,8 @@ import {
 } from 'react-native';
 import {
   AlertCircle,
-  Calendar,
   Check,
   Clock,
-  HelpCircle,
   ShieldAlert,
   ShieldCheck,
   X,
@@ -27,6 +24,7 @@ import {
 } from '../types/storage';
 import { useLanguage } from '../context/LanguageContext';
 import { useOfflineData } from '../context/OfflineDataContext';
+import { setBackGuard } from '../navigation/backGuard';
 import {
   ComputedChildVaccineDose,
   generateChildImmunisationTimeline,
@@ -39,7 +37,7 @@ import { formatClinicalDate } from '../services/maternalMath';
 import { color, useTr } from '../ui';
 import { LocationGateBanner } from './LocationGateBanner';
 import { SpeakButton } from './SpeakButton';
-import { MetricStrip, StackedBarChart } from './VisualCharts';
+import { MetricStrip } from './VisualCharts';
 
 interface ChildVaccinationModalProps {
   visible: boolean;
@@ -110,8 +108,37 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
   const [draftAuthorised, setDraftAuthorised] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [doseTab, setDoseTab] = useState<'due' | 'all'>('due');
 
-  if (!liveChild || !timeline) return null;
+  useEffect(() => {
+    if (!visible || !liveChild || !timeline) return;
+    setEditingDose(null);
+    setSaveError('');
+    setBackGuard(() => {
+      onClose();
+      return true;
+    });
+    return () => setBackGuard(null);
+  }, [visible, liveChild?.childMemberId, !!timeline, onClose]);
+
+  const actionableDoses = useMemo(() => {
+    if (!timeline) return [];
+    return timeline.doses.filter(
+      (d) =>
+        d.status === 'Overdue' ||
+        d.status === 'Missed' ||
+        d.status === 'Due' ||
+        d.status === 'Record Verification Required'
+    );
+  }, [timeline]);
+
+  const displayedDoses = useMemo(() => {
+    if (!timeline) return [];
+    if (doseTab === 'due' && actionableDoses.length > 0) return actionableDoses;
+    return timeline.doses;
+  }, [timeline, doseTab, actionableDoses]);
+
+  if (!visible || !liveChild || !timeline) return null;
 
   const openEditor = (dose: ComputedChildVaccineDose) => {
     setSaveError('');
@@ -237,38 +264,33 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
         }`;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.sheetKbd}
-        >
-          <View style={styles.sheet}>
-            <View style={styles.header}>
-              <View style={styles.headerText}>
-                <Text style={styles.title} numberOfLines={2}>{liveChild.childName}</Text>
-                <Text style={styles.subtitle} numberOfLines={2}>
-                  {tr('Child Vaccination Schedule', 'बाल लसीकरण वेळापत्रक')} ·{' '}
-                  {timeline.dobIso ? `${tr('DOB', 'जन्मतारीख')}: ${timeline.dobIso}` : tr('DOB Missing', 'जन्मतारीख नाही')}
-                </Text>
-              </View>
-              <SpeakButton id={`child-vax-${liveChild.childMemberId}`} text={summarySpeech} />
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel={tr('Close', 'बंद करा')}>
-                <X size={20} color={color.ink} />
-              </TouchableOpacity>
+    <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.sheetKbd}
+      >
+        <View style={styles.sheet}>
+          <View style={styles.header}>
+            <View style={styles.headerText}>
+              <Text style={styles.title} numberOfLines={1}>{liveChild.childName}</Text>
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {timeline.dobIso ? `${tr('DOB', 'जन्मतारीख')}: ${timeline.dobIso}` : tr('DOB Missing', 'जन्मतारीख नाही')}
+              </Text>
             </View>
+            <SpeakButton id={`child-vax-${liveChild.childMemberId}`} text={summarySpeech} />
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel={tr('Close', 'बंद करा')}>
+              <X size={20} color={color.ink} />
+            </TouchableOpacity>
+          </View>
 
-            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <LocationGateBanner family={family} onStatusChange={setProximity} />
 
             {!timeline.dobReliable ? (
               <View style={styles.warnBox}>
-                <ShieldAlert size={18} color={color.accent} />
-                <Text style={styles.warnText}>
-                  {tr(
-                    timeline.verificationIssueEn || 'Date of birth verification required.',
-                    timeline.verificationIssueMr || 'जन्मतारीख पडताळणी आवश्यक आहे.'
-                  )}
+                <ShieldAlert size={16} color={color.accent} />
+                <Text style={styles.warnText} numberOfLines={2}>
+                  {tr('DOB verification needed', 'जन्मतारीख पडताळणी आवश्यक')}
                 </Text>
               </View>
             ) : null}
@@ -282,16 +304,24 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
               ]}
             />
 
-            <StackedBarChart
-              title={tr('Vaccination Progress', 'लसीकरण प्रगती')}
-              totalLabel={`${timeline.counts.administered}/${timeline.counts.total}`}
-              segments={[
-                { key: 'given', label: tr('Given', 'पूर्ण'), value: timeline.counts.administered, tone: 'green' },
-                { key: 'due', label: tr('Due', 'देय'), value: timeline.counts.due, tone: 'amber' },
-                { key: 'over', label: tr('Overdue', 'थकीत'), value: timeline.counts.overdue + timeline.counts.missed, tone: 'red' },
-                { key: 'rem', label: tr('Upcoming', 'पुढील'), value: timeline.counts.notYetDue + timeline.counts.deferred, tone: 'neutral' },
-              ]}
-            />
+            <View style={styles.filterRow}>
+              <TouchableOpacity
+                onPress={() => setDoseTab('due')}
+                style={[styles.filterPill, doseTab === 'due' && styles.filterPillActive]}
+              >
+                <Text style={[styles.filterText, doseTab === 'due' && styles.filterTextActive]}>
+                  {tr(`Due (${actionableDoses.length})`, `देय (${actionableDoses.length})`)}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setDoseTab('all')}
+                style={[styles.filterPill, doseTab === 'all' && styles.filterPillActive]}
+              >
+                <Text style={[styles.filterText, doseTab === 'all' && styles.filterTextActive]}>
+                  {tr(`All (${timeline.doses.length})`, `सर्व (${timeline.doses.length})`)}
+                </Text>
+              </TouchableOpacity>
+            </View>
 
             {editingDose ? (
               <View style={styles.editorCard}>
@@ -389,73 +419,29 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
               </View>
             ) : null}
 
-            {timeline.doses.map((dose) => {
+            {displayedDoses.map((dose) => {
               const meta = statusMeta(dose.status);
-              const lineSpeech =
-                language === 'mr'
-                  ? `${dose.vaccineNameMr}, वय ${dose.scheduledAgeMr}, स्थिती ${meta.label}. देय तारीख ${dose.dueDateIso || 'माहिती नाही'}.`
-                  : `${dose.vaccineNameEn}, scheduled ${dose.scheduledAgeEn}, status ${meta.label}. Due date ${dose.dueDateIso || 'unknown'}.`;
-
               return (
                 <View key={dose.key} style={styles.doseCard}>
                   <View style={styles.doseTop}>
                     <View style={styles.doseInfo}>
-                      <Text style={styles.doseName}>{tr(dose.vaccineNameEn, dose.vaccineNameMr)}</Text>
-                      <Text style={styles.doseMeta}>
-                        {dose.doseNumber} · {tr(dose.scheduledAgeEn, dose.scheduledAgeMr)}
-                        {dose.dueDateIso ? ` · ${tr('Due', 'देय')}: ${dose.dueDateIso}` : ''}
+                      <Text style={styles.doseName} numberOfLines={1}>{tr(dose.vaccineNameEn, dose.vaccineNameMr)}</Text>
+                      <Text style={styles.doseMeta} numberOfLines={1}>
+                        {tr(dose.scheduledAgeEn, dose.scheduledAgeMr)}
+                        {dose.dueDateIso ? ` · ${dose.dueDateIso}` : ''}
                       </Text>
                     </View>
-                    <SpeakButton id={`dose-${dose.key}`} text={lineSpeech} size="sm" />
-                  </View>
-
-                  {dose.awaitingLocalApproval ? (
-                    <Text style={styles.localApprovalNote}>
-                      {tr(
-                        'Regional vaccine — only given if approved in your area',
-                        'स्थानिक निर्देशानुसार — तुमच्या भागात लागू असल्यास दिली जाते'
-                      )}
-                    </Text>
-                  ) : null}
-
-                  <View style={styles.doseBottom}>
                     <View style={[styles.badge, { backgroundColor: meta.bg, borderColor: meta.border }]}>
-                      {dose.status === 'Administered' ? (
-                        <Check size={13} color={meta.text} />
-                      ) : dose.status === 'Overdue' || dose.status === 'Missed' ? (
-                        <AlertCircle size={13} color={meta.text} />
-                      ) : dose.status === 'Record Verification Required' ? (
-                        <HelpCircle size={13} color={meta.text} />
-                      ) : (
-                        <Clock size={13} color={meta.text} />
-                      )}
                       <Text style={[styles.badgeText, { color: meta.text }]}>
-                        {meta.label}
-                        {dose.daysOverdue > 0 ? ` (${dose.daysOverdue}d)` : ''}
+                        {meta.label}{dose.daysOverdue > 0 ? ` ${dose.daysOverdue}d` : ''}
                       </Text>
                     </View>
-
                     <TouchableOpacity onPress={() => openEditor(dose)} style={styles.updateBtn}>
-                      <Text style={styles.updateBtnText}>{tr('Update', 'नोंदवा')}</Text>
+                      <Text style={styles.updateBtnText}>{tr('Edit', 'नोंद')}</Text>
                     </TouchableOpacity>
                   </View>
-
                   {dose.actualDateIso ? (
-                    <Text style={styles.detailLine}>
-                      {tr('Given on', 'दिल्याची तारीख')}: {dose.actualDateIso}
-                      {dose.facilityOrProvider ? ` · ${dose.facilityOrProvider}` : ''}
-                    </Text>
-                  ) : null}
-                  {dose.deferralReason ? (
-                    <Text style={styles.detailLine}>
-                      {tr('Reason', 'कारण')}: {dose.deferralReason}
-                    </Text>
-                  ) : null}
-                  {dose.nextDoseNameEn ? (
-                    <Text style={styles.detailLine}>
-                      {tr('Next', 'पुढील')}: {dose.nextDoseNameEn}
-                      {dose.nextDoseDueDateIso ? ` (${dose.nextDoseDueDateIso})` : ''}
-                    </Text>
+                    <Text style={styles.detailLine}>{tr('Given:', 'दिले:')} {dose.actualDateIso}</Text>
                   ) : null}
                 </View>
               );
@@ -464,12 +450,34 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
           </View>
         </KeyboardAvoidingView>
       </View>
-    </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'flex-end' },
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 100,
+    elevation: 24,
+    backgroundColor: 'rgba(15,23,42,0.55)',
+    justifyContent: 'flex-end',
+  },
+  filterRow: { flexDirection: 'row', gap: 8 },
+  filterPill: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: color.canvas,
+  },
+  filterPillActive: {
+    borderColor: color.accent,
+    backgroundColor: color.accentSoft,
+  },
+  filterText: { fontSize: 12, fontWeight: '700', color: color.muted },
+  filterTextActive: { color: color.accentPressed },
   sheetKbd: { width: '100%', maxHeight: '92%' },
   sheet: { backgroundColor: color.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '100%' },
   header: {
