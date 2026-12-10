@@ -46,6 +46,7 @@ import { PregnancyCareModal } from '../components/PregnancyCareModal';
 import { VisitLogSheet, VisitLogTarget } from '../components/VisitLogSheet';
 import { LocationGateBanner } from '../components/LocationGateBanner';
 import { SpeakButton } from '../components/SpeakButton';
+import { useAuth } from '../context/AuthContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { calculatePregnancyMetrics } from '../services/maternalMath';
 import { formatBuildingLabel, formatTileLabel } from '../services/locationHeatmap';
@@ -100,7 +101,20 @@ const toneOfStatus = (s?: string): Tone =>
 
 export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo, familyName, onBack, onSelectMember }) => {
   const tr = useTr();
-  const { families, members, childVaccinations, visitLogs, addMember, updateFamily, markFamilyVisited, deleteMember, deleteFamily } = useOfflineData();
+  const { user } = useAuth();
+  const canAuthoriseHrp = user?.role === 'CHO' || user?.role === 'ANM';
+  const {
+    families,
+    members,
+    childVaccinations,
+    visitLogs,
+    addMember,
+    updateFamily,
+    markFamilyVisited,
+    deleteMember,
+    deleteFamily,
+    createReferralToCho,
+  } = useOfflineData();
 
   const currentFamily =
     families.find((f) => String(f.houseNumber) === String(houseNo)) ||
@@ -141,38 +155,74 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
   const [visitTarget, setVisitTarget] = useState<VisitLogTarget | null>(null);
   const [showPriority, setShowPriority] = useState(false);
   const [savingVisit, setSavingVisit] = useState(false);
+  const [priorityError, setPriorityError] = useState<string | null>(null);
   const recordVisit = async (p: Priority) => {
     if (!currentFamily) return;
+    setPriorityError(null);
     setSavingVisit(true);
     try {
-      await markFamilyVisited(currentFamily.id, p);
+      const locCheck = await validateProximityToFamily(currentFamily.location);
+      setProximity(locCheck);
+      if (!locCheck.valid) {
+        setPriorityError(locCheck.message);
+        return;
+      }
+      await markFamilyVisited(currentFamily.id, p, locCheck.evidence);
       setShowPriority(false);
       flash(tr('Visit recorded', 'भेट नोंदवली'));
+    } catch (e: any) {
+      setPriorityError(e?.message || tr('Could not record visit.', 'भेट नोंदवता आली नाही.'));
     } finally {
       setSavingVisit(false);
     }
   };
 
-  // Delete member
+  // Delete member (fresh per-mutation GPS validation at confirmation time)
   const [memberToDelete, setMemberToDelete] = useState<FamilyMember | null>(null);
+  const [deletingMember, setDeletingMember] = useState(false);
+  const [deleteMemberError, setDeleteMemberError] = useState<string | null>(null);
   const confirmDelete = async () => {
-    if (!memberToDelete) return;
-    const n = memberToDelete.name;
-    await deleteMember(memberToDelete.id);
-    setMemberToDelete(null);
-    flash(`${n} — ${tr('Removed', 'काढले')}`);
+    if (!memberToDelete || !currentFamily) return;
+    setDeleteMemberError(null);
+    setDeletingMember(true);
+    try {
+      const locCheck = await validateProximityToFamily(currentFamily.location);
+      setProximity(locCheck);
+      if (!locCheck.valid) {
+        setDeleteMemberError(locCheck.message);
+        return;
+      }
+      const n = memberToDelete.name;
+      await deleteMember(memberToDelete.id, locCheck.evidence);
+      setMemberToDelete(null);
+      flash(`${n} — ${tr('Removed', 'काढले')}`);
+    } catch (e: any) {
+      setDeleteMemberError(e?.message || tr('Could not remove member.', 'सदस्य काढता आला नाही.'));
+    } finally {
+      setDeletingMember(false);
+    }
   };
 
   // Delete family (migration / created in error). Soft-deleted on the server via the DELETE_FAMILY tombstone.
   const [confirmFamilyDelete, setConfirmFamilyDelete] = useState(false);
   const [deletingFamily, setDeletingFamily] = useState(false);
+  const [deleteFamilyError, setDeleteFamilyError] = useState<string | null>(null);
   const handleDeleteFamily = async () => {
     if (!currentFamily) return;
+    setDeleteFamilyError(null);
     setDeletingFamily(true);
     try {
-      await deleteFamily(currentFamily.id);
+      const locCheck = await validateProximityToFamily(currentFamily.location);
+      setProximity(locCheck);
+      if (!locCheck.valid) {
+        setDeleteFamilyError(locCheck.message);
+        return;
+      }
+      await deleteFamily(currentFamily.id, locCheck.evidence);
       setConfirmFamilyDelete(false);
       onBack();
+    } catch (e: any) {
+      setDeleteFamilyError(e?.message || tr('Could not remove family.', 'कुटुंब काढता आले नाही.'));
     } finally {
       setDeletingFamily(false);
     }
@@ -293,6 +343,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
   const [gender, setGender] = useState<Gender>('Female');
   const [isPregnant, setIsPregnant] = useState(false);
   const [isHrp, setIsHrp] = useState(false);
+  const [screeningAlert, setScreeningAlert] = useState(false);
   const [isChild, setIsChild] = useState(false);
   const [hasChronic, setHasChronic] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -314,6 +365,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setGender('Female');
     setIsPregnant(false);
     setIsHrp(false);
+    setScreeningAlert(false);
     setIsChild(false);
     setHasChronic(false);
     setFormError(null);
@@ -326,6 +378,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     if (digits && (n < LIMITS.pregnancyAgeMin || n > LIMITS.pregnancyAgeMax)) {
       setIsPregnant(false);
       setIsHrp(false);
+      setScreeningAlert(false);
     }
     if (n > 0 && n <= 5) setIsChild(true);
     else if (n > 18) setIsChild(false);
@@ -336,6 +389,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     if (g !== 'Female') {
       setIsPregnant(false);
       setIsHrp(false);
+      setScreeningAlert(false);
     }
   };
 
@@ -369,15 +423,17 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     }
     setSavingMember(true);
     try {
-      const locCheck = proximity?.valid
-        ? proximity
-        : await validateProximityToFamily(currentFamily.location);
+      // Fresh per-mutation GPS validation at exact submit time (never reuse cached proximity)
+      const locCheck = await validateProximityToFamily(currentFamily.location);
       setProximity(locCheck);
       if (!locCheck.valid) {
         setFormError(locCheck.message);
         return;
       }
-      await addMember(
+      const nowIso = new Date().toISOString();
+      const formalHrpAllowed = canAuthoriseHrp && pregnant && isHrp;
+      const alertActive = pregnant && screeningAlert;
+      const created = await addMember(
         {
           familyUnitId: currentFamily.id,
           name: cleanName,
@@ -390,13 +446,35 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           relationship: cleanRel,
           isAbhaLinked: false,
           isPregnant: pregnant,
-          isHrp: pregnant && isHrp,
+          isHrp: formalHrpAllowed ? true : false,
+          hrpRecordedBy: formalHrpAllowed ? user?.name || user?.role : undefined,
+          screeningAlert: alertActive || undefined,
+          screeningAlertAt: alertActive ? nowIso : undefined,
+          pregnancyCare: alertActive
+            ? {
+                screeningAlert: true,
+                screeningAlertAt: nowIso,
+                highRiskFactors: ['Suspected High-Risk Screening Alert'],
+                updatedAt: nowIso,
+              }
+            : undefined,
           isChild: isChild || (parsedAge != null && parsedAge <= 5),
           hasChronicCondition: hasChronic,
           chronicConditionType: hasChronic ? 'Chronic General' : undefined,
         },
         locCheck.evidence
       );
+      if (alertActive) {
+        await createReferralToCho({
+          familyUnitId: currentFamily.id,
+          familyMemberId: created.id,
+          name: created.name,
+          phone: created.phone,
+          houseNumber: currentFamily.houseNumber,
+          villageName: currentFamily.areaName || currentFamily.villageName,
+          reason: 'Suspected High-Risk Pregnancy Screening Alert (ANM/CHO review required)',
+        });
+      }
       resetForm();
       setShowAdd(false);
       flash(tr('Member added', 'सदस्य जोडला'));
@@ -458,9 +536,8 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     }
     setSavingFamily(true);
     try {
-      const locCheck = proximity?.valid
-        ? proximity
-        : await validateProximityToFamily(currentFamily.location);
+      // Fresh per-mutation GPS validation at exact submit time (never reuse cached proximity)
+      const locCheck = await validateProximityToFamily(currentFamily.location);
       setProximity(locCheck);
       if (!locCheck.valid) {
         setEditError(locCheck.message);
@@ -780,10 +857,13 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                         {meta}
                       </Text>
                     ) : null}
-                    {pregnant || m.isHrp || m.hasChronicCondition || child ? (
+                    {pregnant || m.isHrp || m.screeningAlert || m.pregnancyCare?.screeningAlert || m.hasChronicCondition || child ? (
                       <View style={styles.pillRow}>
                         {pregnant ? <StatusPill tone="accent" icon={Baby} label={tr('Pregnant', 'गरोदर')} /> : null}
                         {m.isHrp ? <StatusPill tone="red" icon={ShieldAlert} label="HRP" /> : null}
+                        {!m.isHrp && (m.screeningAlert || m.pregnancyCare?.screeningAlert) ? (
+                          <StatusPill tone="amber" icon={ShieldAlert} label={tr('Screening Alert', 'तपासणी इशारा')} />
+                        ) : null}
                         {m.hasChronicCondition ? <StatusPill tone="red" icon={HeartPulse} label={m.ncdDiagnosis || 'NCD'} /> : null}
                         {child ? <StatusPill tone="amber" icon={Syringe} label={tr('Infant', 'बाळ')} /> : null}
                       </View>
@@ -873,8 +953,14 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       ) : null}
 
       {/* Revisit priority */}
-      <Sheet visible={showPriority} onClose={() => setShowPriority(false)} title={tr('Next visit when?', 'पुढील भेट कधी?')} closeLabel={tr('Close', 'बंद करा')}>
+      <Sheet visible={showPriority} onClose={() => { setShowPriority(false); setPriorityError(null); }} title={tr('Next visit when?', 'पुढील भेट कधी?')} closeLabel={tr('Close', 'बंद करा')}>
         <View style={styles.sheetBody}>
+          <LocationGateBanner family={currentFamily} onStatusChange={setProximity} />
+          {priorityError ? (
+            <Card tone="red">
+              <Text style={[text.label, { color: color.redText }]}>{priorityError}</Text>
+            </Card>
+          ) : null}
           {priorities.map((p) => {
             const pal = tonePalette(p.tone);
             return (
@@ -904,28 +990,40 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       />
 
       {/* Delete member confirmation */}
-      <Sheet visible={!!memberToDelete} onClose={() => setMemberToDelete(null)} title={tr('Remove member?', 'सदस्य काढायचा?')} closeLabel={tr('Close', 'बंद करा')}>
+      <Sheet visible={!!memberToDelete} onClose={() => { if (!deletingMember) { setMemberToDelete(null); setDeleteMemberError(null); } }} title={tr('Remove member?', 'सदस्य काढायचा?')} closeLabel={tr('Close', 'बंद करा')}>
         <View style={styles.sheetBody}>
+          <LocationGateBanner family={currentFamily} onStatusChange={setProximity} />
           <Text style={text.body}>{memberToDelete?.name}</Text>
-          <Button label={tr('Remove', 'काढा')} icon={Trash2} variant="danger" onPress={confirmDelete} />
-          <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" onPress={() => setMemberToDelete(null)} />
+          {deleteMemberError ? (
+            <Card tone="red">
+              <Text style={[text.label, { color: color.redText }]}>{deleteMemberError}</Text>
+            </Card>
+          ) : null}
+          <Button label={tr('Remove', 'काढा')} icon={Trash2} variant="danger" loading={deletingMember} onPress={confirmDelete} />
+          <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" disabled={deletingMember} onPress={() => { setMemberToDelete(null); setDeleteMemberError(null); }} />
         </View>
       </Sheet>
 
       {/* Delete family confirmation */}
       <Sheet
         visible={confirmFamilyDelete}
-        onClose={() => setConfirmFamilyDelete(false)}
+        onClose={() => { if (!deletingFamily) { setConfirmFamilyDelete(false); setDeleteFamilyError(null); } }}
         title={tr('Do you want to remove this family?', 'तुम्हाला हे कुटुंब काढायचे आहे का?')}
         closeLabel={tr('Close', 'बंद करा')}
       >
         <View style={styles.sheetBody}>
+          <LocationGateBanner family={currentFamily} onStatusChange={setProximity} />
           <Text style={text.body}>
             {currentFamily ? `${tr('House', 'घर')} ${currentFamily.houseNumber} — ${currentFamily.headName}` : ''}
           </Text>
           <Text style={text.caption}>
             {tr('The family and all its members will be removed from the active list.', 'कुटुंब आणि त्याचे सर्व सदस्य सक्रिय यादीतून काढले जातील.')}
           </Text>
+          {deleteFamilyError ? (
+            <Card tone="red">
+              <Text style={[text.label, { color: color.redText }]}>{deleteFamilyError}</Text>
+            </Card>
+          ) : null}
           <Button
             label={tr('Yes, remove family', 'होय, कुटुंब काढा')}
             icon={Trash2}
@@ -933,7 +1031,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
             loading={deletingFamily}
             onPress={handleDeleteFamily}
           />
-          <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" onPress={() => setConfirmFamilyDelete(false)} />
+          <Button label={tr('Cancel', 'रद्द करा')} variant="secondary" disabled={deletingFamily} onPress={() => { setConfirmFamilyDelete(false); setDeleteFamilyError(null); }} />
         </View>
       </Sheet>
 
@@ -1118,13 +1216,25 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                 onPress={() => {
                   const next = !isPregnant;
                   setIsPregnant(next);
-                  if (!next) setIsHrp(false);
+                  if (!next) {
+                    setIsHrp(false);
+                    setScreeningAlert(false);
+                  }
                   if (next) setIsChild(false);
                 }}
               />
             ) : null}
             {canBePregnant && isPregnant ? (
-              <FlagToggle label="HRP" icon={ShieldAlert} tone="red" on={isHrp} onPress={() => setIsHrp(!isHrp)} />
+              <FlagToggle
+                label={tr('Suspected High-Risk Screening Alert', 'उच्च-जोखीम संशय इशारा')}
+                icon={ShieldAlert}
+                tone="amber"
+                on={screeningAlert}
+                onPress={() => setScreeningAlert(!screeningAlert)}
+              />
+            ) : null}
+            {canBePregnant && isPregnant && canAuthoriseHrp ? (
+              <FlagToggle label="HRP (CHO/ANM)" icon={ShieldAlert} tone="red" on={isHrp} onPress={() => setIsHrp(!isHrp)} />
             ) : null}
             {canBeChild ? (
               <FlagToggle
@@ -1138,6 +1248,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
                   if (next) {
                     setIsPregnant(false);
                     setIsHrp(false);
+                    setScreeningAlert(false);
                   }
                 }}
               />

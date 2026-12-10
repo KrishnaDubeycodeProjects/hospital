@@ -53,6 +53,7 @@ import {
   acquireCurrentLocation,
   LocationAcquisitionResult,
   openDeviceLocationSettings,
+  validateProximityToFamily,
 } from '../services/locationService';
 import {
   validateBuildingName,
@@ -209,11 +210,20 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     setCapturingBuildingGps(true);
     try {
       const res = await acquireCurrentLocation({ requireHighAccuracy: true });
-      setBuildingGpsState(res);
-      if (res.ok && res.point) {
-        setCapturedBuildingGps(res.point);
+      const pt = res.point;
+      const poorAcc = !pt || pt.accuracy == null || !Number.isFinite(pt.accuracy) || pt.accuracy <= 0 || pt.accuracy > 35;
+      if (!res.ok || !pt || pt.mocked || poorAcc) {
+        const msg = pt?.mocked
+          ? tr('Mock GPS detected. Disable fake location apps and retry.', 'बनावट GPS आढळले. ते बंद करून पुन्हा प्रयत्न करा.')
+          : poorAcc && res.ok
+          ? tr('GPS accuracy must be ≤ 35m. Step outside and retry.', 'GPS अचूकता ≤ ३५ मी असणे आवश्यक आहे. मोकळ्या जागेत जाऊन पुन्हा प्रयत्न करा.')
+          : res.message || tr('Location failed', 'ठिकाण मिळाले नाही');
+        setBuildingGpsState({ ...res, ok: false, message: msg });
+        setCapturedBuildingGps(null);
+        setFormError(msg);
       } else {
-        setFormError(res.message || tr('Location failed', 'ठिकाण मिळाले नाही'));
+        setBuildingGpsState(res);
+        setCapturedBuildingGps(pt);
       }
     } finally {
       setCapturingBuildingGps(false);
@@ -225,11 +235,20 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     setCapturingFamilyGps(true);
     try {
       const res = await acquireCurrentLocation({ requireHighAccuracy: true });
-      setFamilyGpsState(res);
-      if (res.ok && res.point) {
-        setCapturedFamilyGps(res.point);
+      const pt = res.point;
+      const poorAcc = !pt || pt.accuracy == null || !Number.isFinite(pt.accuracy) || pt.accuracy <= 0 || pt.accuracy > 35;
+      if (!res.ok || !pt || pt.mocked || poorAcc) {
+        const msg = pt?.mocked
+          ? tr('Mock GPS detected. Disable fake location apps and retry.', 'बनावट GPS आढळले. ते बंद करून पुन्हा प्रयत्न करा.')
+          : poorAcc && res.ok
+          ? tr('GPS accuracy must be ≤ 35m. Step outside and retry.', 'GPS अचूकता ≤ ३५ मी असणे आवश्यक आहे. मोकळ्या जागेत जाऊन पुन्हा प्रयत्न करा.')
+          : res.message || tr('Location failed', 'ठिकाण मिळाले नाही');
+        setFamilyGpsState({ ...res, ok: false, message: msg });
+        setCapturedFamilyGps(null);
+        setFormError(msg);
       } else {
-        setFormError(res.message || tr('Location failed', 'ठिकाण मिळाले नाही'));
+        setFamilyGpsState(res);
+        setCapturedFamilyGps(pt);
       }
     } finally {
       setCapturingFamilyGps(false);
@@ -321,6 +340,26 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
 
     setSaving(true);
     try {
+      // Fresh per-mutation GPS validation at exact submit time (rejects stale/mocked/>35m/out-of-range)
+      const locCheck = await validateProximityToFamily(capturedFamilyGps);
+      const pt = locCheck.currentPoint;
+      const poorAcc =
+        !pt ||
+        pt.accuracy == null ||
+        !Number.isFinite(pt.accuracy) ||
+        pt.accuracy <= 0 ||
+        pt.accuracy > 35;
+      if (!locCheck.valid || locCheck.mockDetected || poorAcc) {
+        setFormError(
+          locCheck.message ||
+            tr(
+              'Fresh high-accuracy (≤ 35m), non-mocked GPS within 50m of the house is required to save.',
+              'जतन करण्यासाठी घराच्या ५० मीटरच्या आत अचूक (≤ ३५ मी) व खरे GPS आवश्यक आहे.'
+            )
+        );
+        return;
+      }
+
       let buildingRecord = selectedExistingBuilding;
       if (!buildingRecord) {
         if (!capturedBuildingGps) {
@@ -348,37 +387,40 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         : newHouseNo.trim();
       const maxSeq = families.reduce((mx, f) => Math.max(mx, f.sequentialNumber || 0), 0);
 
-      await addFamily({
-        sequentialNumber: maxSeq + 1,
-        houseNumber: houseNumberNumericOrRaw,
-        headName: head,
-        primaryPhone: newPhone.trim(),
-        villageName: buildingRecord.areaName,
-        areaName: buildingRecord.areaName,
-        clusterType: buildingRecord.clusterType,
-        clusterName: buildingRecord.clusterName,
-        buildingId: buildingRecord.id,
-        buildingName: buildingRecord.buildingName,
-        wing: buildingRecord.wing,
-        floor: newFloor.trim() || undefined,
-        flatUnitNumber: newFlatUnitNumber.trim() || undefined,
-        location: capturedFamilyGps,
-        buildingLocation: buildingRecord.location,
-        toiletType: newToiletType,
-        waterSource: newWaterSource,
-        rationCardType: newRationCardType,
-        rationCardNumber: newRationCardNumber.trim() || undefined,
-        bplCard: newRationCardType === 'BPL' || newRationCardType === 'AAY',
-        visitIntervalDays: null,
-        nextVisitDate: '',
-        lastVisitedAt: null,
-        ashaWorkerPhone: user?.phone || getStorageWorkerPhone(),
-        status: 'noData',
-        totalMembers: 0,
-        hasPregnancy: false,
-        hasDisease: false,
-        hasChild: false,
-      });
+      await addFamily(
+        {
+          sequentialNumber: maxSeq + 1,
+          houseNumber: houseNumberNumericOrRaw,
+          headName: head,
+          primaryPhone: newPhone.trim(),
+          villageName: buildingRecord.areaName,
+          areaName: buildingRecord.areaName,
+          clusterType: buildingRecord.clusterType,
+          clusterName: buildingRecord.clusterName,
+          buildingId: buildingRecord.id,
+          buildingName: buildingRecord.buildingName,
+          wing: buildingRecord.wing,
+          floor: newFloor.trim() || undefined,
+          flatUnitNumber: newFlatUnitNumber.trim() || undefined,
+          location: pt,
+          buildingLocation: buildingRecord.location,
+          toiletType: newToiletType,
+          waterSource: newWaterSource,
+          rationCardType: newRationCardType,
+          rationCardNumber: newRationCardNumber.trim() || undefined,
+          bplCard: newRationCardType === 'BPL' || newRationCardType === 'AAY',
+          visitIntervalDays: null,
+          nextVisitDate: '',
+          lastVisitedAt: null,
+          ashaWorkerPhone: user?.phone || getStorageWorkerPhone(),
+          status: 'noData',
+          totalMembers: 0,
+          hasPregnancy: false,
+          hasDisease: false,
+          hasChild: false,
+        },
+        locCheck.evidence
+      );
 
       resetWizard();
       setShowAddModal(false);

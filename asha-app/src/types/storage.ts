@@ -14,6 +14,9 @@ export interface GeoPointRecord {
 export interface LocationEvidence extends GeoPointRecord {
   distanceMeters?: number;
   withinRadius?: boolean;
+  evidenceNonce?: string;
+  operationTimestamp?: string;
+  captureType?: 'PROXIMITY_VERIFIED' | 'BASELINE_CAPTURE';
 }
 
 export interface BuildingRecord {
@@ -85,6 +88,9 @@ export interface PregnancyCareRecord {
   ancVisits?: { visitNumber: 1 | 2 | 3 | 4; date: string; hb?: number; bpSys?: number; bpDia?: number; notes?: string }[];
   pncDays?: number[];
   pncVisits?: Record<string, { status: CareTagStatus; date?: string; notes?: string }>;
+  tdVisits?: Record<string, { status: CareTagStatus; date?: string; notes?: string }>;
+  screeningAlert?: boolean;
+  screeningAlertAt?: string;
   outcome?: 'Ongoing' | 'Delivered' | 'Abortion';
   outcomeDate?: string;
   updatedAt?: string;
@@ -141,6 +147,9 @@ export interface FamilyMember {
   deliveryOutcome?: DeliveryOutcome;
   isHrp?: boolean; // Formally recorded High Risk Pregnancy (HRP)
   hrpRecordedBy?: string;
+  hrpReviewedBy?: string;
+  screeningAlert?: boolean;
+  screeningAlertAt?: string;
   pregnancyCare?: PregnancyCareRecord;
   childVaccinations?: Record<string, ChildVaccineDoseRecord>;
   hasChronicCondition: boolean;

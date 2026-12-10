@@ -91,11 +91,12 @@ export const VisitLogSheet: React.FC<{
     }
     setSaving(true);
     try {
+      // Always perform a fresh per-mutation GPS validation (never reuse cached mount proximity)
       const locCheck =
         targetFamily != null
-          ? proximity?.valid
-            ? proximity
-            : await validateProximityToFamily(targetFamily.location)
+          ? await validateProximityToFamily(targetFamily.location)
+          : target.familyUnitId
+          ? await validateProximityToFamily(null)
           : null;
       if (locCheck) setProximity(locCheck);
       if (locCheck && !locCheck.valid) {
