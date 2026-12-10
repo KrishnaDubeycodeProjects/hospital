@@ -158,25 +158,40 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
       }
       val gpsEnabled = try { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Throwable) { false }
       val netEnabled = try { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) } catch (_: Throwable) { false }
-      if (!gpsEnabled && !netEnabled) {
+      val fusedEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        try {
+          lm.allProviders.contains(LocationManager.FUSED_PROVIDER) &&
+            lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+        } catch (_: Throwable) { false }
+
+      if (!gpsEnabled && !netEnabled && !fusedEnabled) {
         promise.reject("GPS_DISABLED", "Location providers disabled")
         return
       }
 
-      val provider = when {
-        highAccuracy && gpsEnabled -> LocationManager.GPS_PROVIDER
-        netEnabled -> LocationManager.NETWORK_PROVIDER
-        else -> LocationManager.GPS_PROVIDER
+      val providersToUse = mutableListOf<String>()
+      if (highAccuracy) {
+        if (fusedEnabled) providersToUse.add(LocationManager.FUSED_PROVIDER)
+        if (gpsEnabled) providersToUse.add(LocationManager.GPS_PROVIDER)
+        if (netEnabled) providersToUse.add(LocationManager.NETWORK_PROVIDER)
+      } else {
+        if (fusedEnabled) providersToUse.add(LocationManager.FUSED_PROVIDER)
+        if (netEnabled) providersToUse.add(LocationManager.NETWORK_PROVIDER)
+        if (gpsEnabled) providersToUse.add(LocationManager.GPS_PROVIDER)
       }
 
       val settled = AtomicBoolean(false)
       val handler = Handler(Looper.getMainLooper())
-      var cancelSignal: CancellationSignal? = null
-      var activeListener: LocationListener? = null
+      val listeners = mutableListOf<LocationListener>()
+      val cancelSignals = mutableListOf<CancellationSignal>()
+      var bestLocation: Location? = null
+      val targetAccMeters = if (highAccuracy) 35.0f else 100.0f
 
       val cleanup = {
-        try { cancelSignal?.cancel() } catch (_: Throwable) {}
-        activeListener?.let { l ->
+        for (sig in cancelSignals) {
+          try { sig.cancel() } catch (_: Throwable) {}
+        }
+        for (l in listeners) {
           try { lm.removeUpdates(l) } catch (_: Throwable) {}
         }
       }
@@ -201,9 +216,33 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
         }
       }
 
+      val onCandidate = { loc: Location ->
+        if (!settled.get()) {
+          if (isMockLocation(loc)) {
+            // Fail-closed immediately if any active provider reports mock location
+            safeResolve(loc)
+          } else {
+            val acc = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else Float.MAX_VALUE
+            val prev = bestLocation
+            val prevAcc = if (prev != null && prev.hasAccuracy() && prev.accuracy > 0f) prev.accuracy else Float.MAX_VALUE
+            if (prev == null || acc < prevAcc) {
+              bestLocation = loc
+            }
+            if (acc <= targetAccMeters) {
+              safeResolve(loc)
+            }
+          }
+        }
+      }
+
       val effectiveTimeout = timeoutMs.toLong().coerceIn(2000L, 15000L)
       handler.postDelayed({
         if (!settled.get()) {
+          val best = bestLocation
+          if (best != null) {
+            safeResolve(best)
+            return@postDelayed
+          }
           if (!highAccuracy) {
             val fallback = bestLastKnown(lm, 600_000L)
             if (fallback != null) {
@@ -218,41 +257,39 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
       handler.post {
         try {
           if (settled.get()) return@post
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val sig = CancellationSignal()
-            cancelSignal = sig
-            lm.getCurrentLocation(
-              provider,
-              sig,
-              ContextCompat.getMainExecutor(reactApplicationContext)
-            ) { loc ->
-              if (loc != null) {
-                safeResolve(loc)
-              } else if (!highAccuracy) {
-                val fallback = bestLastKnown(lm, 600_000L)
-                if (fallback != null) safeResolve(fallback)
-                else safeReject("UNAVAILABLE", "Location returned null")
-              } else {
-                safeReject("UNAVAILABLE", "GPS fix unavailable")
+          for (p in providersToUse.distinct()) {
+            try {
+              val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                  onCandidate(location)
+                }
+                @Deprecated("Deprecated in Android API 29")
+                override fun onStatusChanged(prov: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(prov: String) {}
+                override fun onProviderDisabled(prov: String) {}
               }
-            }
-          } else {
-            val listener = object : LocationListener {
-              override fun onLocationChanged(location: Location) {
-                safeResolve(location)
-              }
-              @Deprecated("Deprecated in Android API 29")
-              override fun onStatusChanged(p: String?, status: Int, extras: Bundle?) {}
-              override fun onProviderEnabled(p: String) {}
-              override fun onProviderDisabled(p: String) {}
-            }
-            activeListener = listener
-            lm.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
-            if (!highAccuracy && gpsEnabled && netEnabled && provider != LocationManager.GPS_PROVIDER) {
+              listeners.add(listener)
+              lm.requestLocationUpdates(p, 0L, 0f, listener, Looper.getMainLooper())
+            } catch (_: Throwable) {}
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
               try {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+                val sig = CancellationSignal()
+                cancelSignals.add(sig)
+                lm.getCurrentLocation(
+                  p,
+                  sig,
+                  ContextCompat.getMainExecutor(reactApplicationContext)
+                ) { loc ->
+                  if (loc != null) {
+                    onCandidate(loc)
+                  }
+                }
               } catch (_: Throwable) {}
             }
+          }
+          if (listeners.isEmpty() && cancelSignals.isEmpty()) {
+            safeReject("UNAVAILABLE", "No active location providers available")
           }
         } catch (t: Throwable) {
           safeReject("NATIVE_GPS_ERR", t.message ?: "GPS request failed")

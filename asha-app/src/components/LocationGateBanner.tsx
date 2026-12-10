@@ -147,7 +147,10 @@ export const LocationGateBanner: React.FC<LocationGateBannerProps> = ({
   const message = isMockRejected
     ? tr('Mock GPS detected. Disable fake GPS.', 'बनावट GPS आढळले. ते बंद करा.')
     : isPoorAccuracy
-    ? tr(`Weak GPS (>35m). Step outside.`, `GPS सिग्नल कमी (>35 मी). मोकळ्या जागेत या.`)
+    ? tr(
+        `Weak GPS (${result?.currentPoint?.accuracy != null ? `±${Math.round(result.currentPoint.accuracy)}m` : '>35m'}). Step outside.`,
+        `GPS सिग्नल कमी (${result?.currentPoint?.accuracy != null ? `±${Math.round(result.currentPoint.accuracy)} मी` : '>35 मी'}). मोकळ्या जागेत या.`
+      )
     : result
     ? result.message
     : hasSavedGps

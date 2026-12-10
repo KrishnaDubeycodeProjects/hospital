@@ -435,6 +435,82 @@ test('Client GPS enforcement: 35m accuracy limit, missing/0 accuracy rejection, 
   assert.ok(ok1.evidence.operationTimestamp);
 });
 
+test('50m GPS falls back cleanly to expo-location on NativeGps timeout/poor accuracy while failing closed on mock or coarse-only', async () => {
+  let nativeBehavior = 'throw';
+  let fineGranted = true;
+  let expoCalled = 0;
+  let expoPos = { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 12 }, timestamp: Date.now(), mocked: false };
+  const rt = loadRuntime({
+    mocks: {
+      'react-native': {
+        Platform: { OS: 'android' },
+        Linking: { openSettings: async () => {} },
+        PermissionsAndroid: {
+          PERMISSIONS: {
+            ACCESS_FINE_LOCATION: 'android.permission.ACCESS_FINE_LOCATION',
+            ACCESS_COARSE_LOCATION: 'android.permission.ACCESS_COARSE_LOCATION',
+          },
+          RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' },
+          check: async (perm) => (perm === 'android.permission.ACCESS_FINE_LOCATION' ? fineGranted : true),
+          requestMultiple: async () => ({
+            'android.permission.ACCESS_FINE_LOCATION': fineGranted ? 'granted' : 'denied',
+            'android.permission.ACCESS_COARSE_LOCATION': 'granted',
+          }),
+        },
+        NativeModules: {
+          NativeGps: {
+            hasServicesEnabled: async () => true,
+            getCurrentPosition: async () => {
+              if (nativeBehavior === 'throw') throw new Error('LOCATION_TIMEOUT');
+              if (nativeBehavior === 'coarse') return { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 65 }, timestamp: Date.now(), mocked: false };
+              if (nativeBehavior === 'mock') return { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 5 }, timestamp: Date.now(), mocked: true };
+              return { coords: { latitude: 19.2952, longitude: 72.8544, accuracy: 9 }, timestamp: Date.now(), mocked: false };
+            },
+          },
+        },
+      },
+      'expo-location': {
+        Accuracy: { BestForNavigation: 6, High: 4, Balanced: 3 },
+        hasServicesEnabledAsync: async () => true,
+        getForegroundPermissionsAsync: async () => ({ status: 'granted', canAskAgain: true }),
+        requestForegroundPermissionsAsync: async () => ({ status: 'granted', canAskAgain: true }),
+        getCurrentPositionAsync: async () => {
+          expoCalled += 1;
+          return expoPos;
+        },
+      },
+    },
+  });
+  const loc = rt.loadMod('services/locationService.ts');
+  const savedHouse = { latitude: 19.2952, longitude: 72.8544, capturedAt: '2026-12-09T10:00:00Z' };
+
+  // 1. NativeGps timeout -> falls back to expo-location High accuracy and passes 50m check
+  nativeBehavior = 'throw';
+  const r1 = await loc.validateProximityToFamily(savedHouse);
+  assert.equal(r1.valid, true);
+  assert.equal(expoCalled, 1);
+
+  // 2. NativeGps coarse (65m) -> falls back to expo-location (12m) and passes
+  nativeBehavior = 'coarse';
+  const r2 = await loc.validateProximityToFamily(savedHouse);
+  assert.equal(r2.valid, true);
+  assert.equal(expoCalled, 2);
+
+  // 3. NativeGps detects mock GPS -> fails closed immediately without invoking expo fallback
+  nativeBehavior = 'mock';
+  const r3 = await loc.validateProximityToFamily(savedHouse);
+  assert.equal(r3.valid, false);
+  assert.equal(r3.errorCode, 'mock_location');
+  assert.equal(expoCalled, 2);
+
+  // 4. Android coarse-only ("Approximate") permission cannot pass 50m high-accuracy check
+  nativeBehavior = 'ok';
+  fineGranted = false;
+  const r4 = await loc.validateProximityToFamily(savedHouse);
+  assert.equal(r4.valid, false);
+  assert.equal(r4.errorCode, 'permission_denied');
+});
+
 test('syncContract carries evidenceNonce, operationTimestamp, captureType across mutations and deletions', async () => {
   const asyncDisk = new Map();
   const secureDisk = new Map();

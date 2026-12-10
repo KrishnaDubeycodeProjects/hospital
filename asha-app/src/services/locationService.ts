@@ -305,7 +305,7 @@ export async function acquireCurrentLocation(options?: {
   }
 
   const nativeGps = getNativeGps();
-  const Location = nativeGps ? null : getExpoLocation();
+  let Location = nativeGps ? null : getExpoLocation();
   if (!nativeGps && !Location) {
     return {
       ok: false,
@@ -335,7 +335,9 @@ export async function acquireCurrentLocation(options?: {
         : await PermissionsAndroid.check(
             PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION
           ).catch(() => false);
-      if (fineOk || coarseOk) {
+      // For high-accuracy 50m verification, require ACCESS_FINE_LOCATION (Precise), not Approximate/Coarse only
+      const permSatisfied = requireAcc ? fineOk : fineOk || coarseOk;
+      if (permSatisfied) {
         status = 'granted';
       } else if (!promptPermission) {
         return {
@@ -344,8 +346,12 @@ export async function acquireCurrentLocation(options?: {
           gpsEnabled: true,
           errorCode: 'permission_denied',
           message: msg(
-            'Tap Check to allow GPS (50m check).',
-            '५० मी. तपासणीसाठी "तपासा" दाबा.'
+            requireAcc && coarseOk
+              ? 'Precise GPS required. Tap Check and allow Precise location.'
+              : 'Tap Check to allow GPS (50m check).',
+            requireAcc && coarseOk
+              ? 'अचूक (Precise) GPS आवश्यक आहे. "तपासा" दाबून परवानगी द्या.'
+              : '५० मी. तपासणीसाठी "तपासा" दाबा.'
           ),
         };
       } else {
@@ -355,13 +361,16 @@ export async function acquireCurrentLocation(options?: {
         ]);
         const fineRes = reqMap[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION];
         const coarseRes = reqMap[PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION];
-        const granted =
-          fineRes === PermissionsAndroid.RESULTS.GRANTED ||
-          coarseRes === PermissionsAndroid.RESULTS.GRANTED;
+        const granted = requireAcc
+          ? fineRes === PermissionsAndroid.RESULTS.GRANTED
+          : fineRes === PermissionsAndroid.RESULTS.GRANTED ||
+            coarseRes === PermissionsAndroid.RESULTS.GRANTED;
         if (!granted) {
           const blocked =
-            fineRes === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN &&
-            coarseRes === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
+            requireAcc
+              ? fineRes === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN
+              : fineRes === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN &&
+                coarseRes === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
           return {
             ok: false,
             permissionStatus: blocked ? 'blocked_permanent' : 'denied',
@@ -369,12 +378,20 @@ export async function acquireCurrentLocation(options?: {
             errorCode: blocked ? 'permission_blocked' : 'permission_denied',
             message: blocked
               ? msg(
-                  'Location blocked. Enable it in Settings.',
-                  'लोकेशन बंद आहे. सेटिंग्जमध्ये सुरू करा.'
+                  requireAcc && coarseRes === PermissionsAndroid.RESULTS.GRANTED
+                    ? 'Precise location is turned off. Open Settings -> Permissions -> Location -> Use precise location.'
+                    : 'Location blocked. Enable it in Settings.',
+                  requireAcc && coarseRes === PermissionsAndroid.RESULTS.GRANTED
+                    ? 'अचूक लोकेशन बंद आहे. सेटिंग्जमध्ये Precise location सुरू करा.'
+                    : 'लोकेशन बंद आहे. सेटिंग्जमध्ये सुरू करा.'
                 )
               : msg(
-                  'Location permission required.',
-                  'लोकेशन परवानगी आवश्यक आहे.'
+                  requireAcc
+                    ? 'Precise location permission is required for 50m check.'
+                    : 'Location permission required.',
+                  requireAcc
+                    ? '५० मी. तपासणीसाठी अचूक लोकेशन परवानगी आवश्यक आहे.'
+                    : 'लोकेशन परवानगी आवश्यक आहे.'
                 ),
           };
         }
@@ -457,6 +474,18 @@ export async function acquireCurrentLocation(options?: {
       };
     }
 
+    const pickBetterPos = (a: any, b: any) => {
+      if (!a || !a.coords) return b;
+      if (!b || !b.coords) return a;
+      const aMock = Boolean(a.mocked || a.coords?.mocked);
+      const bMock = Boolean(b.mocked || b.coords?.mocked);
+      if (aMock) return a;
+      if (bMock) return b;
+      const aAcc = typeof a.coords.accuracy === 'number' && a.coords.accuracy > 0 ? a.coords.accuracy : Infinity;
+      const bAcc = typeof b.coords.accuracy === 'number' && b.coords.accuracy > 0 ? b.coords.accuracy : Infinity;
+      return aAcc <= bAcc ? a : b;
+    };
+
     let pos: any = null;
     if (nativeGps) {
       if (!requireAcc && typeof nativeGps.getLastKnownPosition === 'function') {
@@ -471,7 +500,7 @@ export async function acquireCurrentLocation(options?: {
       }
       if (!pos) {
         try {
-          const timeoutMs = requireAcc ? 10000 : 7000;
+          const timeoutMs = requireAcc ? 8000 : 6000;
           pos = await withLocationTimeout(
             nativeGps.getCurrentPosition(requireAcc, timeoutMs),
             timeoutMs + 1000
@@ -482,35 +511,48 @@ export async function acquireCurrentLocation(options?: {
           }
         }
       }
-    } else if (Location) {
-      if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
-        try {
-          const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 180000 });
-          if (lastKnown && hasValidCoordinates(lastKnown.coords)) {
-            pos = lastKnown;
-          }
-        } catch {
-          // Fall through to live position fetch
-        }
-      }
+    }
 
-      if (!pos) {
-        const accuracyOption = requireAcc
-          ? Location.Accuracy?.High ?? 4
-          : Location.Accuracy?.Balanced ?? Location.Accuracy?.High ?? 3;
-        try {
-          pos = await withLocationTimeout(
-            Location.getCurrentPositionAsync({
-              accuracy: accuracyOption,
-              mayShowUserSettingsDialog: false,
-            } as any),
-            requireAcc ? 10000 : 7000
-          );
-        } catch {
-          if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
-            pos = await Location.getLastKnownPositionAsync({ maxAge: 600000 }).catch(() => null);
+    const nativeAcc = pos?.coords?.accuracy;
+    const nativeMocked = Boolean(pos?.mocked || pos?.coords?.mocked);
+    const needExpoFallback =
+      !nativeMocked &&
+      (!pos || !pos.coords || (requireAcc && !isAccuracyAcceptable(nativeAcc)));
+
+    if (needExpoFallback) {
+      Location = Location ?? getExpoLocation();
+      if (Location) {
+        let expoPos: any = null;
+        if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
+          try {
+            const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 180000 });
+            if (lastKnown && hasValidCoordinates(lastKnown.coords)) {
+              expoPos = lastKnown;
+            }
+          } catch {
+            // Fall through to live position fetch
           }
         }
+
+        if (!expoPos) {
+          const accuracyOption = requireAcc
+            ? Location.Accuracy?.BestForNavigation ?? Location.Accuracy?.High ?? 4
+            : Location.Accuracy?.Balanced ?? Location.Accuracy?.High ?? 3;
+          try {
+            expoPos = await withLocationTimeout(
+              Location.getCurrentPositionAsync({
+                accuracy: accuracyOption,
+                mayShowUserSettingsDialog: false,
+              } as any),
+              requireAcc ? 9000 : 7000
+            );
+          } catch {
+            if (!requireAcc && typeof Location.getLastKnownPositionAsync === 'function') {
+              expoPos = await Location.getLastKnownPositionAsync({ maxAge: 600000 }).catch(() => null);
+            }
+          }
+        }
+        pos = pickBetterPos(pos, expoPos);
       }
     }
 
