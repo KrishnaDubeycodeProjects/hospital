@@ -86,7 +86,7 @@ public class MbmcOperationsController {
         kpis.put("pendingIncentiveClaims", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE c.status IN ('DRAFT','VERIFIED','MO_APPROVED')" + (scopedFac != null ? " AND c.facility_id = :fid" : ""), fp));
 
         // Facility comparison (unified counts)
-        List<Map<String, Object>> facilityComparison = jdbc.queryForList(
+        List<Map<String, Object>> facilityComparison = new ArrayList<>(jdbc.queryForList(
                 "SELECT fac.id, fac.name, fac.facility_type AS \"facilityType\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE w.facility_id = fac.id AND (w.is_active IS NULL OR w.is_active = TRUE)) AS \"ashaCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"householdCount\", " +
@@ -96,7 +96,25 @@ public class MbmcOperationsController {
                 "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.due_at < CURRENT_DATE AND a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED')) AS \"overdueAssignments\" " +
                 "FROM clinicqueue.mbmc_facilities fac " +
                 (scopedFac != null ? "WHERE fac.id = :fid " : "WHERE fac.status = 'ACTIVE' ") +
-                "ORDER BY fac.facility_type, fac.name", fp);
+                "ORDER BY fac.facility_type, fac.name", fp));
+        if (scopedFac == null) {
+            String fFacUnassigned = "(f.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = f.facility_id AND fx.status = 'ACTIVE'))";
+            String aFacUnassigned = "(a.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = a.facility_id AND fx.status = 'ACTIVE'))";
+            Map<String, Object> extraComp = jdbc.queryForMap(
+                    "SELECT 0 AS id, 'Other / Unassigned Area' AS name, 'UNASSIGNED' AS \"facilityType\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE) AND (w.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = w.facility_id AND fx.status = 'ACTIVE'))) AS \"ashaCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + fFacUnassigned + ") AS \"householdCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + fFacUnassigned + " AND ((f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL))) AS \"householdsDue\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + aFacUnassigned + " AND a.status IN ('COMPLETED','VERIFIED')) AS \"completedAssignments\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + aFacUnassigned + " AND a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED','DRAFT')) AS \"openAssignments\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + aFacUnassigned + " AND a.due_at < CURRENT_DATE AND a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED')) AS \"overdueAssignments\"",
+                    fp);
+            long extraHouses = extraComp.get("householdCount") instanceof Number n ? n.longValue() : 0L;
+            long extraOpen = extraComp.get("openAssignments") instanceof Number n ? n.longValue() : 0L;
+            if (extraHouses > 0 || extraOpen > 0) {
+                facilityComparison.add(extraComp);
+            }
+        }
 
         // Daily visit completion trend (full 14-day series with exact camelCase keys)
         List<Map<String, Object>> rawTrend = jdbc.queryForList(

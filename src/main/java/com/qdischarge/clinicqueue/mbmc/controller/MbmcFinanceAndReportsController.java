@@ -649,7 +649,7 @@ public class MbmcFinanceAndReportsController {
                 "ORDER BY fac.facility_type, fac.name", fp);
 
         String w10 = d10("w.phone");
-        List<Map<String, Object>> byAsha = jdbc.queryForList(
+        List<Map<String, Object>> byAsha = new ArrayList<>(jdbc.queryForList(
                 "SELECT w.phone AS id, w.name, COALESCE(NULLIF(w.village_name,''), fac.name, 'Mira-Bhayandar') || ' · ' || UPPER(COALESCE(w.role,'ASHA')) AS \"secondaryLabel\", " +
                 "1 AS \"ashaCount\", " +
                 "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE " + d10("sa.assigned_asha_phone") + " = " + w10 + " AND sa.status = 'ACTIVE') AS \"areaCount\", " +
@@ -668,12 +668,65 @@ public class MbmcFinanceAndReportsController {
                 "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id " +
                 "WHERE (w.is_active IS NULL OR w.is_active = TRUE) " +
                 (scopedFac != null ? "AND w.facility_id = :fid " : "") +
-                "ORDER BY w.name", fp);
+                "ORDER BY w.name", fp));
+
+        List<Map<String, Object>> mutableByFacility = new ArrayList<>(byFacility);
+        if (scopedFac == null) {
+            String facUnassigned = "(facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = facility_id AND fx.status = 'ACTIVE'))";
+            String fFacUnassigned = "(f.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = f.facility_id AND fx.status = 'ACTIVE'))";
+            Map<String, Object> extraFac = jdbc.queryForMap(
+                    "SELECT 0 AS id, 'Other / Unassigned Area' AS name, 'UNASSIGNED' AS \"secondaryLabel\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE) AND (w.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = w.facility_id AND fx.status = 'ACTIVE'))) AS \"ashaCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE sa.status = 'ACTIVE' AND (sa.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = sa.facility_id AND fx.status = 'ACTIVE'))) AS \"areaCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + fFacUnassigned + ") AS \"familyCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + fFacUnassigned + " AND " + famDueCond + ") AS \"housesDue\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + fFacUnassigned + " AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + fFacUnassigned + " AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + fFacUnassigned + " AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " WHERE v.visit_status = 'Completed' AND (w.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = w.facility_id AND fx.status = 'ACTIVE'))) AS \"visitsCompleted\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION' AND (w.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = w.facility_id AND fx.status = 'ACTIVE'))) AS \"visitsPendingConfirm\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + facUnassigned.replace("facility_id", "a.facility_id") + " AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + facUnassigned.replace("facility_id", "a.facility_id") + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS \"activitiesPending\", " +
+                    "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE " + facUnassigned.replace("facility_id", "c.facility_id") + " AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE " + facUnassigned.replace("facility_id", "c.facility_id") + " AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\"",
+                    fp);
+            long facFamCount = extraFac.get("familyCount") instanceof Number n ? n.longValue() : 0L;
+            long facActPend = extraFac.get("activitiesPending") instanceof Number n ? n.longValue() : 0L;
+            if (facFamCount > 0 || facActPend > 0) {
+                mutableByFacility.add(extraFac);
+            }
+
+            String unlinkedFam = "NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("f.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
+            String unlinkedVisit = "NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("v.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
+            String unlinkedAssign = "NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("a.assigned_to_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
+            String unlinkedClaim = "NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("c.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
+            Map<String, Object> extraAsha = jdbc.queryForMap(
+                    "SELECT 'UNASSIGNED' AS id, 'Other / Direct Registration' AS name, 'Unlinked Phone · Mira-Bhayandar' AS \"secondaryLabel\", " +
+                    "0 AS \"ashaCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE sa.status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("sa.assigned_asha_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))) AS \"areaCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + unlinkedFam + ") AS \"familyCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + unlinkedFam + " AND " + famDueCond + ") AS \"housesDue\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + unlinkedFam + " AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + unlinkedFam + " AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + unlinkedFam + " AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.visit_logs v WHERE v.visit_status = 'Completed' AND " + unlinkedVisit + ") AS \"visitsCompleted\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION' AND " + unlinkedVisit + ") AS \"visitsPendingConfirm\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + unlinkedAssign + " AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + unlinkedAssign + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS \"activitiesPending\", " +
+                    "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE " + unlinkedClaim + " AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
+                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE " + unlinkedClaim + " AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\"",
+                    fp);
+            long ashaFamCount = extraAsha.get("familyCount") instanceof Number n ? n.longValue() : 0L;
+            long ashaActPend = extraAsha.get("activitiesPending") instanceof Number n ? n.longValue() : 0L;
+            if (ashaFamCount > 0 || ashaActPend > 0) {
+                byAsha.add(extraAsha);
+            }
+        }
 
         return ResponseEntity.ok(Map.of(
                 "generatedAt", Instant.now().toString(),
                 "scope", scopedFac != null ? "Health Centre #" + scopedFac : "All MBMC Health Centres",
-                "byFacility", byFacility,
+                "byFacility", mutableByFacility,
                 "byAsha", byAsha
         ));
     }
@@ -699,22 +752,44 @@ public class MbmcFinanceAndReportsController {
         String filterClaim;
         MapSqlParameterSource params = new MapSqlParameterSource();
 
+        boolean isUnassignedFac = false;
         if ("facility".equals(dim)) {
             Integer targetFac = intOrNull(entityId);
             if (targetFac == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "entityId must be a valid facility ID");
             }
-            Integer scopedFac = accessService.resolveFacilityScope(p, targetFac);
-            List<Map<String, Object>> facRows = jdbc.queryForList(
-                    "SELECT id, name FROM clinicqueue.mbmc_facilities WHERE id = :fid",
-                    new MapSqlParameterSource("fid", scopedFac));
-            if (facRows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Health centre not found");
-            entityLabel = String.valueOf(facRows.get(0).get("name"));
-            params.addValue("fid", scopedFac);
-            filterFam = " AND f.facility_id = :fid";
-            filterAssign = " AND a.facility_id = :fid";
-            filterVisit = " AND w.facility_id = :fid";
-            filterClaim = " AND c.facility_id = :fid";
+            if (targetFac == 0) {
+                if (accessService.resolveFacilityScope(p, null) != null) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied for unassigned scope");
+                }
+                isUnassignedFac = true;
+                entityLabel = "Other / Unassigned Area";
+                filterFam = " AND (f.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = f.facility_id AND fx.status = 'ACTIVE'))";
+                filterAssign = " AND (a.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = a.facility_id AND fx.status = 'ACTIVE'))";
+                filterVisit = " AND (w.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = w.facility_id AND fx.status = 'ACTIVE'))";
+                filterClaim = " AND (c.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = c.facility_id AND fx.status = 'ACTIVE'))";
+            } else {
+                Integer scopedFac = accessService.resolveFacilityScope(p, targetFac);
+                List<Map<String, Object>> facRows = jdbc.queryForList(
+                        "SELECT id, name FROM clinicqueue.mbmc_facilities WHERE id = :fid",
+                        new MapSqlParameterSource("fid", scopedFac));
+                if (facRows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Health centre not found");
+                entityLabel = String.valueOf(facRows.get(0).get("name"));
+                params.addValue("fid", scopedFac);
+                filterFam = " AND f.facility_id = :fid";
+                filterAssign = " AND a.facility_id = :fid";
+                filterVisit = " AND w.facility_id = :fid";
+                filterClaim = " AND c.facility_id = :fid";
+            }
+        } else if ("UNASSIGNED".equalsIgnoreCase(entityId.trim())) {
+            if (accessService.resolveFacilityScope(p, facilityId) != null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied for unassigned scope");
+            }
+            entityLabel = "Other / Direct Registration";
+            filterFam = " AND NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("f.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
+            filterAssign = " AND NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("a.assigned_to_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
+            filterVisit = " AND NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("v.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
+            filterClaim = " AND NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("c.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
         } else {
             String p10 = ChoReferralService.lastTenDigits(entityId);
             if (p10.isEmpty()) {
@@ -767,8 +842,8 @@ public class MbmcFinanceAndReportsController {
                         "COALESCE(TO_CHAR(f.next_visit_date, 'DD Mon YYYY'), '—') AS \"nextVisit\" " +
                         "FROM clinicqueue.family_units f " +
                         "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("f.asha_worker_phone") + " " +
-                        "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND f.asha_worker_phone IS NOT NULL" + filterFam +
-                        " ORDER BY f.head_name LIMIT 250", params);
+                        "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE)" + filterFam +
+                        " ORDER BY f.head_name LIMIT 500", params);
                 summary.put("Total Families", rows.size());
             }
             case "pregnant" -> {
@@ -914,7 +989,7 @@ public class MbmcFinanceAndReportsController {
                 summary.put("Total Payable (₹)", totalNet);
             }
             default -> {
-                if ("facility".equals(dim)) {
+                if ("facility".equals(dim) && !isUnassignedFac) {
                     metricTitle = "Health Centre Complete Summary";
                     columns = List.of(
                             col("ashaName", "ASHA Worker"),
