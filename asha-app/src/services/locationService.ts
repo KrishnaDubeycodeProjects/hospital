@@ -536,7 +536,7 @@ export async function acquireCurrentLocation(options?: {
 
         if (!expoPos) {
           const accuracyOption = requireAcc
-            ? Location.Accuracy?.BestForNavigation ?? Location.Accuracy?.High ?? 4
+            ? Location.Accuracy?.High ?? 4
             : Location.Accuracy?.Balanced ?? Location.Accuracy?.High ?? 3;
           try {
             expoPos = await withLocationTimeout(

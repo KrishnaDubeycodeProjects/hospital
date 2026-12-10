@@ -1446,6 +1446,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                   <Button
                     label={tr('Save Family Record', 'कुटुंबाची नोंद जतन करा')}
                     loading={saving}
+                    disabled={saving || capturingFamilyGps}
                     onPress={handleSaveFamilyWizard}
                   />
                 </>

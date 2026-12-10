@@ -9,7 +9,6 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
-import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -19,7 +18,6 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 class NativeGpsModule(reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
@@ -180,115 +178,156 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
         if (gpsEnabled) providersToUse.add(LocationManager.GPS_PROVIDER)
       }
 
-      val settled = AtomicBoolean(false)
+      val lock = Any()
+      var settled = false
       val handler = Handler(Looper.getMainLooper())
       val listeners = mutableListOf<LocationListener>()
-      val cancelSignals = mutableListOf<CancellationSignal>()
       var bestLocation: Location? = null
       val targetAccMeters = if (highAccuracy) 35.0f else 100.0f
+      lateinit var timeoutRunnable: Runnable
 
       val cleanup = {
-        for (sig in cancelSignals) {
-          try { sig.cancel() } catch (_: Throwable) {}
+        val snapshot: List<LocationListener>
+        synchronized(lock) {
+          snapshot = listeners.toList()
+          listeners.clear()
         }
-        for (l in listeners) {
-          try { lm.removeUpdates(l) } catch (_: Throwable) {}
+        handler.post {
+          for (l in snapshot) {
+            try {
+              lm.removeUpdates(l)
+            } catch (_: Throwable) {}
+          }
         }
       }
 
       val safeResolve = { loc: Location ->
-        if (settled.compareAndSet(false, true)) {
-          handler.removeCallbacksAndMessages(null)
+        var shouldSettle = false
+        synchronized(lock) {
+          if (!settled) {
+            settled = true
+            shouldSettle = true
+          }
+        }
+        if (shouldSettle) {
+          try {
+            handler.removeCallbacks(timeoutRunnable)
+          } catch (_: Throwable) {}
           cleanup()
           try {
             promise.resolve(locationToMap(loc))
           } catch (t: Throwable) {
-            try { promise.reject("SERIALIZE_ERR", t.message, t) } catch (_: Throwable) {}
+            try {
+              promise.reject("SERIALIZE_ERR", t.message ?: "Serialization error", t)
+            } catch (_: Throwable) {}
           }
         }
       }
 
       val safeReject = { code: String, msg: String ->
-        if (settled.compareAndSet(false, true)) {
-          handler.removeCallbacksAndMessages(null)
+        var shouldSettle = false
+        synchronized(lock) {
+          if (!settled) {
+            settled = true
+            shouldSettle = true
+          }
+        }
+        if (shouldSettle) {
+          try {
+            handler.removeCallbacks(timeoutRunnable)
+          } catch (_: Throwable) {}
           cleanup()
-          try { promise.reject(code, msg) } catch (_: Throwable) {}
+          try {
+            promise.reject(code, msg)
+          } catch (_: Throwable) {}
         }
       }
 
       val onCandidate = { loc: Location ->
-        if (!settled.get()) {
-          if (isMockLocation(loc)) {
-            // Fail-closed immediately if any active provider reports mock location
-            safeResolve(loc)
-          } else {
-            val acc = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else Float.MAX_VALUE
-            val prev = bestLocation
-            val prevAcc = if (prev != null && prev.hasAccuracy() && prev.accuracy > 0f) prev.accuracy else Float.MAX_VALUE
-            if (prev == null || acc < prevAcc) {
-              bestLocation = loc
-            }
-            if (acc <= targetAccMeters) {
-              safeResolve(loc)
+        try {
+          val isMock = isMockLocation(loc)
+          var resolveNow: Location? = null
+          synchronized(lock) {
+            if (!settled) {
+              if (isMock) {
+                resolveNow = loc
+              } else {
+                val acc = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else Float.MAX_VALUE
+                val prev = bestLocation
+                val prevAcc = if (prev != null && prev.hasAccuracy() && prev.accuracy > 0f) prev.accuracy else Float.MAX_VALUE
+                if (prev == null || acc < prevAcc) {
+                  bestLocation = loc
+                }
+                if (acc <= targetAccMeters) {
+                  resolveNow = loc
+                }
+              }
             }
           }
-        }
+          resolveNow?.let { safeResolve(it) }
+        } catch (_: Throwable) {}
       }
 
-      val effectiveTimeout = timeoutMs.toLong().coerceIn(2000L, 15000L)
-      handler.postDelayed({
-        if (!settled.get()) {
-          val best = bestLocation
+      timeoutRunnable = Runnable {
+        try {
+          val best: Location?
+          val isAlreadySettled: Boolean
+          synchronized(lock) {
+            isAlreadySettled = settled
+            best = bestLocation
+          }
+          if (isAlreadySettled) return@Runnable
           if (best != null) {
             safeResolve(best)
-            return@postDelayed
+            return@Runnable
           }
           if (!highAccuracy) {
             val fallback = bestLastKnown(lm, 600_000L)
             if (fallback != null) {
               safeResolve(fallback)
-              return@postDelayed
+              return@Runnable
             }
           }
           safeReject("LOCATION_TIMEOUT", "Timed out waiting for location")
+        } catch (t: Throwable) {
+          safeReject("NATIVE_GPS_ERR", t.message ?: "Timeout error")
         }
-      }, effectiveTimeout)
+      }
+
+      val effectiveTimeout = timeoutMs.toLong().coerceIn(2000L, 15000L)
+      handler.postDelayed(timeoutRunnable, effectiveTimeout)
 
       handler.post {
         try {
-          if (settled.get()) return@post
+          synchronized(lock) {
+            if (settled) return@post
+          }
+          var registeredAny = false
           for (p in providersToUse.distinct()) {
+            synchronized(lock) {
+              if (settled) return@post
+            }
             try {
               val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
-                  onCandidate(location)
+                  try {
+                    onCandidate(location)
+                  } catch (_: Throwable) {}
                 }
                 @Deprecated("Deprecated in Android API 29")
                 override fun onStatusChanged(prov: String?, status: Int, extras: Bundle?) {}
                 override fun onProviderEnabled(prov: String) {}
                 override fun onProviderDisabled(prov: String) {}
               }
-              listeners.add(listener)
+              synchronized(lock) {
+                if (settled) return@post
+                listeners.add(listener)
+              }
               lm.requestLocationUpdates(p, 0L, 0f, listener, Looper.getMainLooper())
+              registeredAny = true
             } catch (_: Throwable) {}
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-              try {
-                val sig = CancellationSignal()
-                cancelSignals.add(sig)
-                lm.getCurrentLocation(
-                  p,
-                  sig,
-                  ContextCompat.getMainExecutor(reactApplicationContext)
-                ) { loc ->
-                  if (loc != null) {
-                    onCandidate(loc)
-                  }
-                }
-              } catch (_: Throwable) {}
-            }
           }
-          if (listeners.isEmpty() && cancelSignals.isEmpty()) {
+          if (!registeredAny) {
             safeReject("UNAVAILABLE", "No active location providers available")
           }
         } catch (t: Throwable) {
