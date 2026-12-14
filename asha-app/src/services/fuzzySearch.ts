@@ -121,6 +121,13 @@ function calculateTextSimilarity(
   return { score: 0, type: null };
 }
 
+const DEVANAGARI_DIGITS: Record<string, string> = {
+  '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
+  '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
+};
+
+const normDigits = (s: string) => s.replace(/[०-९]/g, (d) => DEVANAGARI_DIGITS[d] || d);
+
 /**
  * Fuzzy search across Family Folders and Individual Members with intelligent ranking.
  */
@@ -129,7 +136,8 @@ export function fuzzySearchFamilies(
   families: FamilyUnit[],
   members: FamilyMember[]
 ): SearchMatchResult[] {
-  const cleanQuery = query.toLowerCase().trim();
+  const cleanQuery = normDigits(query).toLowerCase().trim();
+  const qDigits = cleanQuery.replace(/[^0-9]/g, '');
   if (!cleanQuery) {
     // Return all families with neutral score
     return families.map((fam) => ({
@@ -147,33 +155,62 @@ export function fuzzySearchFamilies(
     let matchType: SearchMatchResult['matchType'] = 'head_fuzzy';
     let matchedMember: FamilyMember | undefined = undefined;
 
-    // A. Check House Number & Flat / Unit Number
-    if (family.houseNumber.toString().toLowerCase().includes(cleanQuery)) {
+    // A. Check House Number, Sequential Number & Flat / Unit Number
+    const houseStr = normDigits(String(family.houseNumber ?? '')).toLowerCase().trim();
+    const seqStr = family.sequentialNumber != null ? String(family.sequentialNumber) : '';
+    if (houseStr && (houseStr === cleanQuery || (seqStr && seqStr === cleanQuery))) {
+      bestScore = 98;
+      matchType = 'house_number';
+    } else if (
+      (houseStr && houseStr.includes(cleanQuery)) ||
+      (seqStr && seqStr.includes(cleanQuery))
+    ) {
       bestScore = 90;
       matchType = 'house_number';
     }
     if (family.flatUnitNumber) {
-      const flatMatch = calculateTextSimilarity(cleanQuery, family.flatUnitNumber);
+      const flatMatch = calculateTextSimilarity(cleanQuery, normDigits(family.flatUnitNumber));
       if (flatMatch.score > bestScore) {
         bestScore = flatMatch.score;
         matchType = 'flat_number';
       }
     }
 
-    // A2. Check Building Name, Wing, Floor
+    // A2. Check Building Name, Wing, Floor, Cluster, Area / Village
     const locationParts = [
       family.buildingName,
       family.wing ? `wing ${family.wing}` : undefined,
       family.wing,
       family.floor ? `floor ${family.floor}` : undefined,
       family.floor,
-      [family.buildingName, family.wing, family.floor, family.flatUnitNumber].filter(Boolean).join(' '),
+      family.clusterName,
+      family.areaName,
+      family.villageName,
+      [
+        family.buildingName,
+        family.wing,
+        family.floor,
+        family.flatUnitNumber,
+        family.clusterName,
+        family.areaName || family.villageName,
+      ]
+        .filter(Boolean)
+        .join(' '),
     ].filter((v): v is string => Boolean(v && v.trim()));
     for (const part of locationParts) {
-      const locMatch = calculateSimilarity(cleanQuery, part);
+      const locMatch = calculateSimilarity(cleanQuery, normDigits(part));
       if (locMatch.score > bestScore) {
         bestScore = locMatch.score;
         matchType = 'building_location';
+      }
+    }
+
+    // A3. Check Primary Phone (digits substring when query has 4+ digits)
+    if (qDigits.length >= 4 && family.primaryPhone) {
+      const famPhoneDigits = family.primaryPhone.replace(/[^0-9]/g, '');
+      if (famPhoneDigits.includes(qDigits)) {
+        bestScore = Math.max(bestScore, famPhoneDigits === qDigits ? 99 : 88);
+        matchType = 'head_exact';
       }
     }
 
@@ -189,9 +226,17 @@ export function fuzzySearchFamilies(
           : 'head_fuzzy';
     }
 
-    // C. Check All Members in this Family
+    // C. Check All Members in this Family (name + phone)
     const familyMembers = members.filter((m) => m.familyUnitId === family.id);
     for (const member of familyMembers) {
+      if (qDigits.length >= 4 && member.phone) {
+        const memPhoneDigits = member.phone.replace(/[^0-9]/g, '');
+        if (memPhoneDigits.includes(qDigits) && 88 > bestScore) {
+          bestScore = memPhoneDigits === qDigits ? 99 : 88;
+          matchedMember = member;
+          matchType = 'member_exact';
+        }
+      }
       const memberMatch = calculateSimilarity(cleanQuery, member.name);
       if (memberMatch.score > bestScore) {
         bestScore = memberMatch.score;

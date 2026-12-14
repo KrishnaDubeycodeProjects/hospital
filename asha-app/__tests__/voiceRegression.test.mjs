@@ -574,7 +574,102 @@ test('Offline Marathi STT discovers mr-IN inside Google TTS service package and 
 
   assert.equal(startCalls.length, 1);
   assert.equal(startCalls[0].lang, 'mr-IN');
-  assert.equal(startCalls[0].requiresOnDeviceRecognition, true);
+  // Must keep requiresOnDeviceRecognition false when using com.google.android.tts so ExpoSpeechService does not override the package
+  assert.equal(startCalls[0].requiresOnDeviceRecognition, false);
   assert.equal(startCalls[0].androidRecognitionServicePackage, 'com.google.android.tts');
   assert.equal(startCalls[0].androidIntentOptions?.EXTRA_PREFER_OFFLINE, true);
+});
+
+test('Offline Marathi STT cascades across Google TTS, Google App, and short mr when Android on-device recognizer errors', async () => {
+  const startCalls = [];
+  const finals = [];
+  const offlineSetup = createMocks({
+    platformOS: 'android',
+    supportsOnDeviceRecognition: () => true,
+    getSupportedLocales: async (arg) => {
+      if (!arg?.androidRecognitionServicePackage || arg.androidRecognitionServicePackage === 'com.google.android.as') {
+        return { locales: ['en-IN', 'mr-IN'], installedLocales: ['en-IN', 'mr-IN'] };
+      }
+      return { locales: ['en-IN', 'mr-IN'], installedLocales: ['en-IN', 'mr-IN'] };
+    },
+  });
+  offlineSetup.mocks['@react-native-community/netinfo'] = {
+    default: { fetch: async () => ({ isConnected: false, isInternetReachable: false }) },
+  };
+  offlineSetup.mocks['expo-speech-recognition'].ExpoSpeechRecognitionModule.start = (opts) => {
+    startCalls.push(opts);
+  };
+
+  const dic = loadTsModule('src/voice/dictation.ts', offlineSetup.mocks);
+  await new Promise((resolve) => {
+    dic.Dictation.start('mr-IN', {
+      onFinal: (t) => finals.push(t),
+      onError: () => {},
+      onEnd: () => resolve(),
+    });
+    setTimeout(() => {
+      // Attempt 1 (com.google.android.as) fails offline -> triggers com.google.android.tts
+      dic.Dictation._error('network');
+      dic.Dictation._end();
+      // Attempt 2 (com.google.android.tts) fails -> triggers com.google.android.googlequicksearchbox
+      dic.Dictation._error('language-not-supported');
+      dic.Dictation._end();
+      // Attempt 3 succeeds with Marathi transcript
+      dic.Dictation._result('नवीन घर ४०२', true);
+      dic.Dictation._end();
+    }, 30);
+  });
+
+  assert.equal(startCalls.length, 3);
+  assert.equal(startCalls[1].androidRecognitionServicePackage, 'com.google.android.tts');
+  assert.equal(startCalls[1].requiresOnDeviceRecognition, false);
+  assert.equal(startCalls[1].androidIntentOptions?.EXTRA_PREFER_OFFLINE, true);
+  assert.equal(startCalls[2].androidRecognitionServicePackage, 'com.google.android.googlequicksearchbox');
+  assert.equal(startCalls[2].requiresOnDeviceRecognition, false);
+  assert.equal(finals[0], 'नवीन घर ४०२');
+});
+
+test('fuzzySearchFamilies and extractSearchQuery find matches by house, flat, building, area, phone, head, and member across scripts', () => {
+  const fams = [
+    {
+      id: 'f-sunita',
+      houseNumber: '12',
+      sequentialNumber: 12,
+      headName: 'Sunita Patil',
+      primaryPhone: '9823456789',
+      villageName: 'Navghar',
+      areaName: 'Bhayandar East',
+      clusterName: 'Navghar Nagar',
+      buildingName: 'Sai Residency',
+      wing: 'B',
+      floor: '2',
+      flatUnitNumber: '204',
+    },
+    {
+      id: 'f-radha',
+      houseNumber: '45',
+      sequentialNumber: 45,
+      headName: 'राधा देशमुख',
+      primaryPhone: '9820112233',
+      villageName: 'Miragaon',
+      areaName: 'Mira Road',
+      buildingName: 'Shanti Sadan',
+    },
+  ];
+  const mems = [
+    { id: 'm1', familyUnitId: 'f-sunita', name: 'Asha Patil', phone: '9876543210' },
+    { id: 'm2', familyUnitId: 'f-radha', name: 'रमेश देशमुख' },
+  ];
+
+  // House number in English & Marathi numerals
+  assert.equal(fuzzySearch.fuzzySearchFamilies('12', fams, mems)[0].family.id, 'f-sunita');
+  assert.equal(fuzzySearch.fuzzySearchFamilies('४५', fams, mems)[0].family.id, 'f-radha');
+  // Flat, building, area, phone, and member names
+  assert.equal(fuzzySearch.fuzzySearchFamilies('204', fams, mems)[0].family.id, 'f-sunita');
+  assert.equal(fuzzySearch.fuzzySearchFamilies('Mira Road', fams, mems)[0].family.id, 'f-radha');
+  assert.equal(fuzzySearch.fuzzySearchFamilies('9820112233', fams, mems)[0].family.id, 'f-radha');
+  assert.equal(fuzzySearch.fuzzySearchFamilies('आशा', fams, mems)[0].family.id, 'f-sunita');
+  // Spoken search extraction keeps phone or mixed building+flat or house number
+  assert.equal(smartExtract.extractSearchQuery('9820112233', 'en'), '9820112233');
+  assert.equal(smartExtract.extractSearchQuery('Shanti Sadan 204', 'en'), 'shanti sadan 204');
 });

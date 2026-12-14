@@ -44,6 +44,8 @@ interface OfflineDataContextType {
   failedSyncCount: number;
   /** Re-queue every failed record and sync immediately. */
   retryFailedRecords: () => Promise<SyncResult | null>;
+  /** Clears stuck pending/failed items from the local upload queue so pending count resets to 0. */
+  clearPendingUploads: () => Promise<number>;
   isLoading: boolean;
   isSyncing: boolean;
   isOnline: boolean;
@@ -818,6 +820,13 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     return triggerSync();
   };
 
+  const clearPendingUploads = async (): Promise<number> => {
+    const cleared = await OfflineStorageService.clearPendingOutbox();
+    await refreshData();
+    setLastSyncResult(null);
+    return cleared;
+  };
+
   return (
     <OfflineDataContext.Provider
       value={{
@@ -837,6 +846,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
         lastSyncedAt,
         failedSyncCount,
         retryFailedRecords,
+        clearPendingUploads,
         isLoading,
         isSyncing,
         isOnline,

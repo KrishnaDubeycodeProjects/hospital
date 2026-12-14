@@ -629,13 +629,21 @@ export function applySpokenValueWithMeta(
 const SEARCH_FILLERS =
   /(^|\s)(search|find|show|open|family|house|घर|मकान|कुटुंब|परिवार|शोधा|दाखवा|उघडा|खोजो|दिखाओ|खोलो|ढूंढो|चे|ची|चा|चं|का|की|के|नंबर|number|क्रमांक|है|आहे)(?=\s|$)/gi;
 
-/** Clean a spoken family search: a house number if one was said, otherwise just the name words. */
+/** Clean a spoken family search: a house number or phone if said, otherwise the name/place words. */
 export function extractSearchQuery(spoken: string, targetLanguage?: TargetLanguage): string {
+  const phone = extractPhone(spoken);
+  if (phone) return phone;
   const s = normalizeSpokenNumbers(spoken);
   const tokens = s.split(/\s+/).filter(Boolean);
   if (tokens.some((t) => /^\d+$/.test(stripEdgePunct(t)))) {
+    const hasHouseKeyword = /(house|flat|room|floor|wing|building|ghar|घर|फ्लॅट|मकान|क्रमांक|number|no\.?)/i.test(spoken);
     const house = extractHouse(spoken);
-    if (house) return house;
+    if (house && (hasHouseKeyword || tokens.length <= 2)) return house;
+    // Mixed building/person + number (e.g. "Shanti Sadan 204"): keep full normalized search query
+    const cleanedMixed = clean(
+      s.replace(SEARCH_FILLERS, ' ').replace(/\s+/g, ' ')
+    );
+    if (cleanedMixed) return cleanedMixed;
   }
   const normalizedRaw = normalizeDigits(spoken);
   const hasSearchCmd = /(कुटुंब|परिवार|घर|मकान|शोधा|दाखवा|उघडा|खोजो|दिखाओ|खोलो|ढूंढो)/.test(normalizedRaw);

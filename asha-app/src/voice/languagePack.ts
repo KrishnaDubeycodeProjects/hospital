@@ -147,15 +147,17 @@ const listHas = (list: string[], key: string) => {
 
 async function probe(key: string): Promise<VoicePackState> {
   if (Platform.OS !== 'android') return 'unsupported';
-  if (typeof Platform.Version === 'number' && Platform.Version < 33) return 'unsupported';
   let onDevice = false;
   try {
     onDevice = ExpoSpeechRecognitionModule.supportsOnDeviceRecognition();
   } catch { }
-  if (!onDevice) return 'unsupported';
+  // Always query recognizer service packages (`com.google.android.tts`, `googlequicksearchbox`,
+  // `com.google.android.as`, default) first so offline Marathi/English packs in Google Speech Services
+  // are discovered even when Android's `supportsOnDeviceRecognition()` reports false (e.g. API < 33 or OEM).
   const locales = await queryLocales();
-  if (!locales) return 'unsupported';
-  if (listHas(locales.installed, key)) return 'ready';
+  if (locales && listHas(locales.installed, key)) return 'ready';
+  if (typeof Platform.Version === 'number' && Platform.Version < 33) return 'unsupported';
+  if (!onDevice || !locales) return 'unsupported';
   return 'missing';
 }
 

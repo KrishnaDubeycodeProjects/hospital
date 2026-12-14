@@ -679,9 +679,11 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [selectedArea, selectedCluster, buildings, families, searchQuery, tr]);
 
+  const hasSearch = searchQuery.trim().length > 0;
+
   const searchResults: SearchMatchResult[] = useMemo(() => {
     const base = fuzzySearchFamilies(searchQuery, families, members);
-    if (viewMode === 'hierarchy' && selectedArea && selectedCluster && selectedBuildingKey) {
+    if (!hasSearch && viewMode === 'hierarchy' && selectedArea && selectedCluster && selectedBuildingKey) {
       return base.filter(({ family }) => {
         const a = (family.areaName || family.villageName || tr('Unassigned Area', 'इतर परिसर')).trim();
         const c = (family.clusterName || family.buildingName || tr('Houses', 'घरे')).trim();
@@ -690,7 +692,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
       });
     }
     return base;
-  }, [searchQuery, families, members, viewMode, selectedArea, selectedCluster, selectedBuildingKey, tr]);
+  }, [hasSearch, searchQuery, families, members, viewMode, selectedArea, selectedCluster, selectedBuildingKey, tr]);
 
   const nearbyDistanceById = useMemo(() => {
     const map = new Map<string, number>();
@@ -766,10 +768,16 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
   };
 
   const filtered = useMemo(() => {
+    // When actively searching in Areas & Buildings view, search across everything (names, houses, flats, buildings, phones, members)
+    if (viewMode === 'hierarchy' && hasSearch) {
+      return searchResults;
+    }
     const list = searchResults.filter(({ family }) => {
       if (filter === 'nearby') {
         if (!nearbyDistanceById.has(family.id)) return false;
-        if (selectedNearbyBuildingKey && familyNearbyBuildingKey(family) !== selectedNearbyBuildingKey) return false;
+        if (!hasSearch && selectedNearbyBuildingKey && familyNearbyBuildingKey(family) !== selectedNearbyBuildingKey) {
+          return false;
+        }
         return true;
       }
       if (filter === 'due') return family.status === '7days' || family.status === '15days' || family.status === '30days';
@@ -777,13 +785,13 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
       if (filter === 'new') return family.status === 'noData';
       return true;
     });
-    if (filter === 'nearby') {
+    if (filter === 'nearby' && !hasSearch) {
       return [...list].sort(
         (a, b) => (nearbyDistanceById.get(a.family.id) ?? 999999) - (nearbyDistanceById.get(b.family.id) ?? 999999)
       );
     }
     return list;
-  }, [searchResults, filter, nearbyDistanceById, selectedNearbyBuildingKey, buildings]);
+  }, [viewMode, hasSearch, searchResults, filter, nearbyDistanceById, selectedNearbyBuildingKey, buildings]);
 
   const counts = useMemo(
     () => ({
@@ -1109,9 +1117,9 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         <View style={styles.listPad}>
           <SkeletonRows count={5} />
         </View>
-      ) : viewMode === 'hierarchy' ? (
+      ) : viewMode === 'hierarchy' && !hasSearch ? (
         renderHierarchyContent()
-      ) : filter === 'nearby' && !selectedNearbyBuildingKey ? (
+      ) : viewMode === 'flat' && filter === 'nearby' && !selectedNearbyBuildingKey && !hasSearch ? (
         <FlatList
           data={nearbyBuildingsList}
           keyExtractor={(item) => item.key}
@@ -1139,7 +1147,18 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
           data={filtered}
           keyExtractor={(item) => item.family.id}
           ListHeaderComponent={
-            filter === 'nearby' && selectedNearbyBuildingKey ? (
+            hasSearch ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 8 }}>
+                <Text style={text.caption}>
+                  {filtered.length} {tr('matching families', 'जुळणारी कुटुंबे')}
+                </Text>
+                <TouchableOpacity onPress={() => setSearchQuery('')}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: color.accent }}>
+                    {tr('Clear search', 'शोध साफ करा')}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : filter === 'nearby' && selectedNearbyBuildingKey ? (
               <TouchableOpacity
                 onPress={() => setSelectedNearbyBuildingKey(null)}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingBottom: 8 }}
@@ -1152,6 +1171,17 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
             ) : null
           }
           renderItem={renderFamily}
+          ListEmptyComponent={
+            hasSearch ? (
+              <EmptyState
+                icon={Search}
+                title={tr('No matching families found', 'जुळणारे कुटुंब सापडले नाही')}
+                action={
+                  <Button label={tr('Clear search', 'शोध साफ करा')} full={false} onPress={() => setSearchQuery('')} />
+                }
+              />
+            ) : null
+          }
           contentContainerStyle={styles.listPad}
           keyboardShouldPersistTaps="handled"
         />

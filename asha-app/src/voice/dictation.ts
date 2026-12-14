@@ -12,9 +12,111 @@ import { promptVoicePack } from './voicePackPrompt';
 
 const OFFLINE_SERVICE_FALLBACKS = [
   'com.google.android.tts',
-  'com.google.android.as',
   'com.google.android.googlequicksearchbox',
+  'com.google.android.as',
 ] as const;
+
+type AttemptConfig = {
+  lang: string;
+  onDevice: boolean;
+  pkg?: string;
+  preferOffline: boolean;
+};
+
+function attemptKey(a: AttemptConfig): string {
+  return `${a.lang.toLowerCase()}|${a.onDevice ? 1 : 0}|${a.pkg || ''}|${a.preferOffline ? 1 : 0}`;
+}
+
+/**
+ * Selects the initial speech recognizer attempt.
+ * Note: ExpoSpeechService.kt ignores `androidRecognitionServicePackage` whenever
+ * `requiresOnDeviceRecognition` is true, so Google TTS / Google App offline engines
+ * MUST set `requiresOnDeviceRecognition: false` alongside `EXTRA_PREFER_OFFLINE: true`.
+ */
+export function selectInitialAttempt(
+  lang: string,
+  pack: string,
+  offline: boolean,
+  preferredPkg?: string
+): AttemptConfig {
+  const pkg = Platform.OS === 'android' ? preferredPkg : undefined;
+  if (pack === 'ready') {
+    if (pkg && pkg !== 'com.google.android.as') {
+      return { lang, onDevice: false, pkg, preferOffline: true };
+    }
+    return { lang, onDevice: true, pkg, preferOffline: true };
+  }
+  if (offline) {
+    const offlinePkg = Platform.OS === 'android' ? pkg || OFFLINE_SERVICE_FALLBACKS[0] : undefined;
+    const onDevice = offlinePkg === 'com.google.android.as';
+    return { lang, onDevice, pkg: offlinePkg, preferOffline: true };
+  }
+  return { lang, onDevice: false, pkg: undefined, preferOffline: false };
+}
+
+/**
+ * Builds deduplicated fallback attempts when a speech engine errors offline or reports
+ * `language-not-supported` (covering `mr-IN` -> Google TTS -> Google App -> System On-Device -> `mr`).
+ */
+export function buildFallbackQueue(
+  lang: string,
+  offline: boolean,
+  initial: AttemptConfig
+): AttemptConfig[] {
+  const raw: AttemptConfig[] = [];
+  const lower = lang.toLowerCase();
+  const shortLang = lower.startsWith('mr') ? 'mr' : lower === 'en-in' ? 'en-US' : undefined;
+
+  if (offline || initial.preferOffline || initial.onDevice) {
+    raw.push(
+      { lang, onDevice: false, pkg: 'com.google.android.tts', preferOffline: true },
+      { lang, onDevice: false, pkg: 'com.google.android.googlequicksearchbox', preferOffline: true },
+      { lang, onDevice: true, pkg: undefined, preferOffline: true }
+    );
+    if (shortLang && shortLang.toLowerCase() !== lower) {
+      raw.push(
+        { lang: shortLang, onDevice: false, pkg: 'com.google.android.tts', preferOffline: true },
+        { lang: shortLang, onDevice: false, pkg: 'com.google.android.googlequicksearchbox', preferOffline: true },
+        { lang: shortLang, onDevice: false, pkg: undefined, preferOffline: true }
+      );
+    }
+    if (!offline) {
+      raw.push({ lang, onDevice: false, pkg: undefined, preferOffline: false });
+    }
+  } else {
+    raw.push({ lang, onDevice: false, pkg: 'com.google.android.tts', preferOffline: false });
+    if (shortLang && shortLang.toLowerCase() !== lower) {
+      raw.push(
+        { lang: shortLang, onDevice: false, pkg: 'com.google.android.tts', preferOffline: false },
+        { lang: shortLang, onDevice: false, pkg: undefined, preferOffline: false }
+      );
+    }
+  }
+
+  const seen = new Set<string>([attemptKey(initial)]);
+  const queue: AttemptConfig[] = [];
+  for (const item of raw) {
+    if (Platform.OS !== 'android' && item.pkg) continue;
+    const k = attemptKey(item);
+    if (!seen.has(k)) {
+      seen.add(k);
+      queue.push(item);
+    }
+  }
+  return queue;
+}
+
+function toStartOptions(a: AttemptConfig) {
+  return {
+    lang: a.lang,
+    interimResults: true,
+    maxAlternatives: 5,
+    continuous: false,
+    requiresOnDeviceRecognition: a.onDevice,
+    ...(a.preferOffline || a.onDevice ? { androidIntentOptions: { EXTRA_PREFER_OFFLINE: true } } : {}),
+    ...(Platform.OS === 'android' && a.pkg ? { androidRecognitionServicePackage: a.pkg } : {}),
+  };
+}
 
 async function isDeviceOffline(): Promise<boolean> {
   try {
@@ -48,11 +150,9 @@ interface Session extends DictationHandlers {
   usedOnDevice: boolean;
   isOffline: boolean;
   servicePackage?: string;
-  fallbackStage: 0 | 1 | 2;
+  fallbackQueue: AttemptConfig[];
   retryingFallback: boolean;
-  pendingFallbackLang?: string;
-  pendingFallbackOnDevice?: boolean;
-  pendingFallbackPackage?: string;
+  pendingFallbackAttempt?: AttemptConfig;
 }
 
 let current: Session | null = null;
@@ -194,7 +294,7 @@ export const Dictation = {
       started: false,
       usedOnDevice: false,
       isOffline: false,
-      fallbackStage: 0,
+      fallbackQueue: [],
       retryingFallback: false,
     };
     current = session;
@@ -236,38 +336,24 @@ export const Dictation = {
         session.isOffline = offline;
 
         const preferredPkg = Platform.OS === 'android' ? getPreferredServicePackage(lang) : undefined;
-        session.servicePackage = preferredPkg;
-
-        const useOnDevice = pack === 'ready';
-        const base = {
-          lang,
-          interimResults: true,
-          maxAlternatives: 5,
-          continuous: false,
-          ...(useOnDevice || offline ? { androidIntentOptions: { EXTRA_PREFER_OFFLINE: true } } : {}),
-          ...(Platform.OS === 'android' && (useOnDevice || offline) && preferredPkg
-            ? { androidRecognitionServicePackage: preferredPkg }
-            : {}),
-        };
-
+        const initialAttempt = selectInitialAttempt(lang, pack, offline, preferredPkg);
+        session.servicePackage = initialAttempt.pkg;
+        session.fallbackQueue = buildFallbackQueue(lang, offline, initialAttempt);
         session.started = true;
-        session.usedOnDevice = useOnDevice;
+        session.usedOnDevice = initialAttempt.onDevice;
+
         try {
-          ExpoSpeechRecognitionModule.start({
-            ...base,
-            requiresOnDeviceRecognition: useOnDevice,
-          });
+          ExpoSpeechRecognitionModule.start(toStartOptions(initialAttempt));
         } catch {
-          // Fallback: preserve offline preference when offline and try standard/TTS recognizer
-          session.usedOnDevice = false;
-          ExpoSpeechRecognitionModule.start({
+          const next = session.fallbackQueue.shift() || {
             lang,
-            interimResults: true,
-            maxAlternatives: 5,
-            continuous: false,
-            requiresOnDeviceRecognition: false,
-            ...(offline ? { androidIntentOptions: { EXTRA_PREFER_OFFLINE: true } } : {}),
-          });
+            onDevice: false,
+            pkg: undefined,
+            preferOffline: offline,
+          };
+          session.usedOnDevice = next.onDevice;
+          session.servicePackage = next.pkg;
+          ExpoSpeechRecognitionModule.start(toStartOptions(next));
         }
       })
       .catch((err) => {
@@ -339,24 +425,29 @@ export const Dictation = {
     }
     if (current && current.retryingFallback) {
       current.retryingFallback = false;
-      const fallbackLang = current.pendingFallbackLang || (current.lang.toLowerCase().startsWith('mr') ? 'mr-IN' : 'en-US');
-      const fallbackOnDevice = Boolean(current.pendingFallbackOnDevice);
-      const fallbackPkg = current.pendingFallbackPackage;
-      current.usedOnDevice = fallbackOnDevice;
-      try {
-        ExpoSpeechRecognitionModule.start({
-          lang: fallbackLang,
-          interimResults: true,
-          maxAlternatives: 5,
-          continuous: false,
-          requiresOnDeviceRecognition: fallbackOnDevice,
-          ...(current.isOffline || fallbackOnDevice ? { androidIntentOptions: { EXTRA_PREFER_OFFLINE: true } } : {}),
-          ...(Platform.OS === 'android' && fallbackPkg ? { androidRecognitionServicePackage: fallbackPkg } : {}),
-        });
-        return;
-      } catch {
-        // Fallback failed to start; report original error cleanly and finish below.
-        current.onError?.('language-not-supported');
+      const nextAttempt = current.pendingFallbackAttempt;
+      current.pendingFallbackAttempt = undefined;
+      if (nextAttempt) {
+        current.usedOnDevice = nextAttempt.onDevice;
+        current.servicePackage = nextAttempt.pkg;
+        try {
+          ExpoSpeechRecognitionModule.start(toStartOptions(nextAttempt));
+          return;
+        } catch {
+          // Try next remaining offline fallback if this start threw synchronously.
+          while (current.fallbackQueue.length > 0) {
+            const alt = current.fallbackQueue.shift()!;
+            try {
+              current.usedOnDevice = alt.onDevice;
+              current.servicePackage = alt.pkg;
+              ExpoSpeechRecognitionModule.start(toStartOptions(alt));
+              return;
+            } catch {
+              // continue cascading
+            }
+          }
+          current.onError?.('language-not-supported');
+        }
       }
     }
     if (current) finish(current);
@@ -366,51 +457,24 @@ export const Dictation = {
     if (!s) return;
     if (code === 'aborted') return;
     if ((code === 'no-speech' || code === 'speech-timeout') && s.latest.trim()) return;
-    if (Platform.OS !== 'web' && !s.latest.trim()) {
-      // Stage 1: If on-device recognition failed (or failed with specific package), retry with Google offline/standard recognizer
-      if (
-        s.usedOnDevice &&
-        s.fallbackStage === 0 &&
-        (code === 'language-not-supported' || code === 'network' || code === 'service-not-allowed' || code === 'error')
-      ) {
-        s.fallbackStage = 1;
-        s.pendingFallbackLang = s.lang;
-        // When offline with Marathi, prefer trying Google Speech Services (TTS/Search offline pack) with EXTRA_PREFER_OFFLINE
-        const altPkg =
-          s.servicePackage === 'com.google.android.as'
-            ? OFFLINE_SERVICE_FALLBACKS[0]
-            : undefined;
-        s.pendingFallbackPackage = altPkg;
-        s.pendingFallbackOnDevice = false;
-        s.retryingFallback = true;
-        return;
-      }
-      // Stage 2: If mr-IN reported language-not-supported on OEM recognizer, try short locale 'mr' (or en-US)
-      if (
-        code === 'language-not-supported' &&
-        s.fallbackStage < 2 &&
-        s.lang.toLowerCase() === 'mr-in'
-      ) {
-        s.fallbackStage = 2;
-        s.pendingFallbackLang = 'mr';
-        s.pendingFallbackPackage = s.isOffline ? OFFLINE_SERVICE_FALLBACKS[0] : undefined;
-        s.pendingFallbackOnDevice = false;
-        s.retryingFallback = true;
-        return;
-      }
-      // English fallback to en-US
-      if (
-        code === 'language-not-supported' &&
-        s.fallbackStage < 2 &&
-        s.lang.toLowerCase() === 'en-in'
-      ) {
-        s.fallbackStage = 2;
-        s.pendingFallbackLang = 'en-US';
-        s.pendingFallbackPackage = undefined;
-        s.pendingFallbackOnDevice = false;
-        s.retryingFallback = true;
-        return;
-      }
+    const retriable =
+      code === 'language-not-supported' ||
+      code === 'network' ||
+      code === 'service-not-allowed' ||
+      code === 'service-unavailable' ||
+      code === 'client' ||
+      code === 'error';
+    if (
+      Platform.OS !== 'web' &&
+      !s.latest.trim() &&
+      retriable &&
+      s.fallbackQueue.length > 0 &&
+      (s.isOffline || s.usedOnDevice || code === 'language-not-supported')
+    ) {
+      const next = s.fallbackQueue.shift()!;
+      s.pendingFallbackAttempt = next;
+      s.retryingFallback = true;
+      return;
     }
     s.onError?.(code);
     // The recognizer emits 'end' after 'error'; _end() closes the session.

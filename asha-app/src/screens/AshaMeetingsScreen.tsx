@@ -18,6 +18,7 @@ import {
   QrCode,
   RefreshCw,
   RotateCcw,
+  Trash2,
   Users,
   Wifi,
 } from 'lucide-react-native';
@@ -75,6 +76,7 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
     lastSyncResult,
     triggerSync,
     retryFailedRecords,
+    clearPendingUploads,
   } = useOfflineData();
 
   const [sectionTab, setSectionTab] = useState<MeetingsSubTab>('meetings');
@@ -95,6 +97,7 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [uploadBusy, setUploadBusy] = useState(false);
+  const [confirmClearUploads, setConfirmClearUploads] = useState(false);
 
   const typeLabel = (t: MeetingType) =>
     t === 'VHSNC'
@@ -408,6 +411,52 @@ export const AshaMeetingsScreen: React.FC<AshaMeetingsScreenProps> = ({
                   </Card>
                 ) : null}
               </>
+            ) : null}
+
+            {totalPendingCount > 0 ? (
+              confirmClearUploads ? (
+                <Card tone="amber">
+                  <Text style={[text.caption, { color: color.amberText, marginBottom: 8 }]}>
+                    {tr(
+                      'Reset pending upload queue to 0? Already uploaded records on the server stay safe.',
+                      'प्रलंबित अपलोड यादी ० करायची का? सर्व्हरवर आधीच पाठवलेल्या नोंदी सुरक्षित राहतील.'
+                    )}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Button
+                        label={tr('Cancel', 'रद्द करा')}
+                        variant="secondary"
+                        onPress={() => setConfirmClearUploads(false)}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Button
+                        label={tr('Reset to 0', '० करा')}
+                        icon={Trash2}
+                        variant="danger"
+                        loading={uploadBusy}
+                        onPress={async () => {
+                          setUploadBusy(true);
+                          try {
+                            await clearPendingUploads();
+                            setConfirmClearUploads(false);
+                          } finally {
+                            setUploadBusy(false);
+                          }
+                        }}
+                      />
+                    </View>
+                  </View>
+                </Card>
+              ) : (
+                <Button
+                  label={`${tr('Reset pending uploads to 0', 'प्रलंबित अपलोड ० करा')} (${totalPendingCount})`}
+                  icon={Trash2}
+                  variant="ghost"
+                  onPress={() => setConfirmClearUploads(true)}
+                />
+              )
             ) : null}
 
             {onOpenSendToAnm ? (

@@ -326,7 +326,12 @@ export async function refreshDeviceSpeechRecognition(
         servicePackages = (mod.getSpeechRecognitionServices() || []).map((s: string) => String(s));
       }
     } catch {}
-    const candidates: (string | undefined)[] = [undefined, 'com.google.android.as', 'com.google.android.tts'];
+    const candidates: (string | undefined)[] = [
+      undefined,
+      'com.google.android.as',
+      'com.google.android.tts',
+      'com.google.android.googlequicksearchbox',
+    ];
     for (const pkg of candidates) {
       try {
         if (typeof mod.getSupportedLocales === 'function') {
@@ -362,11 +367,11 @@ export async function refreshDeviceSpeechRecognition(
       statusLabelMr = 'उपलब्ध नाही';
       detailEn = `Device speech recognition service is unavailable on this device for ${langLabelEn} (${locale}).`;
       detailMr = `या फोनवर ${langLabelMr} (${locale}) साठी बोलून लिहिण्याची सेवा उपलब्ध नाही.`;
-    } else if (onDeviceSupported && offlineLocaleInstalled) {
+    } else if (offlineLocaleInstalled) {
       availability = 'confirmed_offline';
       statusLabelEn = 'Confirmed Available (Offline)';
       statusLabelMr = 'ऑफलाइन उपलब्ध (पडताळलेले)';
-      detailEn = `On-device offline ${langLabelEn} (${locale}) ASR is confirmed installed and available on this device.`;
+      detailEn = `Offline ${langLabelEn} (${locale}) speech recognition is confirmed installed and ready on this device.`;
       detailMr = `या फोनवर ऑफलाइन ${langLabelMr} (${locale}) बोलून लिहिणे उपलब्ध व स्थापित असल्याचे निश्चित झाले आहे.`;
     } else if (onDeviceSupported && !offlineLocaleInstalled) {
       availability = 'requires_offline_pack';
@@ -1041,4 +1046,24 @@ export async function openSystemVoiceSettings(): Promise<void> {
       await Linking.openSettings().catch(() => {});
     }
   }
+}
+
+export async function openOfflineSpeechSettings(): Promise<void> {
+  if (Platform.OS !== 'android') {
+    await Linking.openSettings().catch(() => {});
+    return;
+  }
+  for (const intent of [
+    'android.settings.VOICE_INPUT_SETTINGS',
+    'android.speech.tts.engine.INSTALL_TTS_DATA',
+    'com.android.settings.TTS_SETTINGS',
+  ]) {
+    try {
+      await Linking.sendIntent(intent);
+      return;
+    } catch {
+      // try next Android settings intent
+    }
+  }
+  await Linking.openSettings().catch(() => {});
 }

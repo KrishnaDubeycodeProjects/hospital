@@ -19,6 +19,24 @@ export function setMbmcToken(token) {
   else localStorage.removeItem(MBMC_TOKEN_KEY);
 }
 
+function mbmcAuth() {
+  const t = getMbmcToken();
+  return t ? { headers: { Authorization: `Bearer ${t}` } } : {};
+}
+
+async function call(promise) {
+  try {
+    const res = await promise;
+    return res.data;
+  } catch (e) {
+    if (e.response?.data) {
+      const d = e.response.data;
+      throw new Error(d.message || d.error || 'Request failed');
+    }
+    throw e;
+  }
+}
+
 const _getCache = new Map();
 const _inflightGets = new Map();
 const GET_CACHE_TTL_MS = 15000;

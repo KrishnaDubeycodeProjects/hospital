@@ -14,7 +14,6 @@ import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LanguageProvider } from './src/context/LanguageContext';
 import { OfflineDataProvider, useOfflineData } from './src/context/OfflineDataContext';
 import { Header } from './src/components/Header';
-import { FailedSyncBar } from './src/components/FailedSyncBar';
 import { VoicePackBanner } from './src/components/VoicePackBanner';
 import { BottomNav, TabKey, homeTabFor } from './src/components/BottomNav';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
@@ -385,7 +384,6 @@ const MainAppContent: React.FC = () => {
       <SafeAreaView style={styles.safeArea}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         {!isSubScreen && <Header />}
-        {!isFormFilling && <FailedSyncBar />}
         {/* Voice model banner with live byte/MB/% progress and direct link to Voice Settings */}
         <VoicePackBanner onOpenVoiceSettings={() => push('voiceSettings')} />
 

@@ -460,7 +460,7 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
             ) : null}
           </View>
         </View>
-      ) : !selectedBuildingKey ? (
+      ) : !selectedBuildingKey && !searchQuery.trim() ? (
         <FlatList
           data={nearbyBuildings}
           keyExtractor={(item) => item.key}

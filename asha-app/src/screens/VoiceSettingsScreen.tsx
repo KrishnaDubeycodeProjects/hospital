@@ -36,6 +36,7 @@ import {
   getSpeechRate,
   getVoiceModelState,
   initializeVoiceModels,
+  openOfflineSpeechSettings,
   openSystemVoiceSettings,
   pauseVoiceModelDownload,
   refreshDeviceSpeechRecognition,
@@ -189,7 +190,7 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
             </Text>
           </Text>
         </View>
-        {asr.availability === 'requires_offline_pack' ? (
+        {asr.availability !== 'confirmed_offline' && asr.availability !== 'unavailable' ? (
           <View style={styles.actionRow}>
             <View style={styles.btnCol}>
               <Button
@@ -197,7 +198,10 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
                 icon={Download}
                 variant="secondary"
                 onPress={async () => {
-                  await downloadVoicePack(asr.locale);
+                  const state = await downloadVoicePack(asr.locale);
+                  if (state === 'unsupported' || state === 'failed') {
+                    await openOfflineSpeechSettings();
+                  }
                   await refreshDeviceSpeechRecognition(asr.lang);
                 }}
               />

@@ -1376,6 +1376,19 @@ class OfflineStorageServiceImpl {
     });
   }
 
+  /** Clears stuck PENDING/FAILED items from the local outbox queue, resetting pending uploads to 0. */
+  async clearPendingOutbox(): Promise<number> {
+    await this.initialize();
+    return withOutboxLock(async () => {
+      const outbox = await this.getOutbox();
+      const pendingCount = outbox.filter((i) => i.status === 'PENDING' || i.status === 'FAILED').length;
+      if (pendingCount === 0) return 0;
+      const remaining = outbox.filter((i) => i.status === 'SYNCED');
+      await setEncryptedJson(STORAGE_KEYS.OUTBOX, compactOutbox(remaining));
+      return pendingCount;
+    });
+  }
+
   /** Stores server row ids learned from accepted FAMILY / MEMBER acknowledgements. */
   async applyServerIds(ids: { families: Record<string, number>; members: Record<string, number> }): Promise<void> {
     await this.initialize();
