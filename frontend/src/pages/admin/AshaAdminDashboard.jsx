@@ -6,6 +6,7 @@ import {
   Building2,
   Check,
   ClipboardCheck,
+  Loader2,
   PhoneCall,
   RefreshCw,
   Smartphone,
@@ -376,7 +377,8 @@ export default function AshaAdminDashboard() {
               gap: '10px',
             }}
           >
-            <span style={{ fontSize: '13px', fontWeight: 700, color: sectorStatus === 'loading' ? '#075985' : '#991b1b' }}>
+            <span style={{ fontSize: '13px', fontWeight: 700, color: sectorStatus === 'loading' ? '#075985' : '#991b1b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              {sectorStatus === 'loading' && <Loader2 size={15} className="spin" />}
               {sectorStatus === 'loading' && 'Loading sector records...'}
               {sectorStatus === 'no-session' && 'CHO sign-in required to view sector data'}
               {sectorStatus === 'denied' && 'Session expired — please sign in again'}

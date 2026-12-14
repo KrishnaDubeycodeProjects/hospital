@@ -232,11 +232,79 @@ export function NoticeBanner({ tone = 'info', title, children, action }) {
   );
 }
 
-export function LoadingBlock({ text = 'Loading...' }) {
+export function LoadingBlock({ text = 'Loading...', rows = 4, compact = false }) {
   return (
-    <div style={{ padding: '36px 20px', textAlign: 'center', color: '#64748B', fontSize: '13.5px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
-      <Loader2 size={18} className="spin" />
-      <span>{text}</span>
+    <div role="status" aria-live="polite" style={{ padding: compact ? '20px 16px' : '22px 20px' }}>
+      <div
+        style={{
+          backgroundColor: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: '12px',
+          overflow: 'hidden',
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)',
+        }}
+      >
+        <div className="mbmc-progress-track">
+          <div className="mbmc-progress-bar" />
+        </div>
+
+        <div
+          style={{
+            padding: compact ? '16px' : '18px 20px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+          }}
+        >
+          <span
+            className="mbmc-pulse-badge"
+            style={{
+              width: '34px',
+              height: '34px',
+              borderRadius: '9999px',
+              backgroundColor: '#F0FDFA',
+              border: '1px solid #99F6E4',
+              color: '#0F766E',
+              flexShrink: 0,
+            }}
+          >
+            <Loader2 size={17} className="spin" />
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>{text}</div>
+            <div style={{ fontSize: '12px', color: '#64748B', marginTop: '1px' }}>
+              Fetching latest records…
+            </div>
+          </div>
+        </div>
+
+        {!compact && rows > 0 && (
+          <div
+            style={{
+              padding: '0 20px 18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+            }}
+          >
+            {Array.from({ length: rows }).map((_, i) => (
+              <div
+                key={i}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1.4fr 1fr 0.7fr',
+                  gap: '10px',
+                  alignItems: 'center',
+                }}
+              >
+                <div className="mbmc-skeleton" style={{ height: '14px', width: `${88 - (i % 3) * 10}%` }} />
+                <div className="mbmc-skeleton" style={{ height: '12px', width: `${72 - (i % 2) * 14}%` }} />
+                <div className="mbmc-skeleton" style={{ height: '18px', borderRadius: '9999px', width: '68%', justifySelf: 'end' }} />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Lock, ShieldCheck, AlertCircle, Sparkles, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Loader2, Lock, ShieldCheck, AlertCircle, Sparkles, Eye, EyeOff } from 'lucide-react';
 import { mbmcApi, setMbmcToken } from '../../api/mbmcClient';
 import { useToast } from '../../context/ToastContext';
 
@@ -48,7 +48,13 @@ export default function MbmcLogin() {
 
   return (
     <div style={{ minHeight: '100dvh', backgroundColor: '#F8FAFC', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: '16px' }}>
-      <div style={{ width: '100%', maxWidth: '440px', backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '22px 20px', boxShadow: '0 4px 16px rgba(15, 23, 42, 0.05)' }}>
+      <div style={{ width: '100%', maxWidth: '440px', backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', overflow: 'hidden', boxShadow: '0 4px 16px rgba(15, 23, 42, 0.05)' }}>
+        {loading && (
+          <div className="mbmc-progress-track">
+            <div className="mbmc-progress-bar" />
+          </div>
+        )}
+        <div style={{ padding: '22px 20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '8px' }}>
           <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minHeight: '44px', padding: '0 4px', fontSize: '13.5px', fontWeight: 600, color: '#475569', textDecoration: 'none' }}>
             <ArrowLeft size={16} />
@@ -141,7 +147,7 @@ export default function MbmcLogin() {
               gap: '8px',
             }}
           >
-            <Lock size={16} />
+            {loading ? <Loader2 size={16} className="spin" /> : <Lock size={16} />}
             <span>{loading ? 'Signing in...' : 'Sign In'}</span>
           </button>
         </form>
@@ -184,6 +190,7 @@ export default function MbmcLogin() {
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

@@ -12,6 +12,7 @@ import {
   HeartPulse,
   Home,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Menu,
   Package,
@@ -27,7 +28,7 @@ import {
 } from 'lucide-react';
 import { clearMbmcSession, getMbmcToken, mbmcApi } from '../../api/mbmcClient';
 import { humanStatusLabel } from './mbmcHelpers';
-import { LoadingBlock, MbmcContext, NoticeBanner } from './mbmcUi';
+import { MbmcContext, NoticeBanner } from './mbmcUi';
 
 const NAV_GROUPS = [
   {
@@ -227,8 +228,70 @@ export default function MbmcShell() {
 
   if (loading) {
     return (
-      <div style={{ minHeight: '100vh', backgroundColor: '#F8FAFC', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <LoadingBlock text="Loading..." />
+      <div
+        role="status"
+        aria-live="polite"
+        style={{
+          minHeight: '100vh',
+          backgroundColor: '#F8FAFC',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '20px',
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: '420px',
+            backgroundColor: '#FFFFFF',
+            border: '1px solid #E2E8F0',
+            borderRadius: '14px',
+            overflow: 'hidden',
+            boxShadow: '0 8px 24px rgba(15, 23, 42, 0.06)',
+          }}
+        >
+          <div className="mbmc-progress-track">
+            <div className="mbmc-progress-bar" />
+          </div>
+          <div style={{ padding: '26px 24px 22px', textAlign: 'center' }}>
+            <div
+              className="mbmc-pulse-badge"
+              style={{
+                width: '52px',
+                height: '52px',
+                margin: '0 auto 14px',
+                borderRadius: '14px',
+                backgroundColor: '#0F766E',
+                color: '#FFFFFF',
+              }}
+            >
+              <ShieldCheck size={26} />
+            </div>
+            <div style={{ fontSize: '17px', fontWeight: 800, color: '#0F172A' }}>
+              MBMC Health Control
+            </div>
+            <div
+              style={{
+                marginTop: '6px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '13px',
+                fontWeight: 600,
+                color: '#0F766E',
+              }}
+            >
+              <Loader2 size={15} className="spin" />
+              <span>Loading municipal command desk…</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginTop: '18px' }}>
+              <div className="mbmc-skeleton" style={{ height: '38px' }} />
+              <div className="mbmc-skeleton" style={{ height: '38px' }} />
+              <div className="mbmc-skeleton" style={{ height: '38px' }} />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
