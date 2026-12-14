@@ -744,98 +744,188 @@ public class MbmcFinanceAndReportsController {
         Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
         MapSqlParameterSource fp = scopedFac != null ? new MapSqlParameterSource("fid", scopedFac) : new MapSqlParameterSource();
 
-        String famDueCond = "((f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL))";
+        // Single-pass GROUP BY aggregation instead of 26+ correlated subqueries per facility/worker
+        List<Map<String, Object>> facRows = jdbc.queryForList(
+                "SELECT id, name, facility_type AS \"facilityType\", COALESCE(NULLIF(officer_in_charge,''), facility_type) AS \"secondaryLabel\" " +
+                "FROM clinicqueue.mbmc_facilities " +
+                (scopedFac != null ? "WHERE id = :fid " : "WHERE status = 'ACTIVE' ") +
+                "ORDER BY facility_type, name", fp);
+        Set<Integer> activeFacIds = new HashSet<>();
+        Map<Integer, Map<String, Object>> facMap = new LinkedHashMap<>();
+        for (Map<String, Object> f : facRows) {
+            Integer fid = intOrNull(f.get("id"));
+            if (fid == null) continue;
+            activeFacIds.add(fid);
+            facMap.put(fid, initSummaryRow(fid, f.get("name"), f.get("secondaryLabel"), 0L));
+        }
 
-        List<Map<String, Object>> byFacility = jdbc.queryForList(
-                "SELECT fac.id, fac.name, COALESCE(NULLIF(fac.officer_in_charge,''), fac.facility_type) AS \"secondaryLabel\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE w.facility_id = fac.id AND (w.is_active IS NULL OR w.is_active = TRUE)) AS \"ashaCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE sa.facility_id = fac.id AND sa.status = 'ACTIVE') AS \"areaCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"familyCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + famDueCond + ") AS \"housesDue\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE f.facility_id = fac.id AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " WHERE w.facility_id = fac.id AND v.visit_status = 'Completed') AS \"visitsCompleted\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE w.facility_id = fac.id AND COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION') AS \"visitsPendingConfirm\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS \"activitiesPending\", " +
-                "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE c.facility_id = fac.id AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE c.facility_id = fac.id AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\" " +
-                "FROM clinicqueue.mbmc_facilities fac " +
-                (scopedFac != null ? "WHERE fac.id = :fid " : "WHERE fac.status = 'ACTIVE' ") +
-                "ORDER BY fac.facility_type, fac.name", fp);
-
-        String w10 = d10("w.phone");
-        List<Map<String, Object>> byAsha = new ArrayList<>(jdbc.queryForList(
-                "SELECT w.phone AS id, w.name, COALESCE(NULLIF(w.village_name,''), fac.name, 'Mira-Bhayandar') || ' · ' || UPPER(COALESCE(w.role,'ASHA')) AS \"secondaryLabel\", " +
-                "1 AS \"ashaCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE " + d10("sa.assigned_asha_phone") + " = " + w10 + " AND sa.status = 'ACTIVE') AS \"areaCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"familyCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + famDueCond + ") AS \"housesDue\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + d10("f.asha_worker_phone") + " = " + w10 + " AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND v.visit_status = 'Completed') AS \"visitsCompleted\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION') AS \"visitsPendingConfirm\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS \"activitiesPending\", " +
-                "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE " + d10("c.asha_worker_phone") + " = " + w10 + " AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE " + d10("c.asha_worker_phone") + " = " + w10 + " AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\" " +
-                "FROM clinicqueue.asha_workers w " +
-                "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id " +
+        List<Map<String, Object>> workerRows = jdbc.queryForList(
+                "SELECT w.phone, w.name, w.facility_id AS \"facilityId\", " +
+                "COALESCE(NULLIF(w.village_name,''), fac.name, 'Mira-Bhayandar') || ' · ' || UPPER(COALESCE(w.role,'ASHA')) AS \"secondaryLabel\" " +
+                "FROM clinicqueue.asha_workers w LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id " +
                 "WHERE (w.is_active IS NULL OR w.is_active = TRUE) " +
                 (scopedFac != null ? "AND w.facility_id = :fid " : "") +
-                "ORDER BY w.name", fp));
+                "ORDER BY w.name", fp);
+        Map<String, Integer> workerFacByP10 = new HashMap<>();
+        Map<String, Map<String, Object>> ashaMap = new LinkedHashMap<>();
+        for (Map<String, Object> w : workerRows) {
+            String rawPhone = str(w.get("phone"));
+            String p10 = rawPhone != null ? ChoReferralService.lastTenDigits(rawPhone) : "";
+            Integer wFac = intOrNull(w.get("facilityId"));
+            if (!p10.isEmpty()) {
+                workerFacByP10.put(p10, wFac);
+                ashaMap.put(p10, initSummaryRow(rawPhone, w.get("name"), w.get("secondaryLabel"), 1L));
+            }
+            if (wFac != null && activeFacIds.contains(wFac)) {
+                incLong(facMap.get(wFac), "ashaCount", 1L);
+            }
+        }
 
-        List<Map<String, Object>> mutableByFacility = new ArrayList<>(byFacility);
+        Map<String, Object> extraFac = initSummaryRow(0, "Other / Unassigned Area", "UNASSIGNED", 0L);
         if (scopedFac == null) {
-            String facUnassigned = "(facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = facility_id AND fx.status = 'ACTIVE'))";
-            String fFacUnassigned = "(f.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = f.facility_id AND fx.status = 'ACTIVE'))";
-            Map<String, Object> extraFac = jdbc.queryForMap(
-                    "SELECT 0 AS id, 'Other / Unassigned Area' AS name, 'UNASSIGNED' AS \"secondaryLabel\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE) AND (w.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = w.facility_id AND fx.status = 'ACTIVE'))) AS \"ashaCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE sa.status = 'ACTIVE' AND (sa.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = sa.facility_id AND fx.status = 'ACTIVE'))) AS \"areaCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + fFacUnassigned + ") AS \"familyCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + fFacUnassigned + " AND " + famDueCond + ") AS \"housesDue\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + fFacUnassigned + " AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + fFacUnassigned + " AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + fFacUnassigned + " AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " WHERE v.visit_status = 'Completed' AND (w.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = w.facility_id AND fx.status = 'ACTIVE'))) AS \"visitsCompleted\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION' AND (w.facility_id IS NULL OR NOT EXISTS (SELECT 1 FROM clinicqueue.mbmc_facilities fx WHERE fx.id = w.facility_id AND fx.status = 'ACTIVE'))) AS \"visitsPendingConfirm\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + facUnassigned.replace("facility_id", "a.facility_id") + " AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + facUnassigned.replace("facility_id", "a.facility_id") + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS \"activitiesPending\", " +
-                    "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE " + facUnassigned.replace("facility_id", "c.facility_id") + " AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE " + facUnassigned.replace("facility_id", "c.facility_id") + " AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\"",
-                    fp);
-            long facFamCount = extraFac.get("familyCount") instanceof Number n ? n.longValue() : 0L;
-            long facActPend = extraFac.get("activitiesPending") instanceof Number n ? n.longValue() : 0L;
-            if (facFamCount > 0 || facActPend > 0) {
+            for (Map<String, Object> w : workerRows) {
+                Integer wFac = intOrNull(w.get("facilityId"));
+                if (wFac == null || !activeFacIds.contains(wFac)) {
+                    incLong(extraFac, "ashaCount", 1L);
+                }
+            }
+        }
+        Map<String, Object> extraAsha = initSummaryRow("UNASSIGNED", "Other / Direct Registration", "Unlinked Phone · Mira-Bhayandar", 0L);
+
+        // 1. Service areas
+        for (Map<String, Object> sa : jdbc.queryForList(
+                "SELECT facility_id AS fid, assigned_asha_phone AS phone FROM clinicqueue.mbmc_service_areas WHERE status = 'ACTIVE'", Map.of())) {
+            Integer fid = intOrNull(sa.get("fid"));
+            String p10 = str(sa.get("phone")) != null ? ChoReferralService.lastTenDigits(str(sa.get("phone"))) : "";
+            if (fid != null && facMap.containsKey(fid)) incLong(facMap.get(fid), "areaCount", 1L);
+            else if (scopedFac == null) incLong(extraFac, "areaCount", 1L);
+            if (!p10.isEmpty() && ashaMap.containsKey(p10)) incLong(ashaMap.get(p10), "areaCount", 1L);
+            else if (scopedFac == null) incLong(extraAsha, "areaCount", 1L);
+        }
+
+        // 2. Households + due count grouped by facility and ASHA phone
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT facility_id AS fid, asha_worker_phone AS phone, COUNT(*) AS fam_cnt, " +
+                "COUNT(*) FILTER (WHERE (next_visit_date IS NOT NULL AND next_visit_date <= CURRENT_DATE) OR (next_visit_date IS NULL AND last_visited_at IS NULL)) AS due_cnt " +
+                "FROM clinicqueue.family_units WHERE (is_deleted IS NULL OR is_deleted = FALSE) GROUP BY facility_id, asha_worker_phone", Map.of())) {
+            Integer fid = intOrNull(r.get("fid"));
+            String p10 = str(r.get("phone")) != null ? ChoReferralService.lastTenDigits(str(r.get("phone"))) : "";
+            long fCnt = ((Number) r.get("fam_cnt")).longValue();
+            long dCnt = ((Number) r.get("due_cnt")).longValue();
+            Map<String, Object> fTarget = (fid != null && facMap.containsKey(fid)) ? facMap.get(fid) : (scopedFac == null ? extraFac : null);
+            if (fTarget != null) {
+                incLong(fTarget, "familyCount", fCnt);
+                incLong(fTarget, "housesDue", dCnt);
+            }
+            Map<String, Object> aTarget = ashaMap.containsKey(p10) ? ashaMap.get(p10) : (scopedFac == null ? extraAsha : null);
+            if (aTarget != null) {
+                incLong(aTarget, "familyCount", fCnt);
+                incLong(aTarget, "housesDue", dCnt);
+            }
+        }
+
+        // 3. Members clinical counts grouped by family facility & ASHA phone
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT f.facility_id AS fid, f.asha_worker_phone AS phone, " +
+                "COUNT(*) FILTER (WHERE m.is_pregnant = TRUE) AS preg_cnt, " +
+                "COUNT(*) FILTER (WHERE m.is_hrp = TRUE) AS hrp_cnt, " +
+                "COUNT(*) FILTER (WHERE m.age IS NOT NULL AND m.age <= 5) AS child_cnt " +
+                "FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id " +
+                "WHERE (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) " +
+                "GROUP BY f.facility_id, f.asha_worker_phone", Map.of())) {
+            Integer fid = intOrNull(r.get("fid"));
+            String p10 = str(r.get("phone")) != null ? ChoReferralService.lastTenDigits(str(r.get("phone"))) : "";
+            long pr = ((Number) r.get("preg_cnt")).longValue();
+            long hr = ((Number) r.get("hrp_cnt")).longValue();
+            long ch = ((Number) r.get("child_cnt")).longValue();
+            Map<String, Object> fTarget = (fid != null && facMap.containsKey(fid)) ? facMap.get(fid) : (scopedFac == null ? extraFac : null);
+            if (fTarget != null) {
+                incLong(fTarget, "pregnantCount", pr);
+                incLong(fTarget, "highRiskPregCount", hr);
+                incLong(fTarget, "childUnder5Count", ch);
+            }
+            Map<String, Object> aTarget = ashaMap.containsKey(p10) ? ashaMap.get(p10) : (scopedFac == null ? extraAsha : null);
+            if (aTarget != null) {
+                incLong(aTarget, "pregnantCount", pr);
+                incLong(aTarget, "highRiskPregCount", hr);
+                incLong(aTarget, "childUnder5Count", ch);
+            }
+        }
+
+        // 4. Visits grouped by worker phone
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT v.asha_worker_phone AS phone, " +
+                "COUNT(*) FILTER (WHERE v.visit_status = 'Completed') AS comp_cnt, " +
+                "COUNT(*) FILTER (WHERE COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION') AS pend_cnt " +
+                "FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id " +
+                "GROUP BY v.asha_worker_phone", Map.of())) {
+            String p10 = str(r.get("phone")) != null ? ChoReferralService.lastTenDigits(str(r.get("phone"))) : "";
+            long cc = ((Number) r.get("comp_cnt")).longValue();
+            long pc = ((Number) r.get("pend_cnt")).longValue();
+            Integer wFac = workerFacByP10.get(p10);
+            Map<String, Object> fTarget = (wFac != null && facMap.containsKey(wFac)) ? facMap.get(wFac) : (scopedFac == null ? extraFac : null);
+            if (fTarget != null) {
+                incLong(fTarget, "visitsCompleted", cc);
+                incLong(fTarget, "visitsPendingConfirm", pc);
+            }
+            Map<String, Object> aTarget = ashaMap.containsKey(p10) ? ashaMap.get(p10) : (scopedFac == null ? extraAsha : null);
+            if (aTarget != null) {
+                incLong(aTarget, "visitsCompleted", cc);
+                incLong(aTarget, "visitsPendingConfirm", pc);
+            }
+        }
+
+        // 5. Assignments grouped by facility & assignee
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT facility_id AS fid, assigned_to_phone AS phone, " +
+                "COUNT(*) FILTER (WHERE status IN ('COMPLETED','VERIFIED')) AS comp_cnt, " +
+                "COUNT(*) FILTER (WHERE status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS pend_cnt " +
+                "FROM clinicqueue.mbmc_assignments GROUP BY facility_id, assigned_to_phone", Map.of())) {
+            Integer fid = intOrNull(r.get("fid"));
+            String p10 = str(r.get("phone")) != null ? ChoReferralService.lastTenDigits(str(r.get("phone"))) : "";
+            long ac = ((Number) r.get("comp_cnt")).longValue();
+            long ap = ((Number) r.get("pend_cnt")).longValue();
+            Map<String, Object> fTarget = (fid != null && facMap.containsKey(fid)) ? facMap.get(fid) : (scopedFac == null ? extraFac : null);
+            if (fTarget != null) {
+                incLong(fTarget, "activitiesCompleted", ac);
+                incLong(fTarget, "activitiesPending", ap);
+            }
+            Map<String, Object> aTarget = ashaMap.containsKey(p10) ? ashaMap.get(p10) : (scopedFac == null ? extraAsha : null);
+            if (aTarget != null) {
+                incLong(aTarget, "activitiesCompleted", ac);
+                incLong(aTarget, "activitiesPending", ap);
+            }
+        }
+
+        // 6. Incentive claims grouped by facility & ASHA
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT facility_id AS fid, asha_worker_phone AS phone, " +
+                "COALESCE(SUM(net_amount) FILTER (WHERE status <> 'REJECTED'), 0) AS total_inr, " +
+                "COUNT(*) FILTER (WHERE status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS pend_cnt " +
+                "FROM clinicqueue.mbmc_incentive_claims GROUP BY facility_id, asha_worker_phone", Map.of())) {
+            Integer fid = intOrNull(r.get("fid"));
+            String p10 = str(r.get("phone")) != null ? ChoReferralService.lastTenDigits(str(r.get("phone"))) : "";
+            BigDecimal inr = r.get("total_inr") instanceof BigDecimal bd ? bd : BigDecimal.valueOf(((Number) r.get("total_inr")).doubleValue());
+            long ip = ((Number) r.get("pend_cnt")).longValue();
+            Map<String, Object> fTarget = (fid != null && facMap.containsKey(fid)) ? facMap.get(fid) : (scopedFac == null ? extraFac : null);
+            if (fTarget != null) {
+                addDecimal(fTarget, "incentiveTotalInr", inr);
+                incLong(fTarget, "incentivePendingCount", ip);
+            }
+            Map<String, Object> aTarget = ashaMap.containsKey(p10) ? ashaMap.get(p10) : (scopedFac == null ? extraAsha : null);
+            if (aTarget != null) {
+                addDecimal(aTarget, "incentiveTotalInr", inr);
+                incLong(aTarget, "incentivePendingCount", ip);
+            }
+        }
+
+        List<Map<String, Object>> mutableByFacility = new ArrayList<>(facMap.values());
+        List<Map<String, Object>> byAsha = new ArrayList<>(ashaMap.values());
+        if (scopedFac == null) {
+            if (((Number) extraFac.get("familyCount")).longValue() > 0 || ((Number) extraFac.get("activitiesPending")).longValue() > 0) {
                 mutableByFacility.add(extraFac);
             }
-
-            String unlinkedFam = "NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("f.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
-            String unlinkedVisit = "NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("v.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
-            String unlinkedAssign = "NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("a.assigned_to_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
-            String unlinkedClaim = "NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("c.asha_worker_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))";
-            Map<String, Object> extraAsha = jdbc.queryForMap(
-                    "SELECT 'UNASSIGNED' AS id, 'Other / Direct Registration' AS name, 'Unlinked Phone · Mira-Bhayandar' AS \"secondaryLabel\", " +
-                    "0 AS \"ashaCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_service_areas sa WHERE sa.status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM clinicqueue.asha_workers wx WHERE " + d10("wx.phone") + " = " + d10("sa.assigned_asha_phone") + " AND (wx.is_active IS NULL OR wx.is_active = TRUE))) AS \"areaCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + unlinkedFam + ") AS \"familyCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND " + unlinkedFam + " AND " + famDueCond + ") AS \"housesDue\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + unlinkedFam + " AND m.is_pregnant = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"pregnantCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + unlinkedFam + " AND m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"highRiskPregCount\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE " + unlinkedFam + " AND m.age <= 5 AND (m.is_deleted IS NULL OR m.is_deleted = FALSE) AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"childUnder5Count\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.visit_logs v WHERE v.visit_status = 'Completed' AND " + unlinkedVisit + ") AS \"visitsCompleted\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION' AND " + unlinkedVisit + ") AS \"visitsPendingConfirm\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + unlinkedAssign + " AND a.status IN ('COMPLETED','VERIFIED')) AS \"activitiesCompleted\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + unlinkedAssign + " AND a.status NOT IN ('COMPLETED','VERIFIED','CANCELLED','DRAFT')) AS \"activitiesPending\", " +
-                    "(SELECT COALESCE(SUM(c.net_amount), 0) FROM clinicqueue.mbmc_incentive_claims c WHERE " + unlinkedClaim + " AND c.status <> 'REJECTED') AS \"incentiveTotalInr\", " +
-                    "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE " + unlinkedClaim + " AND c.status IN ('DRAFT','VERIFIED','MO_APPROVED')) AS \"incentivePendingCount\"",
-                    fp);
-            long ashaFamCount = extraAsha.get("familyCount") instanceof Number n ? n.longValue() : 0L;
-            long ashaActPend = extraAsha.get("activitiesPending") instanceof Number n ? n.longValue() : 0L;
-            if (ashaFamCount > 0 || ashaActPend > 0) {
+            if (((Number) extraAsha.get("familyCount")).longValue() > 0 || ((Number) extraAsha.get("activitiesPending")).longValue() > 0) {
                 byAsha.add(extraAsha);
             }
         }
@@ -846,6 +936,40 @@ public class MbmcFinanceAndReportsController {
                 "byFacility", mutableByFacility,
                 "byAsha", byAsha
         ));
+    }
+
+    private static Map<String, Object> initSummaryRow(Object id, Object name, Object secondaryLabel, long ashaCount) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", id);
+        m.put("name", name);
+        m.put("secondaryLabel", secondaryLabel);
+        m.put("ashaCount", ashaCount);
+        m.put("areaCount", 0L);
+        m.put("familyCount", 0L);
+        m.put("housesDue", 0L);
+        m.put("pregnantCount", 0L);
+        m.put("highRiskPregCount", 0L);
+        m.put("childUnder5Count", 0L);
+        m.put("visitsCompleted", 0L);
+        m.put("visitsPendingConfirm", 0L);
+        m.put("activitiesCompleted", 0L);
+        m.put("activitiesPending", 0L);
+        m.put("incentiveTotalInr", BigDecimal.ZERO);
+        m.put("incentivePendingCount", 0L);
+        return m;
+    }
+
+    private static void incLong(Map<String, Object> m, String key, long delta) {
+        if (m == null || delta == 0L) return;
+        Object cur = m.get(key);
+        m.put(key, (cur instanceof Number n ? n.longValue() : 0L) + delta);
+    }
+
+    private static void addDecimal(Map<String, Object> m, String key, BigDecimal delta) {
+        if (m == null || delta == null || BigDecimal.ZERO.compareTo(delta) == 0) return;
+        Object cur = m.get(key);
+        BigDecimal base = cur instanceof BigDecimal bd ? bd : BigDecimal.ZERO;
+        m.put(key, base.add(delta));
     }
 
     @GetMapping("/reports/drilldown")

@@ -67,34 +67,80 @@ public class MbmcOperationsController {
         String facFilterA = scopedFac != null ? " AND a.facility_id = :fid" : "";
         String facFilterF = scopedFac != null ? " AND f.facility_id = :fid" : "";
 
-        Map<String, Object> kpis = new LinkedHashMap<>();
-        kpis.put("activeAshas", queryInt("SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE) AND COALESCE(w.availability_status,'ACTIVE') = 'ACTIVE'" + facFilterW, fp));
-        kpis.put("totalAshas", queryInt("SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE)" + facFilterW, fp));
-        kpis.put("householdsCovered", queryInt("SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE)" + facFilterF, fp));
-        kpis.put("householdsDue", queryInt("SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND ((f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL))" + facFilterF, fp));
-        kpis.put("assignmentsDueToday", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.due_at = CURRENT_DATE AND a.status IN ('ASSIGNED','ACCEPTED','IN_PROGRESS')" + facFilterA, fp));
-        kpis.put("openAssignments", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED','DRAFT')" + facFilterA, fp));
-        kpis.put("completedVisits30d", queryInt("SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " WHERE COALESCE(v.visit_date, v.created_at::date) >= CURRENT_DATE - 30 AND v.visit_status = 'Completed'" + facFilterW, fp));
-        kpis.put("pendingReviews", queryInt(
-                "SELECT COUNT(*) FROM clinicqueue.visit_logs v " +
-                "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " " +
-                "LEFT JOIN clinicqueue.mbmc_review_events r ON r.entity_type = 'VISIT_LOG' AND r.entity_id = v.id " +
-                "WHERE COALESCE(r.review_status, 'PENDING_VERIFICATION') = 'PENDING_VERIFICATION'" +
-                facFilterW, fp));
-        kpis.put("overdueAssignments", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.due_at < CURRENT_DATE AND a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED')" + facFilterA, fp));
-        kpis.put("highRiskPregnancies", queryInt("SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)" + facFilterF, fp));
-        kpis.put("pendingIncentiveClaims", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE c.status IN ('DRAFT','VERIFIED','MO_APPROVED')" + (scopedFac != null ? " AND c.facility_id = :fid" : ""), fp));
+        // Fetch all 12 scalar KPIs in ONE DB round trip instead of 12 sequential WAN round trips
+        String kpiSql =
+                "SELECT " +
+                "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE) AND COALESCE(w.availability_status,'ACTIVE') = 'ACTIVE'" + facFilterW + ") AS \"activeAshas\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE)" + facFilterW + ") AS \"totalAshas\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE)" + facFilterF + ") AS \"householdsCovered\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND ((f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL))" + facFilterF + ") AS \"householdsDue\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.due_at = CURRENT_DATE AND a.status IN ('ASSIGNED','ACCEPTED','IN_PROGRESS')" + facFilterA + ") AS \"assignmentsDueToday\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED','DRAFT')" + facFilterA + ") AS \"openAssignments\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " WHERE COALESCE(v.visit_date, v.created_at::date) >= CURRENT_DATE - 30 AND v.visit_status = 'Completed'" + facFilterW + ") AS \"completedVisits30d\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " LEFT JOIN clinicqueue.mbmc_review_events r ON r.entity_type = 'VISIT_LOG' AND r.entity_id = v.id WHERE COALESCE(r.review_status, 'PENDING_VERIFICATION') = 'PENDING_VERIFICATION'" + facFilterW + ") AS \"pendingReviews\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.due_at < CURRENT_DATE AND a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED')" + facFilterA + ") AS \"overdueAssignments\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)" + facFilterF + ") AS \"highRiskPregnancies\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE c.status IN ('DRAFT','VERIFIED','MO_APPROVED')" + (scopedFac != null ? " AND c.facility_id = :fid" : "") + ") AS \"pendingIncentiveClaims\", " +
+                "(SELECT COUNT(*) FROM clinicqueue.mbmc_inventory_batches b JOIN clinicqueue.mbmc_inventory_items i ON i.id = b.item_id WHERE (b.quantity_on_hand <= i.reorder_threshold OR (b.expiry_date IS NOT NULL AND b.expiry_date < CURRENT_DATE))" + (scopedFac != null ? " AND b.facility_id = :fid" : "") + ") AS \"lowStock\"";
 
-        // Facility comparison (unified counts)
+        List<Map<String, Object>> kpiRows = jdbc.queryForList(kpiSql, fp);
+        Map<String, Object> kpis = new LinkedHashMap<>();
+        int lowStockCount;
+        if (!kpiRows.isEmpty()) {
+            Map<String, Object> kr = kpiRows.get(0);
+            kpis.put("activeAshas", intOrZero(kr.get("activeAshas")));
+            kpis.put("totalAshas", intOrZero(kr.get("totalAshas")));
+            kpis.put("householdsCovered", intOrZero(kr.get("householdsCovered")));
+            kpis.put("householdsDue", intOrZero(kr.get("householdsDue")));
+            kpis.put("assignmentsDueToday", intOrZero(kr.get("assignmentsDueToday")));
+            kpis.put("openAssignments", intOrZero(kr.get("openAssignments")));
+            kpis.put("completedVisits30d", intOrZero(kr.get("completedVisits30d")));
+            kpis.put("pendingReviews", intOrZero(kr.get("pendingReviews")));
+            kpis.put("overdueAssignments", intOrZero(kr.get("overdueAssignments")));
+            kpis.put("highRiskPregnancies", intOrZero(kr.get("highRiskPregnancies")));
+            kpis.put("pendingIncentiveClaims", intOrZero(kr.get("pendingIncentiveClaims")));
+            lowStockCount = intOrZero(kr.get("lowStock"));
+        } else {
+            kpis.put("activeAshas", queryInt("SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE) AND COALESCE(w.availability_status,'ACTIVE') = 'ACTIVE'" + facFilterW, fp));
+            kpis.put("totalAshas", queryInt("SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE (w.is_active IS NULL OR w.is_active = TRUE)" + facFilterW, fp));
+            kpis.put("householdsCovered", queryInt("SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE)" + facFilterF, fp));
+            kpis.put("householdsDue", queryInt("SELECT COUNT(*) FROM clinicqueue.family_units f WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND ((f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL))" + facFilterF, fp));
+            kpis.put("assignmentsDueToday", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.due_at = CURRENT_DATE AND a.status IN ('ASSIGNED','ACCEPTED','IN_PROGRESS')" + facFilterA, fp));
+            kpis.put("openAssignments", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED','DRAFT')" + facFilterA, fp));
+            kpis.put("completedVisits30d", queryInt("SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " WHERE COALESCE(v.visit_date, v.created_at::date) >= CURRENT_DATE - 30 AND v.visit_status = 'Completed'" + facFilterW, fp));
+            kpis.put("pendingReviews", queryInt(
+                    "SELECT COUNT(*) FROM clinicqueue.visit_logs v " +
+                    "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " " +
+                    "LEFT JOIN clinicqueue.mbmc_review_events r ON r.entity_type = 'VISIT_LOG' AND r.entity_id = v.id " +
+                    "WHERE COALESCE(r.review_status, 'PENDING_VERIFICATION') = 'PENDING_VERIFICATION'" +
+                    facFilterW, fp));
+            kpis.put("overdueAssignments", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.due_at < CURRENT_DATE AND a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED')" + facFilterA, fp));
+            kpis.put("highRiskPregnancies", queryInt("SELECT COUNT(*) FROM clinicqueue.family_members m JOIN clinicqueue.family_units f ON f.id = m.family_unit_id WHERE m.is_hrp = TRUE AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)" + facFilterF, fp));
+            kpis.put("pendingIncentiveClaims", queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_incentive_claims c WHERE c.status IN ('DRAFT','VERIFIED','MO_APPROVED')" + (scopedFac != null ? " AND c.facility_id = :fid" : ""), fp));
+            lowStockCount = p.can(MbmcPermission.INVENTORY_VIEW)
+                    ? queryInt("SELECT COUNT(*) FROM clinicqueue.mbmc_inventory_batches b JOIN clinicqueue.mbmc_inventory_items i ON i.id = b.item_id WHERE (b.quantity_on_hand <= i.reorder_threshold OR (b.expiry_date IS NOT NULL AND b.expiry_date < CURRENT_DATE))" + (scopedFac != null ? " AND b.facility_id = :fid" : ""), fp)
+                    : 0;
+        }
+
+        // Facility comparison using pre-grouped joins (single pass per table instead of N*6 subqueries)
         List<Map<String, Object>> facilityComparison = new ArrayList<>(jdbc.queryForList(
                 "SELECT fac.id, fac.name, fac.facility_type AS \"facilityType\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.asha_workers w WHERE w.facility_id = fac.id AND (w.is_active IS NULL OR w.is_active = TRUE)) AS \"ashaCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE)) AS \"householdCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_units f WHERE f.facility_id = fac.id AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) AND ((f.next_visit_date IS NOT NULL AND f.next_visit_date <= CURRENT_DATE) OR (f.next_visit_date IS NULL AND f.last_visited_at IS NULL))) AS \"householdsDue\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status IN ('COMPLETED','VERIFIED')) AS \"completedAssignments\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED','DRAFT')) AS \"openAssignments\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE a.facility_id = fac.id AND a.due_at < CURRENT_DATE AND a.status NOT IN ('VERIFIED','COMPLETED','CANCELLED')) AS \"overdueAssignments\" " +
+                "COALESCE(wc.cnt, 0) AS \"ashaCount\", " +
+                "COALESCE(fc.total_cnt, 0) AS \"householdCount\", " +
+                "COALESCE(fc.due_cnt, 0) AS \"householdsDue\", " +
+                "COALESCE(ac.comp_cnt, 0) AS \"completedAssignments\", " +
+                "COALESCE(ac.open_cnt, 0) AS \"openAssignments\", " +
+                "COALESCE(ac.overdue_cnt, 0) AS \"overdueAssignments\" " +
                 "FROM clinicqueue.mbmc_facilities fac " +
+                "LEFT JOIN (SELECT facility_id, COUNT(*) AS cnt FROM clinicqueue.asha_workers WHERE (is_active IS NULL OR is_active = TRUE) GROUP BY facility_id) wc ON wc.facility_id = fac.id " +
+                "LEFT JOIN (SELECT facility_id, COUNT(*) AS total_cnt, " +
+                "  COUNT(*) FILTER (WHERE (next_visit_date IS NOT NULL AND next_visit_date <= CURRENT_DATE) OR (next_visit_date IS NULL AND last_visited_at IS NULL)) AS due_cnt " +
+                "  FROM clinicqueue.family_units WHERE (is_deleted IS NULL OR is_deleted = FALSE) GROUP BY facility_id) fc ON fc.facility_id = fac.id " +
+                "LEFT JOIN (SELECT facility_id, " +
+                "  COUNT(*) FILTER (WHERE status IN ('COMPLETED','VERIFIED')) AS comp_cnt, " +
+                "  COUNT(*) FILTER (WHERE status NOT IN ('VERIFIED','COMPLETED','CANCELLED','DRAFT')) AS open_cnt, " +
+                "  COUNT(*) FILTER (WHERE due_at < CURRENT_DATE AND status NOT IN ('VERIFIED','COMPLETED','CANCELLED')) AS overdue_cnt " +
+                "  FROM clinicqueue.mbmc_assignments GROUP BY facility_id) ac ON ac.facility_id = fac.id " +
                 (scopedFac != null ? "WHERE fac.id = :fid " : "WHERE fac.status = 'ACTIVE' ") +
                 "ORDER BY fac.facility_type, fac.name", fp));
         if (scopedFac == null) {
@@ -175,19 +221,12 @@ public class MbmcOperationsController {
                     "title", pendingClaims + " incentive claims awaiting approval",
                     "actionRoute", "/mbmc/incentives"));
         }
-        if (p.can(MbmcPermission.INVENTORY_VIEW)) {
-            int lowStock = queryInt(
-                    "SELECT COUNT(*) FROM clinicqueue.mbmc_inventory_batches b " +
-                    "JOIN clinicqueue.mbmc_inventory_items i ON i.id = b.item_id " +
-                    "WHERE (b.quantity_on_hand <= i.reorder_threshold OR (b.expiry_date IS NOT NULL AND b.expiry_date < CURRENT_DATE))" +
-                    (scopedFac != null ? " AND b.facility_id = :fid" : ""), fp);
-            if (lowStock > 0) {
-                actionQueue.add(Map.of(
-                        "category", "INVENTORY_LOW_STOCK",
-                        "severity", "MEDIUM",
-                        "title", lowStock + " supply items running low or expired",
-                        "actionRoute", "/mbmc/inventory"));
-            }
+        if (p.can(MbmcPermission.INVENTORY_VIEW) && lowStockCount > 0) {
+            actionQueue.add(Map.of(
+                    "category", "INVENTORY_LOW_STOCK",
+                    "severity", "MEDIUM",
+                    "title", lowStockCount + " supply items running low or expired",
+                    "actionRoute", "/mbmc/inventory"));
         }
 
         return ResponseEntity.ok(Map.of(
@@ -842,9 +881,30 @@ public class MbmcOperationsController {
                 "AND v.visit_status = 'Completed' AND COALESCE(re.review_status, '') NOT IN ('RETURNED','REJECTED','ESCALATED') " +
                 "THEN TRUE ELSE FALSE END";
 
+        Map<String, Map<String, Object>> workerByP10 = new HashMap<>();
+        List<String> scopedPhones = new ArrayList<>();
+        for (Map<String, Object> w : jdbc.queryForList(
+                "SELECT w.phone, w.name, w.facility_id AS \"facilityId\", fac.name AS \"facilityName\" " +
+                "FROM clinicqueue.asha_workers w LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id",
+                Map.of())) {
+            String rawP = str(w.get("phone"));
+            String p10 = rawP != null ? ChoReferralService.lastTenDigits(rawP) : "";
+            if (!p10.isEmpty()) {
+                workerByP10.putIfAbsent(p10, w);
+                Integer wFac = intOrNull(w.get("facilityId"));
+                if (scopedFac != null && scopedFac.equals(wFac)) {
+                    scopedPhones.add(rawP);
+                    scopedPhones.add(p10);
+                    scopedPhones.add("+91" + p10);
+                }
+            }
+        }
+        if (scopedFac != null && scopedPhones.isEmpty()) {
+            return ResponseEntity.ok(List.of());
+        }
+
         StringBuilder sql = new StringBuilder(
-                "SELECT v.id, v.offline_id AS \"offlineId\", v.asha_worker_phone AS \"ashaWorkerPhone\", w.name AS \"ashaWorkerName\", " +
-                "w.facility_id AS \"facilityId\", fac.name AS \"facilityName\", " +
+                "SELECT v.id, v.offline_id AS \"offlineId\", v.asha_worker_phone AS \"ashaWorkerPhone\", " +
                 "COALESCE(v.building_name, f.building_name) AS \"buildingName\", COALESCE(v.wing, f.wing) AS wing, " +
                 "COALESCE(v.floor, f.floor) AS floor, COALESCE(v.flat_unit_number, f.flat_unit_number, f.house_number) AS \"flatUnitNumber\", " +
                 "f.head_name AS \"familyHeadName\", fm.name AS \"memberName\", " +
@@ -856,20 +916,19 @@ public class MbmcOperationsController {
                 computedReviewStatus + " AS \"reviewStatus\", " +
                 "re.reviewer_id AS \"reviewerId\", re.decision_reason AS \"decisionReason\", re.reviewed_at AS \"reviewedAt\" " +
                 "FROM clinicqueue.visit_logs v " +
-                "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("v.asha_worker_phone") + " " +
-                "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id " +
                 "LEFT JOIN clinicqueue.family_units f ON f.id = v.family_unit_id " +
                 "LEFT JOIN clinicqueue.family_members fm ON fm.id = v.family_member_id " +
                 "LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id " +
                 "WHERE 1=1");
         MapSqlParameterSource params = new MapSqlParameterSource();
         if (scopedFac != null) {
-            sql.append(" AND w.facility_id = :fid");
-            params.addValue("fid", scopedFac);
+            sql.append(" AND v.asha_worker_phone IN (:facPhones)");
+            params.addValue("facPhones", scopedPhones);
         }
         if (workerPhone != null && !workerPhone.isBlank()) {
-            sql.append(" AND " + d10("v.asha_worker_phone") + " = :w10");
-            params.addValue("w10", ChoReferralService.lastTenDigits(workerPhone));
+            String wp10 = ChoReferralService.lastTenDigits(workerPhone);
+            sql.append(" AND v.asha_worker_phone IN (:wPhones)");
+            params.addValue("wPhones", List.of(workerPhone.trim(), wp10, "+91" + wp10));
         }
         if (visitStatus != null && !visitStatus.isBlank()) {
             sql.append(" AND v.visit_status = :vs");
@@ -885,7 +944,18 @@ public class MbmcOperationsController {
             }
         }
         sql.append(" ORDER BY v.created_at DESC LIMIT 250");
-        return ResponseEntity.ok(jdbc.queryForList(sql.toString(), params));
+        List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), params);
+        List<Map<String, Object>> enriched = new ArrayList<>(rows.size());
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> copy = new LinkedHashMap<>(r);
+            String w10 = str(r.get("ashaWorkerPhone")) != null ? ChoReferralService.lastTenDigits(str(r.get("ashaWorkerPhone"))) : "";
+            Map<String, Object> w = workerByP10.get(w10);
+            copy.put("ashaWorkerName", w != null ? w.get("name") : null);
+            copy.put("facilityId", w != null ? w.get("facilityId") : null);
+            copy.put("facilityName", w != null ? w.get("facilityName") : null);
+            enriched.add(copy);
+        }
+        return ResponseEntity.ok(enriched);
     }
 
     @PostMapping("/visits/confirm-all")
@@ -1014,20 +1084,59 @@ public class MbmcOperationsController {
         MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.ASSIGNMENT_VIEW);
         Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
         MapSqlParameterSource fp = scopedFac != null ? new MapSqlParameterSource("fid", scopedFac) : new MapSqlParameterSource();
-        String w10 = d10("w.phone");
-        List<Map<String, Object>> rows = jdbc.queryForList(
+        List<Map<String, Object>> workers = jdbc.queryForList(
                 "SELECT w.phone, w.name, UPPER(COALESCE(w.role,'ASHA')) AS role, " +
-                "COALESCE(w.village_name,'—') AS \"villageName\", COALESCE(fac.name,'Unassigned') AS \"facilityName\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION') AS \"pendingVisits\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id WHERE " + d10("v.asha_worker_phone") + " = " + w10 + " AND COALESCE(re.review_status,'') = 'VERIFIED') AS \"confirmedVisits\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status NOT IN ('VERIFIED','CANCELLED','DRAFT')) AS \"openTasks\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status = 'DRAFT') AS \"draftTasks\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments a WHERE " + d10("a.assigned_to_phone") + " = " + w10 + " AND a.status = 'VERIFIED') AS \"confirmedTasks\" " +
+                "COALESCE(w.village_name,'—') AS \"villageName\", COALESCE(fac.name,'Unassigned') AS \"facilityName\" " +
                 "FROM clinicqueue.asha_workers w LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = w.facility_id " +
                 "WHERE (w.is_active IS NULL OR w.is_active = TRUE) " +
                 (scopedFac != null ? "AND w.facility_id = :fid " : "") +
                 "ORDER BY w.name", fp);
-        return ResponseEntity.ok(rows);
+        if (workers.isEmpty()) return ResponseEntity.ok(workers);
+
+        Map<String, Long> pendingVisits = new HashMap<>();
+        Map<String, Long> confirmedVisits = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT v.asha_worker_phone AS phone, " +
+                "COUNT(*) FILTER (WHERE COALESCE(re.review_status,'PENDING_VERIFICATION') = 'PENDING_VERIFICATION') AS pend_v, " +
+                "COUNT(*) FILTER (WHERE COALESCE(re.review_status,'') = 'VERIFIED') AS conf_v " +
+                "FROM clinicqueue.visit_logs v LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id " +
+                "WHERE v.asha_worker_phone IS NOT NULL GROUP BY v.asha_worker_phone", Map.of())) {
+            String k = str(r.get("phone")) != null ? ChoReferralService.lastTenDigits(str(r.get("phone"))) : "";
+            if (!k.isEmpty()) {
+                pendingVisits.merge(k, ((Number) r.get("pend_v")).longValue(), Long::sum);
+                confirmedVisits.merge(k, ((Number) r.get("conf_v")).longValue(), Long::sum);
+            }
+        }
+
+        Map<String, Long> openTasks = new HashMap<>();
+        Map<String, Long> draftTasks = new HashMap<>();
+        Map<String, Long> confirmedTasks = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT assigned_to_phone AS phone, " +
+                "COUNT(*) FILTER (WHERE status NOT IN ('VERIFIED','CANCELLED','DRAFT')) AS open_t, " +
+                "COUNT(*) FILTER (WHERE status = 'DRAFT') AS draft_t, " +
+                "COUNT(*) FILTER (WHERE status = 'VERIFIED') AS conf_t " +
+                "FROM clinicqueue.mbmc_assignments GROUP BY assigned_to_phone", Map.of())) {
+            String k = str(r.get("phone")) != null ? ChoReferralService.lastTenDigits(str(r.get("phone"))) : "";
+            if (!k.isEmpty()) {
+                openTasks.merge(k, ((Number) r.get("open_t")).longValue(), Long::sum);
+                draftTasks.merge(k, ((Number) r.get("draft_t")).longValue(), Long::sum);
+                confirmedTasks.merge(k, ((Number) r.get("conf_t")).longValue(), Long::sum);
+            }
+        }
+
+        List<Map<String, Object>> out = new ArrayList<>(workers.size());
+        for (Map<String, Object> w : workers) {
+            Map<String, Object> row = new LinkedHashMap<>(w);
+            String k = str(w.get("phone")) != null ? ChoReferralService.lastTenDigits(str(w.get("phone"))) : "";
+            row.put("pendingVisits", pendingVisits.getOrDefault(k, 0L));
+            row.put("confirmedVisits", confirmedVisits.getOrDefault(k, 0L));
+            row.put("openTasks", openTasks.getOrDefault(k, 0L));
+            row.put("draftTasks", draftTasks.getOrDefault(k, 0L));
+            row.put("confirmedTasks", confirmedTasks.getOrDefault(k, 0L));
+            out.add(row);
+        }
+        return ResponseEntity.ok(out);
     }
 
     @PostMapping("/work/confirm-by-asha")
@@ -1129,6 +1238,11 @@ public class MbmcOperationsController {
     private int queryInt(String sql, MapSqlParameterSource params) {
         Integer n = jdbc.queryForObject(sql, params, Integer.class);
         return n != null ? n : 0;
+    }
+
+    private static int intOrZero(Object o) {
+        Integer v = intOrNull(o);
+        return v != null ? v : 0;
     }
 
     private static String str(Object o) {

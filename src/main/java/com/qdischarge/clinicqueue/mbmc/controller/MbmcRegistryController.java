@@ -72,26 +72,14 @@ public class MbmcRegistryController {
             @RequestParam(required = false) String search) {
         init();
         MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.ASHA_VIEW);
-        String w10 = d10("w.phone");
         StringBuilder sql = new StringBuilder(
                 "SELECT w.id, w.phone, w.name, w.employee_code AS \"employeeCode\", w.village_name AS \"villageName\", " +
                 "w.block_name AS \"blockName\", w.district_name AS \"districtName\", w.anm_phone AS \"anmPhone\", " +
                 "w.supervisor_phone AS \"supervisorPhone\", w.facility_id AS \"facilityId\", f.name AS \"facilityName\", " +
                 "UPPER(COALESCE(w.role, 'ASHA')) AS role, COALESCE(w.is_active, TRUE) AS \"isActive\", " +
                 "COALESCE(w.availability_status, 'ACTIVE') AS \"availabilityStatus\", " +
-                "COALESCE((SELECT wa.status FROM clinicqueue.worker_attendance wa WHERE " + d10("wa.asha_worker_phone") + " = " + w10 +
-                "  AND wa.attendance_date = CURRENT_DATE ORDER BY wa.marked_at DESC LIMIT 1), 'NOT_MARKED') AS \"todayAttendance\", " +
                 "w.joining_date AS \"joiningDate\", " +
-                "w.coverage_area AS \"coverageArea\", w.preferred_language AS \"preferredLanguage\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_units fu WHERE " + d10("fu.asha_worker_phone") + " = " + w10 +
-                "  AND (fu.is_deleted IS NULL OR fu.is_deleted = FALSE)) AS \"householdCount\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments ma WHERE " + d10("ma.assigned_to_phone") + " = " + w10 +
-                "  AND ma.status IN ('ASSIGNED','ACCEPTED','IN_PROGRESS','OVERDUE')) AS \"openAssignments\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.mbmc_assignments ma WHERE " + d10("ma.assigned_to_phone") + " = " + w10 +
-                "  AND ma.status NOT IN ('VERIFIED','COMPLETED','CANCELLED') AND ma.due_at < CURRENT_DATE) AS \"overdueAssignments\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.visit_logs vl WHERE " + d10("vl.asha_worker_phone") + " = " + w10 +
-                "  AND vl.visit_date >= CURRENT_DATE - 30) AS \"visits30d\", " +
-                "(SELECT MAX(COALESCE(vl.end_time, vl.created_at)) FROM clinicqueue.visit_logs vl WHERE " + d10("vl.asha_worker_phone") + " = " + w10 + ") AS \"lastSyncAt\" " +
+                "w.coverage_area AS \"coverageArea\", w.preferred_language AS \"preferredLanguage\" " +
                 "FROM clinicqueue.asha_workers w " +
                 "LEFT JOIN clinicqueue.mbmc_facilities f ON f.id = w.facility_id WHERE 1=1");
         MapSqlParameterSource params = new MapSqlParameterSource();
@@ -105,16 +93,79 @@ public class MbmcRegistryController {
             params.addValue("q", "%" + search.trim() + "%");
         }
         sql.append(" ORDER BY w.name");
-        List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), params);
-        boolean canUnmask = p.can(MbmcPermission.BENEFICIARY_SENSITIVE_UNMASK) || p.can(MbmcPermission.ASHA_MANAGE);
-        if (!canUnmask) {
-            rows = rows.stream().map(r -> {
-                Map<String, Object> copy = new LinkedHashMap<>(r);
-                copy.put("phone", MbmcAccessService.maskPhone(String.valueOf(r.get("phone"))));
-                return copy;
-            }).toList();
+        List<Map<String, Object>> baseRows = jdbc.queryForList(sql.toString(), params);
+        if (baseRows.isEmpty()) {
+            return ResponseEntity.ok(baseRows);
         }
-        return ResponseEntity.ok(rows);
+
+        // Batch-aggregate attendance, households, assignments, and visits once across indexed columns (zero N*5 correlated scans)
+        Map<String, String> attByP10 = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT asha_worker_phone AS phone, status FROM clinicqueue.worker_attendance " +
+                "WHERE attendance_date = CURRENT_DATE ORDER BY marked_at DESC", Map.of())) {
+            String k = digits10(str(r.get("phone")));
+            if (!k.isEmpty()) attByP10.putIfAbsent(k, Optional.ofNullable(str(r.get("status"))).orElse("NOT_MARKED"));
+        }
+
+        Map<String, Long> famByP10 = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT asha_worker_phone AS phone, COUNT(*) AS cnt FROM clinicqueue.family_units " +
+                "WHERE (is_deleted IS NULL OR is_deleted = FALSE) AND asha_worker_phone IS NOT NULL GROUP BY asha_worker_phone", Map.of())) {
+            String k = digits10(str(r.get("phone")));
+            if (!k.isEmpty()) famByP10.merge(k, ((Number) r.get("cnt")).longValue(), Long::sum);
+        }
+
+        Map<String, Long> openAsgByP10 = new HashMap<>();
+        Map<String, Long> overdueAsgByP10 = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT assigned_to_phone AS phone, " +
+                "COUNT(*) FILTER (WHERE status IN ('ASSIGNED','ACCEPTED','IN_PROGRESS','OVERDUE')) AS open_cnt, " +
+                "COUNT(*) FILTER (WHERE status NOT IN ('VERIFIED','COMPLETED','CANCELLED') AND due_at < CURRENT_DATE) AS overdue_cnt " +
+                "FROM clinicqueue.mbmc_assignments GROUP BY assigned_to_phone", Map.of())) {
+            String k = digits10(str(r.get("phone")));
+            if (!k.isEmpty()) {
+                openAsgByP10.merge(k, ((Number) r.get("open_cnt")).longValue(), Long::sum);
+                overdueAsgByP10.merge(k, ((Number) r.get("overdue_cnt")).longValue(), Long::sum);
+            }
+        }
+
+        Map<String, Long> visits30ByP10 = new HashMap<>();
+        Map<String, Object> lastSyncByP10 = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT asha_worker_phone AS phone, " +
+                "COUNT(*) FILTER (WHERE visit_date >= CURRENT_DATE - 30) AS v30, " +
+                "MAX(COALESCE(end_time, created_at)) AS last_sync " +
+                "FROM clinicqueue.visit_logs WHERE asha_worker_phone IS NOT NULL GROUP BY asha_worker_phone", Map.of())) {
+            String k = digits10(str(r.get("phone")));
+            if (!k.isEmpty()) {
+                visits30ByP10.merge(k, ((Number) r.get("v30")).longValue(), Long::sum);
+                Object cur = r.get("last_sync");
+                if (cur != null) {
+                    Object prev = lastSyncByP10.get(k);
+                    if (prev == null || String.valueOf(cur).compareTo(String.valueOf(prev)) > 0) {
+                        lastSyncByP10.put(k, cur);
+                    }
+                }
+            }
+        }
+
+        boolean canUnmask = p.can(MbmcPermission.BENEFICIARY_SENSITIVE_UNMASK) || p.can(MbmcPermission.ASHA_MANAGE);
+        List<Map<String, Object>> out = new ArrayList<>(baseRows.size());
+        for (Map<String, Object> r : baseRows) {
+            Map<String, Object> copy = new LinkedHashMap<>(r);
+            String p10 = digits10(str(r.get("phone")));
+            copy.put("todayAttendance", attByP10.getOrDefault(p10, "NOT_MARKED"));
+            copy.put("householdCount", famByP10.getOrDefault(p10, 0L));
+            copy.put("openAssignments", openAsgByP10.getOrDefault(p10, 0L));
+            copy.put("overdueAssignments", overdueAsgByP10.getOrDefault(p10, 0L));
+            copy.put("visits30d", visits30ByP10.getOrDefault(p10, 0L));
+            copy.put("lastSyncAt", lastSyncByP10.get(p10));
+            if (!canUnmask) {
+                copy.put("phone", MbmcAccessService.maskPhone(String.valueOf(r.get("phone"))));
+            }
+            out.add(copy);
+        }
+        return ResponseEntity.ok(out);
     }
 
     @GetMapping("/ashas/{phone}/profile")
@@ -313,12 +364,12 @@ public class MbmcRegistryController {
                 "SELECT f.id, f.head_name AS \"headName\", f.house_number AS \"houseNumber\", f.village_name AS \"villageName\", " +
                 "f.building_name AS \"buildingName\", f.wing, f.floor, f.flat_unit_number AS \"flatUnitNumber\", " +
                 "f.primary_phone AS \"primaryPhone\", f.asha_worker_phone AS \"ashaWorkerPhone\", " +
-                "w.name AS \"ashaWorkerName\", f.facility_id AS \"facilityId\", fac.name AS \"facilityName\", " +
+                "f.facility_id AS \"facilityId\", fac.name AS \"facilityName\", " +
                 "f.next_visit_date AS \"nextVisitDate\", f.last_visited_at AS \"lastVisitedAt\", " +
                 "f.verification_status AS \"verificationStatus\", " +
-                "(SELECT COUNT(*) FROM clinicqueue.family_members fm WHERE fm.family_unit_id = f.id AND (fm.is_deleted IS NULL OR fm.is_deleted = FALSE)) AS \"memberCount\" " +
+                "COALESCE(mc.cnt, 0) AS \"memberCount\" " +
                 "FROM clinicqueue.family_units f " +
-                "LEFT JOIN clinicqueue.asha_workers w ON " + d10("w.phone") + " = " + d10("f.asha_worker_phone") + " " +
+                "LEFT JOIN (SELECT family_unit_id, COUNT(*) AS cnt FROM clinicqueue.family_members WHERE (is_deleted IS NULL OR is_deleted = FALSE) GROUP BY family_unit_id) mc ON mc.family_unit_id = f.id " +
                 "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = f.facility_id " +
                 "WHERE (f.is_deleted IS NULL OR f.is_deleted = FALSE)");
         MapSqlParameterSource params = new MapSqlParameterSource();
@@ -343,15 +394,19 @@ public class MbmcRegistryController {
         sql.append(" ORDER BY f.building_name NULLS LAST, f.wing NULLS LAST, f.floor NULLS LAST, f.flat_unit_number NULLS LAST, f.house_number LIMIT 1000");
 
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), params);
+        Map<String, String> workerNameByP10 = workerNameMap();
         boolean canUnmask = p.can(MbmcPermission.BENEFICIARY_SENSITIVE_UNMASK);
-        if (!canUnmask) {
-            rows = rows.stream().map(r -> {
-                Map<String, Object> copy = new LinkedHashMap<>(r);
+        List<Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> copy = new LinkedHashMap<>(r);
+            String w10 = digits10(str(r.get("ashaWorkerPhone")));
+            copy.put("ashaWorkerName", workerNameByP10.get(w10));
+            if (!canUnmask) {
                 copy.put("primaryPhone", MbmcAccessService.maskPhone(str(r.get("primaryPhone"))));
-                return copy;
-            }).toList();
+            }
+            out.add(copy);
         }
-        return ResponseEntity.ok(rows);
+        return ResponseEntity.ok(out);
     }
 
     @GetMapping("/households/hierarchy")
@@ -526,6 +581,19 @@ public class MbmcRegistryController {
         ));
     }
 
+    private Map<String, String> workerNameMap() {
+        Map<String, String> map = new HashMap<>();
+        for (Map<String, Object> w : jdbc.queryForList(
+                "SELECT phone, name FROM clinicqueue.asha_workers WHERE phone IS NOT NULL", Map.of())) {
+            String p10 = digits10(str(w.get("phone")));
+            String nm = str(w.get("name"));
+            if (!p10.isEmpty() && nm != null) {
+                map.putIfAbsent(p10, nm);
+            }
+        }
+        return map;
+    }
+
     @GetMapping("/beneficiaries/duplicates")
     public ResponseEntity<List<Map<String, Object>>> findDuplicateCandidates(
             @RequestParam(required = false) Integer facilityId,
@@ -537,51 +605,162 @@ public class MbmcRegistryController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorised to unmask beneficiary contact details");
         }
         Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
-        String phoneExprA = "COALESCE(NULLIF(a.phone,''), NULLIF(fa.primary_phone,''))";
-        String phoneExprB = "COALESCE(NULLIF(b.phone,''), NULLIF(fb.primary_phone,''))";
-        String d10A = d10(phoneExprA);
-        String d10B = d10(phoneExprB);
-        String w10A = d10("fa.asha_worker_phone");
-        String w10B = d10("fb.asha_worker_phone");
 
-        String sql =
-                "SELECT a.id AS \"memberAId\", a.name AS \"memberAName\", a.age AS \"memberAAge\", a.gender AS \"memberAGender\", " +
-                "a.relationship AS \"memberARelationship\", " + phoneExprA + " AS \"phoneA\", " +
-                "a.is_pregnant AS \"pregnantA\", a.is_hrp AS \"hrpA\", a.has_chronic_condition AS \"chronicA\", a.chronic_condition_type AS \"chronicTypeA\", " +
-                "fa.id AS \"familyUnitIdA\", fa.head_name AS \"headNameA\", fa.house_number AS \"houseNumberA\", fa.building_name AS \"buildingA\", " +
-                "fa.flat_unit_number AS \"flatA\", COALESCE(NULLIF(fa.area_name,''), fa.village_name) AS \"villageA\", " +
-                "fa.asha_worker_phone AS \"ashaPhoneA\", COALESCE(wa.name, fa.asha_worker_phone) AS \"ashaNameA\", COALESCE(faca.name, 'Health Centre') AS \"facilityA\", " +
-                "b.id AS \"memberBId\", b.name AS \"memberBName\", b.age AS \"memberBAge\", b.gender AS \"memberBGender\", " +
-                "b.relationship AS \"memberBRelationship\", " + phoneExprB + " AS \"phoneB\", " +
-                "b.is_pregnant AS \"pregnantB\", b.is_hrp AS \"hrpB\", b.has_chronic_condition AS \"chronicB\", b.chronic_condition_type AS \"chronicTypeB\", " +
-                "fb.id AS \"familyUnitIdB\", fb.head_name AS \"headNameB\", fb.house_number AS \"houseNumberB\", fb.building_name AS \"buildingB\", " +
-                "fb.flat_unit_number AS \"flatB\", COALESCE(NULLIF(fb.area_name,''), fb.village_name) AS \"villageB\", " +
-                "fb.asha_worker_phone AS \"ashaPhoneB\", COALESCE(wb.name, fb.asha_worker_phone) AS \"ashaNameB\", COALESCE(facb.name, 'Health Centre') AS \"facilityB\" " +
-                "FROM clinicqueue.family_members a " +
-                "JOIN clinicqueue.family_units fa ON fa.id = a.family_unit_id " +
-                "LEFT JOIN clinicqueue.asha_workers wa ON " + d10("wa.phone") + " = " + w10A + " " +
-                "LEFT JOIN clinicqueue.mbmc_facilities faca ON faca.id = fa.facility_id " +
-                "JOIN clinicqueue.family_members b ON a.id < b.id AND (" +
-                "  LOWER(TRIM(a.name)) = LOWER(TRIM(b.name)) " +
-                "  OR (LENGTH(" + d10A + ") = 10 AND " + d10A + " = " + d10B + " AND (" +
-                "      LOWER(SPLIT_PART(TRIM(a.name), ' ', 1)) = LOWER(SPLIT_PART(TRIM(b.name), ' ', 1)) " +
-                "      OR (a.age IS NOT NULL AND b.age IS NOT NULL AND ABS(a.age - b.age) <= 2)" +
-                "  ))" +
-                ") " +
-                "JOIN clinicqueue.family_units fb ON fb.id = b.family_unit_id " +
-                "LEFT JOIN clinicqueue.asha_workers wb ON " + d10("wb.phone") + " = " + w10B + " " +
-                "LEFT JOIN clinicqueue.mbmc_facilities facb ON facb.id = fb.facility_id " +
-                "WHERE (a.is_deleted IS NULL OR a.is_deleted = FALSE) AND (b.is_deleted IS NULL OR b.is_deleted = FALSE) " +
-                "AND (fa.is_deleted IS NULL OR fa.is_deleted = FALSE) AND (fb.is_deleted IS NULL OR fb.is_deleted = FALSE) " +
-                "AND LOWER(TRIM(a.name)) <> 'primary user' AND LOWER(TRIM(b.name)) <> 'primary user' " +
-                "AND fa.asha_worker_phone IS NOT NULL AND fb.asha_worker_phone IS NOT NULL " +
-                (scopedFac != null ? "AND (fa.facility_id = :fid OR fb.facility_id = :fid) " : "") +
-                "ORDER BY CASE WHEN " + w10A + " <> " + w10B + " THEN 0 ELSE 1 END, " +
-                "CASE WHEN LENGTH(" + d10A + ") = 10 AND " + d10A + " = " + d10B + " THEN 0 ELSE 1 END, " +
-                "b.id DESC, a.id DESC LIMIT 50";
-        List<Map<String, Object>> raw = jdbc.queryForList(sql,
-                scopedFac != null ? new MapSqlParameterSource("fid", scopedFac) : new MapSqlParameterSource());
-        return ResponseEntity.ok(raw.stream().map(r -> enrichDuplicateCandidate(r, canUnmask)).toList());
+        // Single fast indexed query + O(N) Java bucket matching (avoids O(N^2) DB regex self-joins and statement timeouts)
+        List<Map<String, Object>> members = jdbc.queryForList(
+                "SELECT m.id, m.name, m.age, m.gender, m.relationship, " +
+                "COALESCE(NULLIF(m.phone,''), NULLIF(f.primary_phone,'')) AS phone, " +
+                "m.is_pregnant AS \"pregnant\", m.is_hrp AS \"hrp\", " +
+                "m.has_chronic_condition AS \"chronic\", m.chronic_condition_type AS \"chronicType\", " +
+                "f.id AS \"familyUnitId\", f.head_name AS \"headName\", f.house_number AS \"houseNumber\", " +
+                "f.building_name AS \"building\", f.flat_unit_number AS \"flat\", " +
+                "COALESCE(NULLIF(f.area_name,''), f.village_name) AS \"village\", " +
+                "f.facility_id AS \"facilityId\", f.asha_worker_phone AS \"ashaPhone\", " +
+                "COALESCE(fac.name, 'Health Centre') AS \"facility\" " +
+                "FROM clinicqueue.family_members m " +
+                "JOIN clinicqueue.family_units f ON f.id = m.family_unit_id " +
+                "LEFT JOIN clinicqueue.mbmc_facilities fac ON fac.id = f.facility_id " +
+                "WHERE (m.is_deleted IS NULL OR m.is_deleted = FALSE) " +
+                "AND (f.is_deleted IS NULL OR f.is_deleted = FALSE) " +
+                "AND f.asha_worker_phone IS NOT NULL " +
+                "AND LOWER(TRIM(m.name)) <> 'primary user' " +
+                "ORDER BY m.id DESC LIMIT 2000",
+                new MapSqlParameterSource());
+        if (members.size() < 2) {
+            return ResponseEntity.ok(List.of());
+        }
+
+        Map<String, String> workerNames = workerNameMap();
+        Map<String, List<Map<String, Object>>> byFullName = new HashMap<>();
+        Map<String, List<Map<String, Object>>> byPhone10 = new HashMap<>();
+
+        for (Map<String, Object> m : members) {
+            String rawName = str(m.get("name"));
+            if (rawName != null) {
+                byFullName.computeIfAbsent(rawName.toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(m);
+            }
+            String p10 = digits10(str(m.get("phone")));
+            if (p10.length() == 10) {
+                byPhone10.computeIfAbsent(p10, k -> new ArrayList<>()).add(m);
+            }
+        }
+
+        Set<String> seenPairs = new HashSet<>();
+        List<Map<String, Object>> candidates = new ArrayList<>();
+
+        for (List<Map<String, Object>> group : byFullName.values()) {
+            if (group.size() < 2) continue;
+            for (int i = 0; i < group.size(); i++) {
+                for (int j = i + 1; j < group.size(); j++) {
+                    addDuplicatePair(group.get(i), group.get(j), scopedFac, seenPairs, candidates, workerNames, canUnmask);
+                }
+            }
+        }
+
+        for (List<Map<String, Object>> group : byPhone10.values()) {
+            if (group.size() < 2) continue;
+            for (int i = 0; i < group.size(); i++) {
+                Map<String, Object> x = group.get(i);
+                for (int j = i + 1; j < group.size(); j++) {
+                    Map<String, Object> y = group.get(j);
+                    String nA = str(x.get("name"));
+                    String nB = str(y.get("name"));
+                    boolean firstMatch = nA != null && nB != null
+                            && nA.split("\\s+")[0].equalsIgnoreCase(nB.split("\\s+")[0]);
+                    Integer aA = intOrNull(x.get("age"));
+                    Integer aB = intOrNull(y.get("age"));
+                    boolean ageClose = aA != null && aB != null && Math.abs(aA - aB) <= 2;
+                    if (firstMatch || ageClose) {
+                        addDuplicatePair(x, y, scopedFac, seenPairs, candidates, workerNames, canUnmask);
+                    }
+                }
+            }
+        }
+
+        candidates.sort((c1, c2) -> {
+            int cross = Boolean.compare(Boolean.TRUE.equals(c2.get("crossAsha")), Boolean.TRUE.equals(c1.get("crossAsha")));
+            if (cross != 0) return cross;
+            int sc = Integer.compare(intOrZero(c2.get("matchScore")), intOrZero(c1.get("matchScore")));
+            if (sc != 0) return sc;
+            return Integer.compare(intOrZero(c2.get("memberBId")), intOrZero(c1.get("memberBId")));
+        });
+        return ResponseEntity.ok(candidates.size() > 50 ? candidates.subList(0, 50) : candidates);
+    }
+
+    private static void addDuplicatePair(
+            Map<String, Object> m1,
+            Map<String, Object> m2,
+            Integer scopedFac,
+            Set<String> seenPairs,
+            List<Map<String, Object>> out,
+            Map<String, String> workerNames,
+            boolean canUnmask) {
+        int id1 = intOrZero(m1.get("id"));
+        int id2 = intOrZero(m2.get("id"));
+        if (id1 <= 0 || id2 <= 0 || id1 == id2) return;
+        Map<String, Object> a = id1 < id2 ? m1 : m2;
+        Map<String, Object> b = id1 < id2 ? m2 : m1;
+        String key = a.get("id") + ":" + b.get("id");
+        if (!seenPairs.add(key)) return;
+
+        if (scopedFac != null) {
+            Integer fA = intOrNull(a.get("facilityId"));
+            Integer fB = intOrNull(b.get("facilityId"));
+            if (!scopedFac.equals(fA) && !scopedFac.equals(fB)) return;
+        }
+
+        String ashaPhoneA = str(a.get("ashaPhone"));
+        String ashaPhoneB = str(b.get("ashaPhone"));
+        String ashaNameA = Optional.ofNullable(workerNames.get(digits10(ashaPhoneA))).orElse(ashaPhoneA);
+        String ashaNameB = Optional.ofNullable(workerNames.get(digits10(ashaPhoneB))).orElse(ashaPhoneB);
+
+        Map<String, Object> pair = new LinkedHashMap<>();
+        pair.put("memberAId", a.get("id"));
+        pair.put("memberAName", a.get("name"));
+        pair.put("memberAAge", a.get("age"));
+        pair.put("memberAGender", a.get("gender"));
+        pair.put("memberARelationship", a.get("relationship"));
+        pair.put("phoneA", a.get("phone"));
+        pair.put("pregnantA", a.get("pregnant"));
+        pair.put("hrpA", a.get("hrp"));
+        pair.put("chronicA", a.get("chronic"));
+        pair.put("chronicTypeA", a.get("chronicType"));
+        pair.put("familyUnitIdA", a.get("familyUnitId"));
+        pair.put("headNameA", a.get("headName"));
+        pair.put("houseNumberA", a.get("houseNumber"));
+        pair.put("buildingA", a.get("building"));
+        pair.put("flatA", a.get("flat"));
+        pair.put("villageA", a.get("village"));
+        pair.put("ashaPhoneA", ashaPhoneA);
+        pair.put("ashaNameA", ashaNameA);
+        pair.put("facilityA", a.get("facility"));
+
+        pair.put("memberBId", b.get("id"));
+        pair.put("memberBName", b.get("name"));
+        pair.put("memberBAge", b.get("age"));
+        pair.put("memberBGender", b.get("gender"));
+        pair.put("memberBRelationship", b.get("relationship"));
+        pair.put("phoneB", b.get("phone"));
+        pair.put("pregnantB", b.get("pregnant"));
+        pair.put("hrpB", b.get("hrp"));
+        pair.put("chronicB", b.get("chronic"));
+        pair.put("chronicTypeB", b.get("chronicType"));
+        pair.put("familyUnitIdB", b.get("familyUnitId"));
+        pair.put("headNameB", b.get("headName"));
+        pair.put("houseNumberB", b.get("houseNumber"));
+        pair.put("buildingB", b.get("building"));
+        pair.put("flatB", b.get("flat"));
+        pair.put("villageB", b.get("village"));
+        pair.put("ashaPhoneB", ashaPhoneB);
+        pair.put("ashaNameB", ashaNameB);
+        pair.put("facilityB", b.get("facility"));
+
+        out.add(enrichDuplicateCandidate(pair, canUnmask));
+    }
+
+    private static int intOrZero(Object o) {
+        Integer v = intOrNull(o);
+        return v != null ? v : 0;
     }
 
     private static Map<String, Object> enrichDuplicateCandidate(Map<String, Object> row, boolean canUnmask) {

@@ -702,36 +702,43 @@ class MbmcAdminPanelTests {
         authenticateWithToken(jwtService.generateMbmcStaffToken("mho_admin", "DEPT_ADMIN", 1, null, 1));
         MbmcRegistryController regCtrl = new MbmcRegistryController(jdbc, accessService, auditService, schemaService, seedService);
 
-        Map<String, Object> pairRow = new LinkedHashMap<>();
-        pairRow.put("memberAId", 101);
-        pairRow.put("memberAName", "Pooja Deshmukh");
-        pairRow.put("memberAAge", 28);
-        pairRow.put("memberAGender", "female");
-        pairRow.put("memberARelationship", "Wife");
-        pairRow.put("phoneA", "9876510101");
-        pairRow.put("headNameA", "Prakash Deshmukh");
-        pairRow.put("buildingA", "Navghar Nagar - Building A");
-        pairRow.put("flatA", "204");
-        pairRow.put("villageA", "Navghar Nagar, Bhayandar East");
-        pairRow.put("ashaPhoneA", "+919876543210");
-        pairRow.put("ashaNameA", "Sunita Devi (ASHA)");
-        pairRow.put("facilityA", "Navghar Urban Health Centre");
-        pairRow.put("memberBId", 205);
-        pairRow.put("memberBName", "Pooja Deshmukh");
-        pairRow.put("memberBAge", 28);
-        pairRow.put("memberBGender", "female");
-        pairRow.put("memberBRelationship", "Wife");
-        pairRow.put("phoneB", "+919876510101");
-        pairRow.put("headNameB", "Prakash Deshmukh");
-        pairRow.put("buildingB", "Navghar Nagar - Building A");
-        pairRow.put("flatB", "204");
-        pairRow.put("villageB", "Bhayandar East");
-        pairRow.put("ashaPhoneB", "+919876543209");
-        pairRow.put("ashaNameB", "Kavita Shinde (ASHA)");
-        pairRow.put("facilityB", "Navghar Urban Health Centre");
+        Map<String, Object> memA = new LinkedHashMap<>();
+        memA.put("id", 101);
+        memA.put("name", "Pooja Deshmukh");
+        memA.put("age", 28);
+        memA.put("gender", "female");
+        memA.put("relationship", "Wife");
+        memA.put("phone", "9876510101");
+        memA.put("familyUnitId", 11);
+        memA.put("headName", "Prakash Deshmukh");
+        memA.put("building", "Navghar Nagar - Building A");
+        memA.put("flat", "204");
+        memA.put("village", "Navghar Nagar, Bhayandar East");
+        memA.put("ashaPhone", "+919876543210");
+        memA.put("facility", "Navghar Urban Health Centre");
 
-        when(jdbc.queryForList(contains("FROM clinicqueue.family_members a"), any(SqlParameterSource.class)))
-                .thenReturn(List.of(pairRow));
+        Map<String, Object> memB = new LinkedHashMap<>();
+        memB.put("id", 205);
+        memB.put("name", "Pooja Deshmukh");
+        memB.put("age", 28);
+        memB.put("gender", "female");
+        memB.put("relationship", "Wife");
+        memB.put("phone", "+919876510101");
+        memB.put("familyUnitId", 22);
+        memB.put("headName", "Prakash Deshmukh");
+        memB.put("building", "Navghar Nagar - Building A");
+        memB.put("flat", "204");
+        memB.put("village", "Bhayandar East");
+        memB.put("ashaPhone", "+919876543209");
+        memB.put("facility", "Navghar Urban Health Centre");
+
+        when(jdbc.queryForList(contains("FROM clinicqueue.family_members m"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(memB, memA));
+        when(jdbc.queryForList(contains("FROM clinicqueue.asha_workers"), anyMap()))
+                .thenReturn(List.of(
+                        Map.of("phone", "+919876543210", "name", "Sunita Devi (ASHA)"),
+                        Map.of("phone", "+919876543209", "name", "Kavita Shinde (ASHA)")
+                ));
 
         ResponseEntity<List<Map<String, Object>>> res = regCtrl.findDuplicateCandidates(null, false);
         assertEquals(HttpStatus.OK, res.getStatusCode());

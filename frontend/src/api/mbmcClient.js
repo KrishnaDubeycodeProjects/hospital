@@ -19,35 +19,67 @@ export function setMbmcToken(token) {
   else localStorage.removeItem(MBMC_TOKEN_KEY);
 }
 
+const _getCache = new Map();
+const _inflightGets = new Map();
+const GET_CACHE_TTL_MS = 15000;
+
+export function clearMbmcCache() {
+  _getCache.clear();
+  _inflightGets.clear();
+}
+
 export function clearMbmcSession() {
+  clearMbmcCache();
   localStorage.removeItem(MBMC_TOKEN_KEY);
   setToken('CHO', null);
   setToken('ANM', null);
 }
 
-function mbmcAuth() {
-  const t = getMbmcToken();
-  return t ? { headers: { Authorization: `Bearer ${t}` } } : {};
+function cacheKeyFor(url, params) {
+  if (!params || typeof params !== 'object') return url;
+  const entries = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .sort(([a], [b]) => a.localeCompare(b));
+  return entries.length ? `${url}?${JSON.stringify(entries)}` : url;
 }
 
-async function call(promise) {
-  try {
-    const res = await promise;
-    return res.data;
-  } catch (e) {
-    if (e.response?.data) {
-      const d = e.response.data;
-      throw new Error(d.message || d.error || 'Request failed');
-    }
-    throw e;
+const get = (url, params) => {
+  const token = getMbmcToken() || '';
+  const key = `${token.slice(-12)}::${cacheKeyFor(url, params)}`;
+  const cached = _getCache.get(key);
+  if (cached && Date.now() - cached.ts < GET_CACHE_TTL_MS) {
+    return Promise.resolve(cached.data);
   }
-}
+  const existing = _inflightGets.get(key);
+  if (existing) return existing;
+  const req = call(client.get(url, { ...mbmcAuth(), params }))
+    .then((data) => {
+      _getCache.set(key, { ts: Date.now(), data });
+      return data;
+    })
+    .finally(() => {
+      _inflightGets.delete(key);
+    });
+  _inflightGets.set(key, req);
+  return req;
+};
 
-const get = (url, params) => call(client.get(url, { ...mbmcAuth(), params }));
-const post = (url, data, params) => call(client.post(url, data, { ...mbmcAuth(), params }));
-const patch = (url, data) => call(client.patch(url, data, mbmcAuth()));
-const put = (url, data) => call(client.put(url, data, mbmcAuth()));
-const del = (url, params) => call(client.delete(url, { ...mbmcAuth(), params }));
+const post = (url, data, params) => {
+  clearMbmcCache();
+  return call(client.post(url, data, { ...mbmcAuth(), params }));
+};
+const patch = (url, data) => {
+  clearMbmcCache();
+  return call(client.patch(url, data, mbmcAuth()));
+};
+const put = (url, data) => {
+  clearMbmcCache();
+  return call(client.put(url, data, mbmcAuth()));
+};
+const del = (url, params) => {
+  clearMbmcCache();
+  return call(client.delete(url, { ...mbmcAuth(), params }));
+};
 
 function parseContentDispositionFilename(header) {
   if (!header) return null;

@@ -34,6 +34,15 @@ public class MbmcSchemaService {
                     Integer.class);
             if (count != null && count >= 20) {
                 try {
+                    Integer schemaUpToDate = jdbc.getJdbcTemplate().queryForObject(
+                            "SELECT (SELECT COUNT(*) FROM information_schema.columns " +
+                            "WHERE table_schema = 'clinicqueue' AND table_name = 'family_units' AND column_name = 'area_name') + " +
+                            "(SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'clinicqueue' AND indexname = 'idx_mbmc_perf_v1')",
+                            Integer.class);
+                    if (schemaUpToDate != null && schemaUpToDate >= 2) {
+                        ready.set(true);
+                        return;
+                    }
                     String nullable = jdbc.getJdbcTemplate().queryForObject(
                             "SELECT is_nullable FROM information_schema.columns " +
                             "WHERE table_schema = 'clinicqueue' AND table_name = 'follow_up_tasks' AND column_name = 'family_unit_id'",
@@ -41,12 +50,9 @@ public class MbmcSchemaService {
                     if ("NO".equalsIgnoreCase(nullable)) {
                         jdbc.getJdbcTemplate().execute("ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_unit_id DROP NOT NULL");
                     }
-                    jdbc.getJdbcTemplate().execute("ALTER TABLE clinicqueue.mbmc_documents ADD COLUMN IF NOT EXISTS content_bytes BYTEA");
                 } catch (Exception ignored) {
-                    // Mocked JdbcTemplate or uninitialized schema falls through.
+                    // Mocked JdbcTemplate or uninitialized schema falls through to idempotent upgrades/indexes below.
                 }
-                ready.set(true);
-                return;
             }
         } catch (Exception ignored) {
             // Mocked JdbcTemplate or uninitialized schema falls through.
@@ -99,6 +105,26 @@ public class MbmcSchemaService {
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS service_area_id INT",
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS verification_status VARCHAR(30) DEFAULT 'UNVERIFIED'",
             "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMP",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS area_name VARCHAR(180)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_name VARCHAR(100)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS wing VARCHAR(50)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS floor VARCHAR(20)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS flat_unit_number VARCHAR(50)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS village_name VARCHAR(200)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS house_number VARCHAR(50)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS asha_worker_phone VARCHAR(50)",
+            "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS is_pregnant BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS is_hrp BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS expected_delivery_date DATE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS lmp_date DATE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS has_chronic_condition BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS chronic_condition_type VARCHAR(100)",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS last_survey_date TIMESTAMP",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS follow_up_due_date DATE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS follow_up_reason VARCHAR(200)",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS is_abha_linked BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN DEFAULT FALSE",
             "ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_unit_id DROP NOT NULL",
             "ALTER TABLE clinicqueue.follow_up_tasks ALTER COLUMN family_member_id DROP NOT NULL",
             "CREATE TABLE IF NOT EXISTS clinicqueue.mbmc_assignments (" +
@@ -210,7 +236,21 @@ public class MbmcSchemaService {
                 "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "ALTER TABLE clinicqueue.mbmc_documents ADD COLUMN IF NOT EXISTS content_bytes BYTEA",
             "CREATE INDEX IF NOT EXISTS idx_mbmc_docs_fac ON clinicqueue.mbmc_documents (facility_id, is_deleted, created_at DESC)",
-            "CREATE INDEX IF NOT EXISTS idx_mbmc_docs_entity ON clinicqueue.mbmc_documents (linked_entity_type, linked_entity_id)"
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_docs_entity ON clinicqueue.mbmc_documents (linked_entity_type, linked_entity_id)",
+            "CREATE INDEX IF NOT EXISTS idx_fu_fac_del ON clinicqueue.family_units (facility_id, is_deleted)",
+            "CREATE INDEX IF NOT EXISTS idx_fu_asha ON clinicqueue.family_units (asha_worker_phone)",
+            "CREATE INDEX IF NOT EXISTS idx_fm_unit_del ON clinicqueue.family_members (family_unit_id, is_deleted)",
+            "CREATE INDEX IF NOT EXISTS idx_fm_preg_hrp ON clinicqueue.family_members (is_pregnant, is_hrp, has_chronic_condition)",
+            "CREATE INDEX IF NOT EXISTS idx_vl_created_desc ON clinicqueue.visit_logs (created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_vl_date_status ON clinicqueue.visit_logs (visit_date, visit_status)",
+            "CREATE INDEX IF NOT EXISTS idx_vl_asha ON clinicqueue.visit_logs (asha_worker_phone)",
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_assign_fac_st ON clinicqueue.mbmc_assignments (facility_id, status, due_at)",
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_assign_phone ON clinicqueue.mbmc_assignments (assigned_to_phone, status)",
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_claims_fac_st ON clinicqueue.mbmc_incentive_claims (facility_id, status)",
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_enrol_mem ON clinicqueue.mbmc_programme_enrolments (family_member_id, programme)",
+            "CREATE INDEX IF NOT EXISTS idx_wa_date ON clinicqueue.worker_attendance (attendance_date, asha_worker_phone)",
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_audit_created ON clinicqueue.mbmc_audit_events (created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_mbmc_perf_v1 ON clinicqueue.family_units (id)"
         };
         boolean allOk = true;
         for (String s : ddl) {

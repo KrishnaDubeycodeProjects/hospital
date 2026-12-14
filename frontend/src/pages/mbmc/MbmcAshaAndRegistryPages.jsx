@@ -1273,7 +1273,9 @@ export function MbmcBeneficiaryManagementPage() {
   const [dups, setDups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [dupError, setDupError] = useState('');
   const [search, setSearch] = useState(searchParams.get('q') || '');
+  const [debouncedSearch, setDebouncedSearch] = useState(searchParams.get('q') || '');
   const [programme, setProgramme] = useState(searchParams.get('programme') || '');
   const [viewTab, setViewTab] = useState(searchParams.get('view') === 'duplicates' ? 'duplicates' : 'people');
   const [unmask, setUnmask] = useState(false);
@@ -1284,27 +1286,40 @@ export function MbmcBeneficiaryManagementPage() {
   const [keepChoice, setKeepChoice] = useState('A');
   const [dupReason, setDupReason] = useState('');
 
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 220);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
+    setDupError('');
     try {
-      const [bRows, dRows] = await Promise.all([
+      const [bRes, dRes] = await Promise.allSettled([
         mbmcApi.listBeneficiaries({
           facilityId: selectedFacilityId || undefined,
           programme: programme || undefined,
-          search: search || undefined,
+          search: debouncedSearch || undefined,
           unmask,
         }),
         mbmcApi.duplicateCandidates(unmask),
       ]);
-      setRows(bRows);
-      setDups(dRows);
-    } catch (e) {
-      setError(e.message || 'Unable to load people & duplicate matches');
+      if (bRes.status === 'fulfilled') {
+        setRows(Array.isArray(bRes.value) ? bRes.value : []);
+      } else {
+        setError(bRes.reason?.message || 'Unable to load registered members');
+      }
+      if (dRes.status === 'fulfilled') {
+        setDups(Array.isArray(dRes.value) ? dRes.value : []);
+      } else {
+        setDups([]);
+        setDupError(dRes.reason?.message || 'Unable to check duplicate records');
+      }
     } finally {
       setLoading(false);
     }
-  }, [selectedFacilityId, programme, search, unmask]);
+  }, [selectedFacilityId, programme, debouncedSearch, unmask]);
 
   useEffect(() => {
     load();
@@ -1409,7 +1424,7 @@ export function MbmcBeneficiaryManagementPage() {
         >
           <DataTable
             loading={loading}
-            error={error}
+            error={dupError}
             onRetry={load}
             onRowClick={openDupCompare}
             emptyMessage="No duplicate or overlapping records found."
