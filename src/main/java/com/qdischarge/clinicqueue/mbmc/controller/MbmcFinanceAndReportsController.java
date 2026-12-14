@@ -366,7 +366,7 @@ public class MbmcFinanceAndReportsController {
             MbmcAccessService.MbmcPrincipal p, String normPhone, String p10, Integer facId,
             String period, LocalDate periodStart, LocalDate periodEnd,
             Map<String, Map<String, Object>> rateByCode, boolean includeMonthlyMeeting) {
-        // Count VERIFIED or 50m GPS location-confirmed completed visit logs in that period
+        // Count VERIFIED or 500m GPS location-confirmed completed visit logs in that period
         Integer verifiedVisits = jdbc.queryForObject(
                 "SELECT COUNT(DISTINCT v.id) FROM clinicqueue.visit_logs v " +
                 "LEFT JOIN clinicqueue.mbmc_review_events re ON re.entity_type = 'VISIT_LOG' AND re.entity_id = v.id " +

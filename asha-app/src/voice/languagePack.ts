@@ -29,8 +29,21 @@ export type PackStatus = 'ready' | 'missing' | 'downloading' | 'unknown';
  */
 export type VoicePackState = 'checking' | 'ready' | 'missing' | 'downloading' | 'scheduled' | 'failed' | 'unsupported';
 
-const norm = (l: string) => l.replace('_', '-').toLowerCase();
+const norm = (l: string) => (l || '').replace('_', '-').toLowerCase();
 const baseOf = (l: string) => norm(l).split('-')[0];
+
+const isMarathiCode = (l?: string, identifier?: string) => {
+  const n = norm(l || '');
+  const b = baseOf(l || '');
+  if (b === 'mr' || b === 'mar' || n.startsWith('mr-') || n.startsWith('mar-')) return true;
+  if (identifier && /(^|[-_])(mr|mar)[-_]?in/i.test(identifier)) return true;
+  return false;
+};
+
+const matchesRequestedBase = (targetBase: string, lang?: string, identifier?: string) => {
+  if (targetBase === 'mr') return isMarathiCode(lang, identifier);
+  return baseOf(lang || '') === targetBase;
+};
 
 // ---------------------------------------------------------------------------
 // STT model store
@@ -90,7 +103,10 @@ async function queryLocales(): Promise<{ installed: string[]; supported: string[
   return null;
 }
 
-const listHas = (list: string[], key: string) => list.includes(key) || list.includes(baseOf(key));
+const listHas = (list: string[], key: string) => {
+  const b = baseOf(key);
+  return list.some((item) => norm(item) === key || matchesRequestedBase(b, item));
+};
 
 async function probe(key: string): Promise<VoicePackState> {
   if (Platform.OS !== 'android') return 'unsupported';
@@ -217,35 +233,63 @@ export async function findTtsVoice(locale: string): Promise<string | null | unde
       await new Promise((r) => setTimeout(r, 150));
       voices = await Speech.getAvailableVoicesAsync();
     }
+    if (!voices || voices.length === 0) {
+      await new Promise((r) => setTimeout(r, 250));
+      voices = await Speech.getAvailableVoicesAsync();
+    }
   } catch {
     return undefined;
   }
   if (!voices || voices.length === 0) return undefined;
 
-  const exactMatches = voices.filter((v) => v.language && norm(v.language) === key);
-  const baseMatches = voices.filter((v) => v.language && norm(v.language) !== key && baseOf(v.language) === base);
+  const exactMatches = voices.filter(
+    (v) => v.language && (norm(v.language) === key || (base === 'mr' && norm(v.language) === 'mar-in'))
+  );
+  const baseMatches = voices.filter(
+    (v) =>
+      matchesRequestedBase(base, v.language, v.identifier) &&
+      !exactMatches.includes(v)
+  );
   const chosen = (pickBestTtsVoice(exactMatches) || pickBestTtsVoice(baseMatches))?.identifier ?? null;
-  ttsVoice.set(key, chosen);
+  if (chosen) {
+    ttsVoice.set(key, chosen);
+  }
   return chosen;
 }
 
 /**
- * Makes sure a TTS voice for the locale is installed. When none is, opens the system
- * "install voice data" screen.
+ * Makes sure a TTS voice for the locale is ready.
+ * On Android, if the TTS engine has voices loaded and the device is online, Google TTS can also
+ * synthesize `mr-IN` directly by locale even before an offline voice pack is downloaded.
  */
 export async function ensureTtsVoice(locale: string): Promise<{ status: PackStatus; voice?: string }> {
   if (Platform.OS === 'web') return { status: 'unknown' };
   const voice = await findTtsVoice(locale);
   if (voice === undefined) return { status: 'unknown' };
   if (voice) return { status: 'ready', voice };
-  if (Platform.OS === 'android' && !ttsInstallPrompted) {
-    ttsInstallPrompted = true;
+
+  if (Platform.OS === 'android') {
+    let isOnline = false;
     try {
-      await Linking.sendIntent('android.speech.tts.engine.INSTALL_TTS_DATA');
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const NetInfo = require('@react-native-community/netinfo').default;
+      const net = await NetInfo.fetch().catch(() => null);
+      isOnline = Boolean(net?.isConnected && net?.isInternetReachable !== false);
     } catch {
+      isOnline = false;
+    }
+    if (isOnline) {
+      return { status: 'ready' };
+    }
+    if (!ttsInstallPrompted) {
+      ttsInstallPrompted = true;
       try {
-        await Linking.sendIntent('com.android.settings.TTS_SETTINGS');
-      } catch { }
+        await Linking.sendIntent('android.speech.tts.engine.INSTALL_TTS_DATA');
+      } catch {
+        try {
+          await Linking.sendIntent('com.android.settings.TTS_SETTINGS');
+        } catch { }
+      }
     }
   }
   return { status: 'missing' };

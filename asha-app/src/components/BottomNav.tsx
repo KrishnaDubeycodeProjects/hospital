@@ -1,6 +1,6 @@
 /**
  * Role-based bottom navigation — icon + short label, 48 dp+ targets, active = tinted pill.
- *   ASHA: My Priorities · Families · Nearby (500m Location) · Meetings · Me
+ *   ASHA: My Priorities · Families · Nearby (Location) · Meetings · Me
  *   ANM : Today · ASHA · Session · Me
  *   CHO : Performance · Referrals · ASHA · Me
  */

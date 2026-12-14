@@ -20,12 +20,21 @@ export function selectWebVoice(
   const baseLang = target.split('-')[0];
   if (baseLang !== 'en' && baseLang !== 'mr') return null;
 
-  const exact = voices.filter((v) => v.lang && normLocale(v.lang) === target);
+  const exact = voices.filter(
+    (v) =>
+      v.lang &&
+      (normLocale(v.lang) === target || (baseLang === 'mr' && normLocale(v.lang) === 'mar-in'))
+  );
   if (exact.length > 0) {
     return exact.find((v) => v.localService) || exact[0];
   }
 
-  const base = voices.filter((v) => v.lang && normLocale(v.lang).split('-')[0] === baseLang);
+  const base = voices.filter((v) => {
+    if (!v.lang) return false;
+    const b = normLocale(v.lang).split('-')[0];
+    if (baseLang === 'mr') return b === 'mr' || b === 'mar';
+    return b === baseLang;
+  });
   if (base.length > 0) {
     return base.find((v) => v.localService) || base[0];
   }
@@ -110,6 +119,7 @@ export class SpeechEngine {
   }
 
   static async initializeOfflineSpeech(): Promise<void> {
+    refreshVoiceCache();
     await initializeVoiceModels().catch(() => {});
     await prefetchLanguagePacks().catch(() => {});
   }
@@ -280,6 +290,11 @@ export class SpeechEngine {
             this.isSpeakingNow = false;
             this.activeUtteranceId = null;
             this.notifyActive();
+            if (!chosenVoice) {
+              const notice = getTtsUnavailableMessage(targetLang, 'missing');
+              emitVoiceNotice(notice.title, notice.message, 'amber', true);
+              refreshVoiceCache();
+            }
           }
           onEnd?.();
         },

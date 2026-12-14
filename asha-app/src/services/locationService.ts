@@ -1,14 +1,24 @@
 /**
- * Geodesic location capture, Haversine distance calculation, 50m family edit validation,
- * baseline capture for legacy households, and 500m nearby discovery helpers.
+ * Geodesic location capture, Haversine distance calculation, 500m family edit validation,
+ * baseline capture for legacy households, fast background cache, and 500m nearby discovery helpers.
  */
 import { Linking, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { GeoPointRecord, LocationEvidence } from '../types/storage';
 import { cachedLanguage } from '../utils/storedLanguage';
 
-export const FAMILY_EDIT_RADIUS_METERS = 50;
+export const FAMILY_EDIT_RADIUS_METERS = 500;
 export const NEARBY_DISCOVERY_RADIUS_METERS = 500;
 export const MAX_ACCEPTABLE_ACCURACY_METERS = 35;
+
+const FAST_CACHE_TTL_MS = 60_000;
+let cachedFastPoint: { point: GeoPointRecord; storedAt: number } | null = null;
+let warmUpInFlight: Promise<LocationAcquisitionResult> | null = null;
+
+export function getCachedLocationPoint(maxAgeMs = FAST_CACHE_TTL_MS): GeoPointRecord | null {
+  if (!cachedFastPoint) return null;
+  if (Date.now() - cachedFastPoint.storedAt > maxAgeMs) return null;
+  return cachedFastPoint.point;
+}
 
 export type LocationPermissionStatus = 'granted' | 'denied' | 'blocked_permanent';
 
@@ -335,7 +345,7 @@ export async function acquireCurrentLocation(options?: {
         : await PermissionsAndroid.check(
             PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION
           ).catch(() => false);
-      // For high-accuracy 50m verification, require ACCESS_FINE_LOCATION (Precise), not Approximate/Coarse only
+      // Require ACCESS_FINE_LOCATION (Precise) for high-accuracy verification
       const permSatisfied = requireAcc ? fineOk : fineOk || coarseOk;
       if (permSatisfied) {
         status = 'granted';
@@ -346,12 +356,8 @@ export async function acquireCurrentLocation(options?: {
           gpsEnabled: true,
           errorCode: 'permission_denied',
           message: msg(
-            requireAcc && coarseOk
-              ? 'Precise GPS required. Tap Check and allow Precise location.'
-              : 'Tap Check to allow GPS (50m check).',
-            requireAcc && coarseOk
-              ? 'अचूक (Precise) GPS आवश्यक आहे. "तपासा" दाबून परवानगी द्या.'
-              : '५० मी. तपासणीसाठी "तपासा" दाबा.'
+            'Location permission is required.',
+            'लोकेशन परवानगी आवश्यक आहे.'
           ),
         };
       } else {
@@ -378,20 +384,12 @@ export async function acquireCurrentLocation(options?: {
             errorCode: blocked ? 'permission_blocked' : 'permission_denied',
             message: blocked
               ? msg(
-                  requireAcc && coarseRes === PermissionsAndroid.RESULTS.GRANTED
-                    ? 'Precise location is turned off. Open Settings -> Permissions -> Location -> Use precise location.'
-                    : 'Location blocked. Enable it in Settings.',
-                  requireAcc && coarseRes === PermissionsAndroid.RESULTS.GRANTED
-                    ? 'अचूक लोकेशन बंद आहे. सेटिंग्जमध्ये Precise location सुरू करा.'
-                    : 'लोकेशन बंद आहे. सेटिंग्जमध्ये सुरू करा.'
+                  'Location access is blocked in device settings.',
+                  'डिव्हाइस सेटिंग्जमध्ये लोकेशन बंद आहे.'
                 )
               : msg(
-                  requireAcc
-                    ? 'Precise location permission is required for 50m check.'
-                    : 'Location permission required.',
-                  requireAcc
-                    ? '५० मी. तपासणीसाठी अचूक लोकेशन परवानगी आवश्यक आहे.'
-                    : 'लोकेशन परवानगी आवश्यक आहे.'
+                  'Location permission is required.',
+                  'लोकेशन परवानगी आवश्यक आहे.'
                 ),
           };
         }
@@ -410,8 +408,8 @@ export async function acquireCurrentLocation(options?: {
               gpsEnabled: true,
               errorCode: 'permission_blocked',
               message: msg(
-                'Location permission is permanently denied. Open Android Settings to enable location access.',
-                'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
+                'Location access is blocked in device settings.',
+                'डिव्हाइस सेटिंग्जमध्ये लोकेशन बंद आहे.'
               ),
             };
           }
@@ -422,8 +420,8 @@ export async function acquireCurrentLocation(options?: {
               gpsEnabled: true,
               errorCode: 'permission_denied',
               message: msg(
-                'Tap Check to allow GPS (50m check).',
-                '५० मी. तपासणीसाठी "तपासा" दाबा.'
+                'Location permission is required.',
+                'लोकेशन परवानगी आवश्यक आहे.'
               ),
             };
           }
@@ -436,15 +434,10 @@ export async function acquireCurrentLocation(options?: {
               permissionStatus: canAskAgain ? 'denied' : 'blocked_permanent',
               gpsEnabled: true,
               errorCode: canAskAgain ? 'permission_denied' : 'permission_blocked',
-              message: canAskAgain
-                ? msg(
-                    'Location permission is required to record building and family locations.',
-                    'इमारत आणि कुटुंबाचे लोकेशन नोंदवण्यासाठी लोकेशन परवानगी आवश्यक आहे.'
-                  )
-                : msg(
-                    'Location permission is permanently denied. Open Android Settings to enable location access.',
-                    'लोकेशन परवानगी कायमची नाकारली आहे. परवानगी देण्यासाठी Android सेटिंग्ज उघडा.'
-                  ),
+              message: msg(
+                'Location permission is required.',
+                'लोकेशन परवानगी आवश्यक आहे.'
+              ),
             };
           }
         }
@@ -468,19 +461,26 @@ export async function acquireCurrentLocation(options?: {
         gpsEnabled: false,
         errorCode: 'gps_disabled',
         message: msg(
-          'GPS / Location services are turned off. Please enable Location in your phone quick settings.',
-          'फोनचे GPS / लोकेशन बंद आहे. कृपया सेटिंग्जमधून लोकेशन सुरू करा.'
+          'Location service is currently unavailable.',
+          'सध्या लोकेशन सेवा उपलब्ध नाही.'
         ),
       };
     }
 
     let pos: any = null;
     if (nativeGps) {
-      if (!requireAcc && typeof nativeGps.getLastKnownPosition === 'function') {
+      if (typeof nativeGps.getLastKnownPosition === 'function') {
         try {
-          const lastKnown = await nativeGps.getLastKnownPosition(180000);
-          if (lastKnown && hasValidCoordinates(lastKnown.coords)) {
-            pos = lastKnown;
+          const lastKnown = await nativeGps.getLastKnownPosition(requireAcc ? 20000 : 180000);
+          if (lastKnown && hasValidCoordinates(lastKnown.coords) && !lastKnown.mocked) {
+            const lkAcc = lastKnown.coords?.accuracy;
+            const freshTs =
+              typeof lastKnown.timestamp === 'number' &&
+              Number.isFinite(lastKnown.timestamp) &&
+              Date.now() - lastKnown.timestamp <= 20000;
+            if (!requireAcc || (freshTs && isAccuracyAcceptable(lkAcc))) {
+              pos = lastKnown;
+            }
           }
         } catch {
           // Fall through to live NativeGps acquisition
@@ -502,8 +502,8 @@ export async function acquireCurrentLocation(options?: {
               gpsEnabled: false,
               errorCode: 'gps_disabled',
               message: msg(
-                'GPS / Location services are turned off. Please enable Location in your phone quick settings.',
-                'फोनचे GPS / लोकेशन बंद आहे. कृपया सेटिंग्जमधून लोकेशन सुरू करा.'
+                'Location service is currently unavailable.',
+                'सध्या लोकेशन सेवा उपलब्ध नाही.'
               ),
             };
           }
@@ -514,12 +514,8 @@ export async function acquireCurrentLocation(options?: {
               gpsEnabled: true,
               errorCode: 'permission_denied',
               message: msg(
-                requireAcc
-                  ? 'Precise location permission is required for 50m check.'
-                  : 'Location permission required.',
-                requireAcc
-                  ? '५० मी. तपासणीसाठी अचूक लोकेशन परवानगी आवश्यक आहे.'
-                  : 'लोकेशन परवानगी आवश्यक आहे.'
+                'Location permission required.',
+                'लोकेशन परवानगी आवश्यक आहे.'
               ),
             };
           }
@@ -628,6 +624,7 @@ export async function acquireCurrentLocation(options?: {
       };
     }
 
+    cachedFastPoint = { point, storedAt: Date.now() };
     return {
       ok: true,
       permissionStatus: 'granted',
@@ -729,7 +726,27 @@ export async function captureFamilyBaselineLocation(): Promise<FamilyProximityRe
 }
 
 /**
- * Validates that the worker is physically within 50 metres of the family's saved location
+ * Silently warms up the device location cache in the background and requests
+ * location permission automatically if not yet granted.
+ */
+export async function warmUpLocationCache(promptPermission = true): Promise<LocationAcquisitionResult> {
+  if (warmUpInFlight) return warmUpInFlight;
+  warmUpInFlight = acquireCurrentLocation({ requireHighAccuracy: false, promptPermission })
+    .then(async (res) => {
+      if (res.ok && res.permissionStatus === 'granted') {
+        // Follow up with a non-blocking high-accuracy fix if needed
+        acquireCurrentLocation({ requireHighAccuracy: true, promptPermission: false }).catch(() => {});
+      }
+      return res;
+    })
+    .finally(() => {
+      warmUpInFlight = null;
+    });
+  return warmUpInFlight;
+}
+
+/**
+ * Validates that the worker is within 500 metres of the family's saved location
  * with sufficient GPS accuracy (<= 35m) and non-mocked coordinates.
  * Legacy families without saved GPS fail closed with `requiresBaselineCapture: true`.
  */
@@ -745,8 +762,8 @@ export async function validateProximityToFamily(
       gpsEnabled: true,
       errorCode: 'baseline_required',
       message: msg(
-        'This house does not have a saved location yet. Capture the baseline house location before submitting.',
-        'या घराचे पूर्वीचे लोकेशन नोंदवलेले नाही. सबमिट करण्यापूर्वी कृपया घराचे मूळ लोकेशन नोंदवा.'
+        'Capturing household location...',
+        'घराचे लोकेशन नोंदवत आहे...'
       ),
     };
   }
@@ -813,8 +830,8 @@ export async function validateProximityToFamily(
       gpsEnabled: acquired.gpsEnabled,
       errorCode: 'out_of_range',
       message: msg(
-        `You are ${Math.round(dist)} m away from this family's saved location. Move within ${FAMILY_EDIT_RADIUS_METERS} m to submit changes.`,
-        `तुम्ही या कुटुंबाच्या नोंदवलेल्या ठिकाणापासून ${Math.round(dist)} मीटर दूर आहात. बदल सबमिट करण्यासाठी ${FAMILY_EDIT_RADIUS_METERS} मीटरच्या आत या.`
+        'You are outside the permitted area for this household.',
+        'तुम्ही या घराच्या निर्धारित परिसराबाहेर आहात.'
       ),
     };
   }
@@ -829,8 +846,26 @@ export async function validateProximityToFamily(
     permissionStatus: acquired.permissionStatus,
     gpsEnabled: acquired.gpsEnabled,
     message: msg(
-      `Location verified (${Math.round(dist)} m away, ±${Math.round(acquired.point.accuracy)} m accuracy).`,
-      `लोकेशन पडताळले (${Math.round(dist)} मी अंतर, ±${Math.round(acquired.point.accuracy)} मी अचूकता).`
+      'Location verified.',
+      'लोकेशन पडताळले.'
     ),
   };
+}
+
+/**
+ * Background helper for UI saves: validates proximity if the family has saved coordinates,
+ * or automatically captures the baseline location when missing.
+ */
+export async function validateOrCaptureFamilyLocation(
+  familyLocation?: GeoPointRecord | null,
+  onBaselineCaptured?: (point: GeoPointRecord, evidence: VerifiedLocationEvidence) => Promise<void> | void
+): Promise<FamilyProximityResult> {
+  if (!hasValidCoordinates(familyLocation)) {
+    const base = await captureFamilyBaselineLocation();
+    if (base.valid && base.currentPoint && base.evidence && onBaselineCaptured) {
+      await Promise.resolve(onBaselineCaptured(base.currentPoint, base.evidence)).catch(() => {});
+    }
+    return base;
+  }
+  return validateProximityToFamily(familyLocation, { promptPermission: true });
 }

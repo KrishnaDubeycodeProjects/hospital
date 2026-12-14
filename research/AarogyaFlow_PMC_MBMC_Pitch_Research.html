@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>AarogyaFlow — Municipal Public Health Pitch &amp; Integration Research</title>
+<style>
+  @page {
+    size: A4;
+    margin: 11mm 12mm 12mm 12mm;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', 'Nirmala UI', 'Mangal', system-ui, -apple-system, sans-serif;
+    color: #0F172A;
+    font-size: 9.2pt;
+    line-height: 1.42;
+    margin: 0;
+    padding: 0;
+    background: #FFFFFF;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Cover Hero */
+  .hero {
+    background: linear-gradient(135deg, #0F172A 0%, #115E59 60%, #0D9488 100%);
+    color: #FFFFFF;
+    padding: 20px 24px 18px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+  }
+  .hero-kicker {
+    font-size: 8pt;
+    font-weight: 700;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: #99F6E4;
+    margin-bottom: 6px;
+  }
+  .hero h1 {
+    font-size: 18pt;
+    line-height: 1.22;
+    margin: 0 0 8px 0;
+    font-weight: 800;
+  }
+  .hero-sub {
+    font-size: 9.6pt;
+    color: #E2E8F0;
+    margin: 0 0 12px 0;
+    line-height: 1.45;
+  }
+  .meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .meta-pill {
+    background: rgba(255,255,255,0.13);
+    border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 8pt;
+    font-weight: 600;
+    color: #F8FAFC;
+  }
+
+  /* Section Headings */
+  h2 {
+    font-size: 12pt;
+    font-weight: 800;
+    color: #0F172A;
+    border-left: 4px solid #0D9488;
+    padding-left: 10px;
+    margin: 16px 0 8px 0;
+    page-break-after: avoid;
+  }
+  h3 {
+    font-size: 10pt;
+    font-weight: 700;
+    color: #0F766E;
+    margin: 10px 0 4px 0;
+    page-break-after: avoid;
+  }
+  p { margin: 0 0 7px 0; color: #334155; }
+  ul { margin: 4px 0 8px 18px; padding: 0; color: #334155; }
+  li { margin-bottom: 4px; }
+  strong { color: #0F172A; }
+
+  /* Callout & Cards */
+  .thesis-box {
+    background: #F0FDFA;
+    border: 1px solid #99F6E4;
+    border-left: 4px solid #0D9488;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    break-inside: avoid;
+  }
+  .thesis-box .label {
+    font-size: 8pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #0F766E;
+    margin-bottom: 3px;
+  }
+
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin: 10px 0 14px 0;
+    break-inside: avoid;
+  }
+  .kpi-card {
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    padding: 9px 10px;
+    text-align: center;
+  }
+  .kpi-val {
+    font-size: 14pt;
+    font-weight: 800;
+    color: #0F766E;
+    line-height: 1.15;
+  }
+  .kpi-lbl {
+    font-size: 7.7pt;
+    color: #475569;
+    margin-top: 3px;
+    line-height: 1.25;
+  }
+
+  .pillar-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 9px;
+    margin-bottom: 10px;
+  }
+  .pillar-card {
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    padding: 10px 13px;
+    background: #FFFFFF;
+    break-inside: avoid;
+  }
+  .pillar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 5px;
+    border-bottom: 1px solid #F1F5F9;
+    padding-bottom: 4px;
+  }
+  .pillar-title {
+    font-size: 10.2pt;
+    font-weight: 800;
+    color: #0F172A;
+  }
+  .badge {
+    font-size: 7.5pt;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #FEF2F2;
+    color: #B91C1C;
+    border: 1px solid #FECACA;
+  }
+  .badge-teal {
+    background: #CCFBF1;
+    color: #115E59;
+    border-color: #99F6E4;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 4px;
+  }
+  .sub-box {
+    background: #F8FAFC;
+    border-radius: 6px;
+    padding: 7px 9px;
+    font-size: 8.8pt;
+  }
+  .sub-box.solve {
+    background: #F0FDF4;
+    border: 1px solid #BBF7D0;
+  }
+  .sub-box-title {
+    font-size: 7.8pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 3px;
+    color: #475569;
+  }
+  .sub-box.solve .sub-box-title { color: #15803D; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0 12px 0;
+    font-size: 8.5pt;
+  }
+  thead th {
+    background: #0F172A;
+    color: #FFFFFF;
+    text-align: left;
+    padding: 7px 8px;
+    font-weight: 700;
+    font-size: 8.2pt;
+  }
+  tbody td {
+    padding: 6.5px 8px;
+    border-bottom: 1px solid #E2E8F0;
+    vertical-align: top;
+    color: #334155;
+  }
+  tbody tr:nth-child(even) { background: #F8FAFC; }
+  tbody tr { break-inside: avoid; }
+
+  /* Architecture Diagram */
+  .arch-wrap {
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: #F8FAFC;
+    margin: 8px 0 12px 0;
+    break-inside: avoid;
+  }
+  .arch-flow {
+    display: grid;
+    grid-template-columns: 1fr 22px 1.15fr 22px 1fr;
+    align-items: center;
+    gap: 4px;
+  }
+  .arch-node {
+    background: #FFFFFF;
+    border: 1.5px solid #94A3B8;
+    border-radius: 7px;
+    padding: 8px 9px;
+    text-align: center;
+  }
+  .arch-node.primary {
+    border-color: #0D9488;
+    background: #F0FDFA;
+  }
+  .arch-node-title {
+    font-size: 8.6pt;
+    font-weight: 800;
+    color: #0F172A;
+    margin-bottom: 3px;
+  }
+  .arch-node-sub {
+    font-size: 7.6pt;
+    color: #475569;
+    line-height: 1.3;
+  }
+  .arch-arrow {
+    text-align: center;
+    font-size: 13pt;
+    font-weight: 800;
+    color: #0D9488;
+  }
+  .arch-targets {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed #94A3B8;
+  }
+  .arch-chip {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 6px 7px;
+    text-align: center;
+  }
+  .arch-chip b { display: block; font-size: 8pt; color: #0F766E; }
+  .arch-chip span { font-size: 7.3pt; color: #475569; }
+
+  /* Roadmap & Pitch */
+  .phase-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 8px 0 12px 0;
+    break-inside: avoid;
+  }
+  .phase-card {
+    border: 1px solid #CBD5E1;
+    border-top: 3px solid #0D9488;
+    border-radius: 7px;
+    padding: 8px 10px;
+    background: #FFFFFF;
+  }
+  .phase-tag {
+    font-size: 7.5pt;
+    font-weight: 800;
+    color: #0F766E;
+    text-transform: uppercase;
+  }
+  .phase-title {
+    font-size: 9.2pt;
+    font-weight: 800;
+    color: #0F172A;
+    margin: 2px 0 4px 0;
+  }
+  .phase-card p { font-size: 8.2pt; margin: 0; }
+
+  .quote-box {
+    background: #0F172A;
+    color: #F8FAFC;
+    border-radius: 8px;
+    padding: 11px 14px;
+    margin: 8px 0 12px 0;
+    break-inside: avoid;
+  }
+  .quote-box .q-title {
+    font-size: 7.8pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #5EEAD4;
+    margin-bottom: 4px;
+  }
+  .quote-box p {
+    color: #F1F5F9;
+    font-size: 9pt;
+    margin: 0;
+    font-style: italic;
+  }
+
+  .footer-note {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid #E2E8F0;
+    font-size: 7.6pt;
+    color: #64748B;
+    display: flex;
+    justify-content: space-between;
+  }
+  .page-break { page-break-before: always; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="hero-kicker">Municipal Public Health Brief · NUHM Urban Frontline Strategy</div>
+  <h1>Solving the Urban ASHA Digital Adoption Gap in Maharashtra</h1>
+  <div class="hero-sub">
+    Why national portals fail on the ground in Bhayander &amp; urban municipal wards — and how <strong>AarogyaFlow</strong> bridges Marathi-first voice adoption with existing RCH, U-WIN, CPHC-NCD &amp; ABDM infrastructure.
+  </div>
+  <div class="meta-strip">
+    <span class="meta-pill">Prepared For: Municipal Health Leadership (PMC / MBMC)</span>
+    <span class="meta-pill">Target Cadre: Urban ASHAs, ANMs, UHC Medical Officers</span>
+    <span class="meta-pill">Standards: ABDM / ABHA · HL7 FHIR R4 · RCH / UIP</span>
+  </div>
+</div>
+
+<div class="thesis-box">
+  <div class="label">Core Strategic Insight</div>
+  <p style="margin:0;">
+    National portals (<strong>ANMOL / RCH, U-WIN, CPHC-NCD, POSHAN Tracker</strong>) already exist for compliance reporting, yet in urban wards like <strong>Bhayander</strong>, active field usage by ASHAs approaches zero. The bottleneck is <strong>frontline usability, not backend availability</strong>. AarogyaFlow does <strong>not</strong> replace national portals — it acts as the <strong>Marathi-first, voice-first, urban-native companion layer</strong> that ASHAs actually adopt, feeding clean, verified data into municipal dashboards and national registries.
+  </p>
+</div>
+
+<div class="kpi-row">
+  <div class="kpi-card">
+    <div class="kpi-val">30+</div>
+    <div class="kpi-lbl">Tasks assigned per ASHA (>8 hrs/day field &amp; diary load)*</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-val">3–14</div>
+    <div class="kpi-lbl">Paper registers juggled alongside disconnected portals**</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-val">80%</div>
+    <div class="kpi-lbl">ASHAs dissatisfied with incentive tracking &amp; delays**</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-val">200–500</div>
+    <div class="kpi-lbl">Urban slum &amp; apartment households covered per NUHM ASHA</div>
+  </div>
+</div>
+
+<h2>1. Why National ASHA Apps Fail in Urban Wards like Bhayander</h2>
+
+<div class="pillar-grid">
+  <div class="pillar-card">
+    <div class="pillar-head">
+      <span class="pillar-title">Failure #1 — Marathi Language, Dialect &amp; Voice Usability Gap</span>
+      <span class="badge">Root Friction</span>
+    </div>
+    <div class="two-col">
+      <div class="sub-box">
+        <div class="sub-box-title">Why Existing Apps Fail</div>
+        <ul>
+          <li>Built English-first with rigid dropdowns and clinical acronyms (<code>HRP</code>, <code>LMP</code>, <code>EDD</code>, <code>MUAC</code>).</li>
+          <li>Typing Devanagari or English medical spellings on small phones during doorstep visits causes errors and screen fatigue.</li>
+          <li>Training guides and error prompts are predominantly English/Hindi.</li>
+        </ul>
+      </div>
+      <div class="sub-box solve">
+        <div class="sub-box-title">AarogyaFlow Solution</div>
+        <ul>
+          <li><strong>Full Marathi (मराठी) + English UI</strong> with spoken expansion of clinical abbreviations.</li>
+          <li><strong>Marathi &amp; English Voice-to-Text (STT)</strong> parsing spoken BP (<em>"एकशे वीस बाय ऐंशी"</em> → 120/80), Hb decimals, phone digits, and names.</li>
+          <li><strong>Audio Readback (TTS)</strong> &amp; Devanagari–Latin phonetic search (<code>सुनीता</code> ≡ <code>Sunita</code>).</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="pillar-card">
+    <div class="pillar-head">
+      <span class="pillar-title">Failure #2 — Designed for Rural Villages, Broken in Urban High-Rises &amp; Chawls</span>
+      <span class="badge">Structural Mismatch</span>
+    </div>
+    <div class="two-col">
+      <div class="sub-box">
+        <div class="sub-box-title">Why Existing Apps Fail</div>
+        <ul>
+          <li>National RMNCH+A schemas model static rural geography: <em>District → Block → Village → House No</em>.</li>
+          <li>Urban wards (Bhayander East/West, Navghar, Indralok) consist of <strong>multi-wing apartments, floors, flats, and migrant chawl clusters</strong>.</li>
+          <li>Zero proximity awareness — ASHAs cannot quickly filter urgent visits near their current street.</li>
+        </ul>
+      </div>
+      <div class="sub-box solve">
+        <div class="sub-box-title">AarogyaFlow Solution</div>
+        <ul>
+          <li><strong>5-Level Urban Hierarchy:</strong> <em>Area → Cluster/Chawl → Building → Wing/Floor/Flat → Family</em>.</li>
+          <li><strong>Silent 500m Nearby Discovery:</strong> Automatically ranks nearby homes by clinical urgency (<code>Urgent → Due → Routine</code>) and distance.</li>
+          <li><strong>Built for Urban Mobility:</strong> Handles migrant tenants, locked doors, and building-level vector drives.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="pillar-card">
+    <div class="pillar-head">
+      <span class="pillar-title">Failure #3 — Double-Entry Burden &amp; Zero Worker Adoption ("Register-First")</span>
+      <span class="badge">Adoption Killer</span>
+    </div>
+    <div class="two-col">
+      <div class="sub-box">
+        <div class="sub-box-title">Why Existing Apps Fail</div>
+        <ul>
+          <li>ASHAs enter overlapping data across RCH, U-WIN, CPHC-NCD, Nikshay, and paper diaries.</li>
+          <li>Apps act purely as downward compliance forms with no workflow value or transparent payout linkage.</li>
+          <li>Result in Bhayander: ASHAs fall back to paper notebooks and WhatsApp photos.</li>
+        </ul>
+      </div>
+      <div class="sub-box solve">
+        <div class="sub-box-title">AarogyaFlow Solution</div>
+        <ul>
+          <li><strong>100% Offline-First AES-Encrypted Storage:</strong> Works in zero-signal basements/slums and auto-syncs later.</li>
+          <li><strong>Single Entry → Multi-Cadre Flow:</strong> 1 ASHA voice log updates ANM QR sessions, UHC MO referral queues, and Admin KPIs.</li>
+          <li><strong>Verified Work → Transparent Incentive Ledger:</strong> Links MO-verified visits directly to claim sheets.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- flow continues naturally without empty page gap -->
+
+<h2>2. National &amp; State ASHA Ecosystem: Comparison &amp; Integration Matrix</h2>
+<p>
+  Rather than asking a Municipal Corporation to abandon mandated central/state platforms, AarogyaFlow acts as the <strong>frontline capture &amp; interoperability layer</strong> that feeds clean urban data into every portal below:
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th style="width:16%;">Existing Platform</th>
+      <th style="width:12%;">Owner</th>
+      <th style="width:22%;">Primary Mandate</th>
+      <th style="width:24%;">Why Urban ASHAs Struggle</th>
+      <th style="width:26%;">AarogyaFlow Integration Bridge</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>RCH Portal / ANMOL 2.0</strong></td>
+      <td>MoHFW</td>
+      <td>Maternal (ANC/PNC), Eligible Couples, Child RMNCH+A</td>
+      <td>ANM-tablet centric; rural village mapping; weak Marathi voice entry; heavy form lag</td>
+      <td>Captures ANC 1–4, HRP &amp; birth outcomes offline in Marathi; exports RCH-aligned schemas</td>
+    </tr>
+    <tr>
+      <td><strong>U-WIN</strong></td>
+      <td>MoHFW</td>
+      <td>Universal Immunisation (UIP) tracking &amp; digital certificates</td>
+      <td>Requires live network &amp; phone/ID OTPs at doorstep; hesitant urban migrants skip entry</td>
+      <td>Tracks 24-dose UIP timeline offline; syncs verified due/given lists to ANM/UHC sessions</td>
+    </tr>
+    <tr>
+      <td><strong>CPHC-NCD</strong></td>
+      <td>MoHFW / NHSRC</td>
+      <td>Population enumeration &amp; 30+ HTN / Diabetes / Cancer screening</td>
+      <td>Disconnected from maternal diary; high tap burden per household</td>
+      <td>Unified Family Folder logs BP, blood sugar &amp; cancer screenings via voice in one visit</td>
+    </tr>
+    <tr>
+      <td><strong>POSHAN Tracker</strong></td>
+      <td>MoWCD</td>
+      <td>Anganwadi nutrition, growth monitoring, SAM/MAM</td>
+      <td>AWW-only silo; clinical nutrition referrals don't close loop with ASHA/UHC</td>
+      <td>Flags SAM/MAM (<code>MUAC &lt; 11.5 cm</code>) alerts between ASHAs, UHND camps &amp; UHC doctors</td>
+    </tr>
+    <tr>
+      <td><strong>Nikshay</strong></td>
+      <td>MoHFW (NTEP)</td>
+      <td>TB notification, DOTS adherence &amp; Nikshay Poshan</td>
+      <td>Separate vertical app; missed follow-ups in crowded urban wards</td>
+      <td>Surfaces TB DOTS adherence tasks &amp; Nikshay Poshan reminders inside daily priority list</td>
+    </tr>
+    <tr>
+      <td><strong>State / NGO Pilots</strong><br/><span style="font-size:7.5pt;color:#64748B;">(e.g., Asha Sparsh, SASHAKT)</span></td>
+      <td>State / Districts</td>
+      <td>Point HRP tracking or training modules</td>
+      <td>Lack unified Municipal Admin, inventory, vector drives &amp; incentive approvals</td>
+      <td>Complete urban stack: ASHA App + ANM QR + CHO Triage + Municipal Command Centre</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>3. Interoperability Architecture: One Frontline Entry, Zero Silos</h2>
+
+<div class="arch-wrap">
+  <div class="arch-flow">
+    <div class="arch-node primary">
+      <div class="arch-node-title">Urban ASHA Field App</div>
+      <div class="arch-node-sub">
+        Marathi / English Voice STT &amp; TTS<br/>
+        Offline-First (ChaCha20 Encrypted)<br/>
+        Silent 500m Nearby Discovery<br/>
+        Building / Wing / Flat / Chawl UI
+      </div>
+    </div>
+    <div class="arch-arrow">➜</div>
+    <div class="arch-node primary">
+      <div class="arch-node-title">Municipal Command Backend</div>
+      <div class="arch-node-sub">
+        Spring Boot + PostgreSQL Engine<br/>
+        ANM QR Session &amp; CHO Referral Loop<br/>
+        UHC Medical Officer Verification<br/>
+        Vector Drives, Stock &amp; Incentive Ledger
+      </div>
+    </div>
+    <div class="arch-arrow">➜</div>
+    <div class="arch-node">
+      <div class="arch-node-title">Standards &amp; Exports</div>
+      <div class="arch-node-sub">
+        HL7 FHIR R4 Bundle Generator<br/>
+        ABDM / ABHA Profile Linking<br/>
+        Controlled Audit-Logged Exports<br/>
+        REST / Webhook Connectors
+      </div>
+    </div>
+  </div>
+  <div class="arch-targets">
+    <div class="arch-chip">
+      <b>ABDM / ABHA</b>
+      <span>FHIR R4 Patient, Encounter, Observation &amp; Immunisation</span>
+    </div>
+    <div class="arch-chip">
+      <b>RCH / ANMOL &amp; U-WIN</b>
+      <span>Controlled maternal &amp; UIP due-list bridge</span>
+    </div>
+    <div class="arch-chip">
+      <b>CPHC-NCD &amp; HMIS</b>
+      <span>Ward-wise HTN, Diabetes &amp; referral summaries</span>
+    </div>
+    <div class="arch-chip">
+      <b>Municipal Admin Panel</b>
+      <span>UHC KPIs, vector alerts &amp; verified ASHA claims</span>
+    </div>
+  </div>
+</div>
+
+<h2>4. Phased Municipal Rollout &amp; Pitch Execution</h2>
+
+<div class="phase-grid">
+  <div class="phase-card">
+    <div class="phase-tag">Phase 1 · Weeks 1–2</div>
+    <div class="phase-title">Zero-Risk UHC Pilot</div>
+    <p>Deploy to 25–50 urban ASHAs at 1–2 UHCs (e.g., Navghar &amp; Bhayander West). Zero disruption to existing state portals; measure daily active ASHA usage and controlled weekly RCH/U-WIN exports.</p>
+  </div>
+  <div class="phase-card">
+    <div class="phase-tag">Phase 2 · Weeks 3–6</div>
+    <div class="phase-title">ABHA &amp; Portal Connectors</div>
+    <p>Activate ABDM/ABHA verification at doorstep and automated batch connectors from verified UHC submissions into municipal HMIS, RCH, and CPHC-NCD reporting pipelines.</p>
+  </div>
+  <div class="phase-card">
+    <div class="phase-tag">Phase 3 · Month 2+</div>
+    <div class="phase-title">Corporation-Wide + Payouts</div>
+    <p>Scale across all municipal wards and connect verified visit logs &amp; vector drives directly to Accounts Officer incentive claim sheets, cutting ASHA honorarium delays.</p>
+  </div>
+</div>
+
+<div class="quote-box">
+  <div class="q-title">Executive Opening Pitch (30 Seconds)</div>
+  <p>
+    "National portals like RCH, U-WIN, and CPHC-NCD are essential compliance registries, yet on the ground in urban wards like Bhayander, ASHA adoption is near zero — because those apps aren't Marathi voice-first, assume rural villages instead of urban wings and chawls, and add double clerical work. AarogyaFlow does not ask you to replace national portals: we provide the first Marathi-voice, urban-native frontline app that ASHAs actually adopt, turning their field voice logs into verified, FHIR-ready data for your UHC dashboards and national portals."
+  </p>
+</div>
+
+<h3>Key Objection Handling</h3>
+<table>
+  <thead>
+    <tr>
+      <th style="width:34%;">Municipal Officer Question</th>
+      <th style="width:66%;">Evidence-Backed Response</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>"We already have Central/State portals. Why introduce another app?"</strong></td>
+      <td>Those are backend registries with near-zero urban ASHA field adoption. AarogyaFlow is the <strong>adoption layer</strong> that feeds clean, verified urban data into RCH, U-WIN, CPHC-NCD, and ABDM FHIR R4 without forcing ASHAs to type English forms twice.</td>
+    </tr>
+    <tr>
+      <td><strong>"How do you verify ASHAs are genuinely visiting homes?"</strong></td>
+      <td>Background location verification silently checks 500m building/household proximity, blocks mock GPS, and timestamps every visit log — with zero intrusive prompts slowing down the ASHA.</td>
+    </tr>
+    <tr>
+      <td><strong>"What happens inside signal-dead slums or concrete buildings?"</strong></td>
+      <td>100% offline-first encrypted storage (ChaCha20-Poly1305) lets ASHAs complete full building visits offline and auto-syncs when network returns.</td>
+    </tr>
+    <tr>
+      <td><strong>"What immediate value do UHC Medical Officers get?"</strong></td>
+      <td>Real-time Ward → UHC → Building visibility of high-risk pregnancies, missed hospital referrals, dengue/malaria container breeding alerts, stock thresholds, and audit-logged ASHA incentive approvals.</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="footer-note">
+  <span><strong>Evidence Sources:</strong> *Patel &amp; Tandon, <em>Social Science &amp; Medicine</em> 382 (2025); **Shet et al., <em>Clin. Epidemiol. Global Health</em> 6 (2018); MoHFW NUHM &amp; NHA ABDM FHIR R4 Guidelines.</span>
+  <span>AarogyaFlow Municipal Brief</span>
+</div>
+
+</body>
+</html>

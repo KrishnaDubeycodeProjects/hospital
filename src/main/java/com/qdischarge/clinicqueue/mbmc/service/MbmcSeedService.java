@@ -111,10 +111,10 @@ public class MbmcSeedService {
                     new MapSqlParameterSource("fid", bhayandarWId).addValue("oid", prabhag1), Integer.class);
 
             jdbc.update(
-                    "INSERT INTO clinicqueue.mbmc_buildings (service_area_id, facility_id, building_name, wing, floor_count, address, gps_status) VALUES " +
-                    "(:a1, :f1, 'Navghar Nagar - Building A', 'A', 4, 'Navghar Road, Bhayandar East (Demo)', 'UNAVAILABLE'), " +
-                    "(:a1, :f1, 'Sai Residency', 'B', 6, 'Near Hanuman Mandir, Navghar (Demo)', 'CAPTURED'), " +
-                    "(:a2, :f2, 'Shanti Sagar CHS', 'A', 5, 'Station Road, Bhayandar West (Demo)', 'UNAVAILABLE')",
+                    "INSERT INTO clinicqueue.mbmc_buildings (service_area_id, facility_id, building_name, wing, floor_count, address, latitude, longitude, gps_status) VALUES " +
+                    "(:a1, :f1, 'Navghar Nagar - Building A', 'A', 4, 'Navghar Road, Bhayandar East (Demo)', 19.3014, 72.8586, 'CAPTURED'), " +
+                    "(:a1, :f1, 'Sai Residency', 'B', 6, 'Near Hanuman Mandir, Navghar, Bhayandar East (Demo)', 19.3021, 72.8594, 'CAPTURED'), " +
+                    "(:a2, :f2, 'Shanti Sagar CHS', 'A', 5, 'Station Road, Bhayandar West (Demo)', 19.2984, 72.8479, 'CAPTURED')",
                     new MapSqlParameterSource("a1", areaNavghar).addValue("f1", navgharId)
                             .addValue("a2", areaBhayandar).addValue("f2", bhayandarWId));
 
@@ -357,10 +357,105 @@ public class MbmcSeedService {
             String primaryAsha = workers.isEmpty() ? "+919876543210" : String.valueOf(workers.get(0).get("phone"));
             String secondaryAsha = workers.size() > 1 ? String.valueOf(workers.get(1).get("phone")) : primaryAsha;
 
+            seedDemoBhayandarLocations(navgharId, bhayandarWId, primaryAsha);
             seedDemoAssignments(navgharId, bhayandarWId, miraId, primaryAsha, secondaryAsha);
+            seedDemoProgrammeEnrolments(navgharId, primaryAsha, secondaryAsha);
+            seedDemoOutreachAndVector(navgharId, bhayandarWId, primaryAsha, secondaryAsha);
             seedDemoIncentiveClaims(navgharId, bhayandarWId, primaryAsha, secondaryAsha);
         } catch (Exception e) {
             log.warn("MBMC demo operational seed skipped/partial: {}", e.getMessage());
+        }
+    }
+
+    private void seedDemoBhayandarLocations(Integer navgharId, Integer bhayandarWId, String primaryAsha) {
+        try {
+            jdbc.update("UPDATE clinicqueue.mbmc_buildings SET latitude = 19.3014, longitude = 72.8586, gps_status = 'CAPTURED' " +
+                    "WHERE building_name = 'Navghar Nagar - Building A' AND latitude IS NULL", Map.of());
+            jdbc.update("UPDATE clinicqueue.mbmc_buildings SET latitude = 19.3021, longitude = 72.8594, gps_status = 'CAPTURED' " +
+                    "WHERE building_name = 'Sai Residency' AND latitude IS NULL", Map.of());
+            jdbc.update("UPDATE clinicqueue.mbmc_buildings SET latitude = 19.2984, longitude = 72.8479, gps_status = 'CAPTURED' " +
+                    "WHERE building_name = 'Shanti Sagar CHS' AND latitude IS NULL", Map.of());
+
+            List<Integer> jesalAreas = jdbc.queryForList(
+                    "SELECT id FROM clinicqueue.mbmc_service_areas WHERE name = 'Jesal Park & BP Road (Bhayandar East)' LIMIT 1",
+                    Map.of(), Integer.class);
+            Integer jesalAreaId = jesalAreas.isEmpty() ? null : jesalAreas.get(0);
+            if (jesalAreaId == null) {
+                Integer prabhag2 = jdbc.queryForList(
+                        "SELECT id FROM clinicqueue.mbmc_org_units WHERE official_code = 'PS-02' LIMIT 1",
+                        Map.of(), Integer.class).stream().findFirst().orElse(null);
+                jesalAreaId = jdbc.queryForObject(
+                        "INSERT INTO clinicqueue.mbmc_service_areas (facility_id, org_unit_id, area_type, name, assigned_asha_phone) " +
+                        "VALUES (:fid, :oid, 'LOCALITY', 'Jesal Park & BP Road (Bhayandar East)', :asha) RETURNING id",
+                        new MapSqlParameterSource("fid", navgharId).addValue("oid", prabhag2).addValue("asha", primaryAsha),
+                        Integer.class);
+            }
+
+            List<Integer> existingBldgs = jdbc.queryForList(
+                    "SELECT COUNT(*) FROM clinicqueue.mbmc_buildings WHERE building_name = 'Shivaji Heights'",
+                    Map.of(), Integer.class);
+            if (existingBldgs.isEmpty() || existingBldgs.get(0) == 0) {
+                jdbc.update(
+                        "INSERT INTO clinicqueue.mbmc_buildings (service_area_id, facility_id, building_name, wing, floor_count, address, latitude, longitude, gps_status) VALUES " +
+                        "(:area, :fac, 'Shivaji Heights', 'A', 7, 'Jesal Park, Bhayandar East (Demo)', 19.3032, 72.8572, 'CAPTURED'), " +
+                        "(:area, :fac, 'Laxmi Apartment', 'C', 4, 'BP Road Ward 04, Bhayandar East (Demo)', 19.2995, 72.8565, 'CAPTURED'), " +
+                        "(:area, :fac, 'Indralok Chawl Cluster', NULL, 1, 'Indralok Phase 2, Bhayandar East (Demo)', 19.3002, 72.8618, 'CAPTURED')",
+                        new MapSqlParameterSource("area", jesalAreaId).addValue("fac", navgharId));
+            }
+        } catch (Exception e) {
+            log.warn("MBMC Bhayandar location seed notice: {}", e.getMessage());
+        }
+    }
+
+    private void seedDemoProgrammeEnrolments(Integer navgharId, String primaryAsha, String secondaryAsha) {
+        try {
+            Integer existing = jdbc.getJdbcTemplate().queryForObject(
+                    "SELECT COUNT(*) FROM clinicqueue.mbmc_programme_enrolments", Integer.class);
+            if (existing != null && existing > 0) return;
+
+            List<Map<String, Object>> fams = jdbc.queryForList(
+                    "SELECT id, head_name FROM clinicqueue.family_units WHERE (is_deleted IS NULL OR is_deleted = FALSE) ORDER BY id LIMIT 4",
+                    Map.of());
+            Integer f1 = fams.size() > 0 ? ((Number) fams.get(0).get("id")).intValue() : null;
+            Integer f2 = fams.size() > 1 ? ((Number) fams.get(1).get("id")).intValue() : f1;
+
+            jdbc.update(
+                    "INSERT INTO clinicqueue.mbmc_programme_enrolments " +
+                    "(family_unit_id, facility_id, programme, risk_level, risk_source, risk_reason, status, next_due_date, assigned_asha_phone, created_by) VALUES " +
+                    "(:f1, :fac, 'MATERNAL', 'HIGH', 'MO_VERIFIED', 'Severe Anaemia (Hb 7.4 g/dL) in 3rd Trimester — Navghar Nagar, Bhayandar East', 'ACTIVE', CURRENT_DATE + 2, :p1, 'mo_navghar'), " +
+                    "(:f2, :fac, 'CHILD_IMMUNIZATION', 'MEDIUM', 'ANM_DUE_LIST', 'MR-1 & Vitamin A Dose 1 due — Sai Residency, Bhayandar East', 'ACTIVE', CURRENT_DATE + 4, :p1, 'mo_navghar'), " +
+                    "(:f1, :fac, 'NCD', 'HIGH', 'CLINICIAN_ENTERED', 'Stage 2 Hypertension & Type 2 Diabetes follow-up — Bhayandar East', 'ACTIVE', CURRENT_DATE + 5, :p1, 'prog_mch'), " +
+                    "(:f2, :fac, 'MATERNAL', 'ROUTINE', 'ANM_DUE_LIST', 'ANC 2nd Trimester IFA & Calcium compliance — Bhayandar West', 'ACTIVE', CURRENT_DATE + 7, :p2, 'mo_navghar')",
+                    new MapSqlParameterSource("f1", f1).addValue("f2", f2).addValue("fac", navgharId)
+                            .addValue("p1", primaryAsha).addValue("p2", secondaryAsha));
+        } catch (Exception e) {
+            log.warn("MBMC programme enrolments seed notice: {}", e.getMessage());
+        }
+    }
+
+    private void seedDemoOutreachAndVector(Integer navgharId, Integer bhayandarWId, String primaryAsha, String secondaryAsha) {
+        try {
+            Integer campCount = jdbc.getJdbcTemplate().queryForObject(
+                    "SELECT COUNT(*) FROM clinicqueue.mbmc_outreach_camps", Integer.class);
+            if (campCount != null && campCount < 2) {
+                jdbc.update(
+                        "INSERT INTO clinicqueue.mbmc_outreach_camps (title, programme, facility_id, venue, camp_date, start_time, end_time, target_population, staffing_notes, supplies_notes, mobilized_count, attended_count, services_delivered, referrals_count, status, created_by) VALUES " +
+                        "('Bhayandar East Monsoon Vector & Fever Camp', 'VECTOR', :fac1, 'Navghar Nagar Community Hall, Bhayandar East', CURRENT_DATE + 5, '09:00', '13:00', 'All households in Navghar & Jesal Park', '1 MO, 2 ASHAs (Sunita Devi)', 'NS1 Rapid Kits, ORS, Paracetamol, Temephos', 64, 0, 0, 0, 'PLANNED', 'mo_navghar'), " +
+                        "('Bhayandar West NCD & ANC Screening Camp', 'NCD', :fac2, 'Shanti Sagar CHS Ground, Bhayandar West', CURRENT_DATE - 4, '10:00', '14:00', 'Adults 30+ & pregnant women', '1 MO, 1 ANM, 3 ASHAs', 'BP monitors, Glucometers, IFA tablets', 78, 71, 69, 6, 'COMPLETED', 'mo_navghar')",
+                        new MapSqlParameterSource("fac1", navgharId).addValue("fac2", bhayandarWId));
+            }
+            Integer vecCount = jdbc.getJdbcTemplate().queryForObject(
+                    "SELECT COUNT(*) FROM clinicqueue.mbmc_vector_inspections", Integer.class);
+            if (vecCount != null && vecCount < 2) {
+                jdbc.update(
+                        "INSERT INTO clinicqueue.mbmc_vector_inspections (facility_id, building_name, households_inspected, containers_checked, larval_finding, fever_cases_found, referral_count, action_taken, inspector_phone, inspection_date, notes) VALUES " +
+                        "(:fac1, 'Sai Residency, Bhayandar East', 32, 84, 'NEGATIVE', 0, 0, 'Routine overhead tank and terrace check completed', :p1, CURRENT_DATE - 2, 'Zero Aedes breeding found'), " +
+                        "(:fac2, 'Shanti Sagar CHS, Bhayandar West', 28, 70, 'BREEDING_DETECTED', 2, 2, 'Water drums emptied; 2 fever patients referred to Bhayandar West UHC', :p2, CURRENT_DATE - 3, 'Follow-up scheduled in 7 days')",
+                        new MapSqlParameterSource("fac1", navgharId).addValue("fac2", bhayandarWId)
+                                .addValue("p1", primaryAsha).addValue("p2", secondaryAsha));
+            }
+        } catch (Exception e) {
+            log.warn("MBMC outreach/vector seed notice: {}", e.getMessage());
         }
     }
 

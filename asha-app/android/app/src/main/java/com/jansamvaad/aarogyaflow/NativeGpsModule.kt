@@ -186,12 +186,21 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
         if (gpsEnabled) providersToUse.add(LocationManager.GPS_PROVIDER)
       }
 
+      val targetAccMeters = if (highAccuracy) 35.0f else 100.0f
+      val recentKnown = bestLastKnown(lm, if (highAccuracy) 20_000L else 180_000L)
+      if (recentKnown != null && !isMockLocation(recentKnown)) {
+        val recentAcc = if (recentKnown.hasAccuracy() && recentKnown.accuracy > 0f) recentKnown.accuracy else Float.MAX_VALUE
+        if (recentAcc <= targetAccMeters) {
+          promise.resolve(locationToMap(recentKnown))
+          return
+        }
+      }
+
       val lock = Any()
       var settled = false
       val handler = Handler(Looper.getMainLooper())
       val listeners = mutableListOf<LocationListener>()
       var bestLocation: Location? = null
-      val targetAccMeters = if (highAccuracy) 35.0f else 100.0f
       lateinit var timeoutRunnable: Runnable
 
       val cleanup = {

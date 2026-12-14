@@ -30,7 +30,7 @@ import { useOfflineData } from '../context/OfflineDataContext';
 import { setBackGuard } from '../navigation/backGuard';
 import {
   FamilyProximityResult,
-  validateProximityToFamily,
+  validateOrCaptureFamilyLocation,
 } from '../services/locationService';
 import { generatePregnancyTimeline } from '../services/clinicalPriority';
 import { calculateEdd, parseClinicalDate, toIsoDate } from '../services/maternalMath';
@@ -77,7 +77,7 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
   const { user } = useAuth();
   const canAuthoriseHrp = user?.role === 'CHO' || user?.role === 'ANM';
   const { language } = useLanguage();
-  const { members, families, updatePregnancyCare, createReferralToCho } = useOfflineData();
+  const { members, families, updatePregnancyCare, createReferralToCho, updateFamily } = useOfflineData();
 
   const liveMember = useMemo(() => {
     if (!member) return null;
@@ -283,7 +283,9 @@ export const PregnancyCareModal: React.FC<PregnancyCareModalProps> = ({
     setSaving(true);
     try {
       // Fresh per-mutation GPS validation at exact submit time (never reuse cached proximity)
-      const locCheck = await validateProximityToFamily(family?.location);
+      const locCheck = await validateOrCaptureFamilyLocation(family?.location, async (pt, ev) => {
+        if (family) await updateFamily({ ...family, location: pt }, ev);
+      });
       setProximity(locCheck);
       if (!locCheck.valid) {
         // Draft stays untouched!

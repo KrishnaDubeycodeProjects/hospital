@@ -23,6 +23,7 @@ import {
 } from '../types/storage';
 import { OfflineStorageService, setStorageWorkerPhone } from '../storage/OfflineStorageService';
 import { SyncApi, SyncResult } from '../api/syncApi';
+import { warmUpLocationCache } from '../services/locationService';
 
 interface OfflineDataContextType {
   buildings: BuildingRecord[];
@@ -375,6 +376,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     performConnectivityCheck(true);
+    warmUpLocationCache(true).catch(() => {});
 
     // Fast instantaneous detection on modern browsers / webview
     const handleOnlineEvent = () => {
@@ -406,6 +408,7 @@ export const OfflineDataProvider: React.FC<{ children: React.ReactNode }> = ({
     const appStateSub = AppState?.addEventListener?.('change', (nextState) => {
       if (nextState === 'active') {
         performConnectivityCheck(false);
+        warmUpLocationCache(true).catch(() => {});
       }
     });
 

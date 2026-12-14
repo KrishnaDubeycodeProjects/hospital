@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SpeechEngine } from '../voice/speechEngine';
+import { refreshVoiceCache } from '../voice/languagePack';
+import { refreshDeviceSpeechRecognition, refreshUsableOsVoices } from '../voice/voiceModelManager';
 
 /** Supported application languages: English (default) and Marathi. */
 export type LanguageCode = 'en' | 'mr';
@@ -397,6 +399,9 @@ export const LanguageProvider = ({ children }: { children: ReactNode }) => {
     const safeLang: LanguageCode = lang === 'mr' ? 'mr' : 'en';
     setLanguageState(safeLang);
     AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, safeLang).catch(() => {});
+    refreshVoiceCache();
+    refreshUsableOsVoices(safeLang).catch(() => {});
+    refreshDeviceSpeechRecognition(safeLang).catch(() => {});
   };
 
   const setTtsEnabled = (enabled: boolean) => {

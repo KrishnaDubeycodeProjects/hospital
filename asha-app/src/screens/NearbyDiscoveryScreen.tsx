@@ -37,6 +37,7 @@ import { HealthcarePriorityLevel, PriorityWorkItem } from '../services/clinicalP
 import { formatBuildingLabel } from '../services/locationHeatmap';
 import {
   acquireCurrentLocation,
+  getCachedLocationPoint,
   haversineMeters,
   LocationAcquisitionResult,
   NEARBY_DISCOVERY_RADIUS_METERS,
@@ -81,8 +82,11 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
   const { language, localeCode } = useLanguage();
   const { buildings, families, priorities } = useOfflineData();
 
-  const [gpsState, setGpsState] = useState<LocationAcquisitionResult | null>(null);
-  const [loadingGps, setLoadingGps] = useState(true);
+  const initialCached = getCachedLocationPoint();
+  const [gpsState, setGpsState] = useState<LocationAcquisitionResult | null>(() =>
+    initialCached ? { ok: true, permissionStatus: 'granted', gpsEnabled: true, point: initialCached } : null
+  );
+  const [loadingGps, setLoadingGps] = useState(!initialCached);
   const [searchQuery, setSearchQuery] = useState('');
   const [isListening, setIsListening] = useState(false);
 
@@ -91,28 +95,29 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
   const [drillBuilding, setDrillBuilding] = useState<string | null>(null);
 
   const refreshLocation = useCallback(async () => {
-    setLoadingGps(true);
+    if (!getCachedLocationPoint()) {
+      setLoadingGps(true);
+    }
     try {
       const res = await acquireCurrentLocation({ requireHighAccuracy: false, promptPermission: true });
       setGpsState(res);
     } catch {
-      setGpsState({
-        ok: false,
-        permissionStatus: 'denied',
-        gpsEnabled: false,
-        errorCode: 'unavailable',
-        message: tr('Could not detect current location. Please check GPS and retry.', 'सध्याचे लोकेशन मिळाले नाही. कृपया GPS तपासून पुन्हा प्रयत्न करा.'),
-      });
+      if (!getCachedLocationPoint()) {
+        setGpsState({
+          ok: false,
+          permissionStatus: 'denied',
+          gpsEnabled: false,
+          errorCode: 'unavailable',
+          message: tr('Allow location permission to see nearby families.', 'जवळपासची कुटुंबे पाहण्यासाठी लोकेशन परवानगी द्या.'),
+        });
+      }
     } finally {
       setLoadingGps(false);
     }
   }, [tr]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      refreshLocation().catch(() => {});
-    }, 80);
-    return () => clearTimeout(timer);
+    refreshLocation().catch(() => {});
   }, [refreshLocation]);
 
   const startVoiceSearch = () => {
@@ -169,8 +174,8 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
         priorityLevel,
         priorityRank: PRIORITY_RANK[priorityLevel],
         dueDateIso: prio?.dueDateIso || null,
-        reasonEn: prio?.reasonEn || 'Registered household within 500m',
-        reasonMr: prio?.reasonMr || '५०० मी. मधील नोंदणीकृत कुटुंब',
+        reasonEn: prio?.reasonEn || 'Registered nearby household',
+        reasonMr: prio?.reasonMr || 'जवळपासचे नोंदणीकृत कुटुंब',
       });
     }
 
@@ -221,15 +226,15 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
   return (
     <View style={styles.container}>
       <AppBar
-        title={tr('Nearby Families (500m)', 'जवळपासची कुटुंबे (५०० मी.)')}
+        title={tr('Nearby Families', 'जवळपासची कुटुंबे')}
         subtitle={
           gpsState?.ok && gpsState.point
-            ? `${gpsState.point.latitude.toFixed(4)}, ${gpsState.point.longitude.toFixed(4)}`
-            : tr('Location Status', 'ठिकाणाची स्थिती')
+            ? `${nearbyFamilies.length} ${tr('nearby households', 'जवळपासची कुटुंबे')}`
+            : undefined
         }
         onBack={onBack}
         backLabel={tr('Back', 'मागे')}
-        right={<IconButton icon={RefreshCw} label={tr('Refresh Location', 'ठिकाण तपासा')} onPress={refreshLocation} />}
+        right={<IconButton icon={RefreshCw} label={tr('Refresh', 'रीफ्रेश')} onPress={refreshLocation} />}
       />
 
       <View style={styles.topPanel}>
@@ -303,31 +308,29 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
             ) : null}
           </>
         ) : null}
-
-        <Text style={styles.ruleHint}>
-          {tr('500m discovery · 50m required to save', '५०० मी. शोध · जतन करण्यासाठी ५० मी. आवश्यक')}
-        </Text>
       </View>
 
       {loadingGps ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={color.accent} />
-          <Text style={styles.loadingText}>{tr('Finding your location...', 'तुमचे ठिकाण तपासत आहे...')}</Text>
+          <Text style={styles.loadingText}>{tr('Loading nearby families...', 'जवळपासची कुटुंबे शोधत आहे...')}</Text>
         </View>
       ) : !gpsState?.ok ? (
         <View style={styles.center}>
-          <ShieldAlert size={36} color={color.red} />
+          <ShieldAlert size={36} color={color.accent} />
           <Text style={styles.errMsg}>
-            {gpsState?.message || tr('Location unavailable', 'ठिकाण उपलब्ध नाही')}
+            {gpsState?.message || tr('Location permission is needed to filter nearby families.', 'जवळपासची कुटुंबे पाहण्यासाठी लोकेशन परवानगी आवश्यक आहे.')}
           </Text>
           <View style={styles.errBtns}>
             <TouchableOpacity onPress={refreshLocation} style={styles.primaryBtn}>
-              <Text style={styles.primaryBtnText}>{tr('Try Again', 'पुन्हा प्रयत्न करा')}</Text>
+              <Text style={styles.primaryBtnText}>{tr('Allow Location', 'लोकेशन परवानगी द्या')}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => openDeviceLocationSettings()} style={styles.secondaryBtn}>
-              <Settings size={15} color={color.ink} />
-              <Text style={styles.secondaryBtnText}>{tr('Open Settings', 'सेटिंग्ज उघडा')}</Text>
-            </TouchableOpacity>
+            {gpsState?.errorCode === 'permission_blocked' ? (
+              <TouchableOpacity onPress={() => openDeviceLocationSettings()} style={styles.secondaryBtn}>
+                <Settings size={15} color={color.ink} />
+                <Text style={styles.secondaryBtnText}>{tr('Open Settings', 'सेटिंग्ज उघडा')}</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
       ) : (
@@ -373,8 +376,8 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
               <Compass size={34} color={color.muted} />
               <Text style={styles.loadingText}>
                 {tr(
-                  'No mapped families found within 500 metres.',
-                  '५०० मीटर परिसरात कोणतीही नोंदवलेली कुटुंबे सापडली नाहीत.'
+                  'No mapped families found nearby.',
+                  'जवळपास कोणतीही नोंदवलेली कुटुंबे सापडली नाहीत.'
                 )}
               </Text>
             </View>

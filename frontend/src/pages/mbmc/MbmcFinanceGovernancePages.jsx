@@ -101,7 +101,7 @@ const SETTING_META = {
       vectorWindowDays: { label: 'Mosquito Alert Window (days)', type: 'number', min: 1 },
       overdueEscalationDays: { label: 'Overdue Task Warning (days)', type: 'number', min: 1 },
       nearExpiryDays: { label: 'Medicine Expiry Warning (days)', type: 'number', min: 1 },
-      requireGpsForVisitVerification: { label: 'Require 50m GPS Lock for Visit Confirmation', type: 'boolean' },
+      requireGpsForVisitVerification: { label: 'Require GPS Lock for Visit Confirmation', type: 'boolean' },
     },
   },
   programme_governance: {

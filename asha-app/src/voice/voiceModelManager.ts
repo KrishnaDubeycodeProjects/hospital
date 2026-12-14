@@ -16,8 +16,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import * as Speech from 'expo-speech';
-import { Linking, Platform } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import { BACKEND_BASE_URL } from '../api/syncApi';
+import { downloadVoicePack, refreshVoiceCache } from './languagePack';
 
 export type VoiceModelLang = 'en' | 'mr';
 
@@ -114,6 +115,15 @@ function getFileSystem(): typeof import('expo-file-system') | null {
 
 const norm = (l: string) => (l || '').replace('_', '-').toLowerCase();
 const baseOf = (l: string) => norm(l).split('-')[0];
+const isMarathiTag = (l?: string, id?: string) => {
+  const n = norm(l || '');
+  const b = baseOf(l || '');
+  if (b === 'mr' || b === 'mar' || n.startsWith('mr-') || n.startsWith('mar-')) return true;
+  if (id && /(^|[-_])(mr|mar)[-_]?in/i.test(id)) return true;
+  return false;
+};
+const isVoiceForLang = (lang: VoiceModelLang, vLang?: string, vId?: string) =>
+  lang === 'mr' ? isMarathiTag(vLang, vId) : baseOf(vLang || '') === lang;
 
 export function getVoicePackStatusLabel(status: VoiceModelStatus, uiLang: VoiceModelLang): string {
   const mr = uiLang === 'mr';
@@ -329,7 +339,9 @@ export async function refreshDeviceSpeechRecognition(
   }
 
   const hasLocale = (set: Set<string>, lang: VoiceModelLang) =>
-    set.has(`${lang}-in`) || Array.from(set).some((item) => baseOf(item) === lang);
+    lang === 'mr'
+      ? set.has('mr-in') || set.has('mar-in') || Array.from(set).some((item) => isMarathiTag(item))
+      : set.has(`${lang}-in`) || Array.from(set).some((item) => baseOf(item) === lang);
 
   for (const lang of langs) {
     const locale = lang === 'mr' ? 'mr-IN' : 'en-IN';
@@ -364,10 +376,10 @@ export async function refreshDeviceSpeechRecognition(
       detailMr = `ऑफलाइन ${langLabelMr} (${locale}) स्पीच पॅक अद्याप स्थापित नाही. Android ऑफलाइन स्पीच पॅक डाउनलोड करून प्रत्यक्ष फोनवर तपासणे आवश्यक आहे.`;
     } else if (localeSupported) {
       availability = 'online_only';
-      statusLabelEn = 'Online Only (Offline ASR Unavailable)';
-      statusLabelMr = 'फक्त ऑनलाइन (ऑफलाइन ASR नाही)';
-      detailEn = `On-device offline ${langLabelEn} (${locale}) ASR is unavailable on this OS/speech service; requires internet or Android 13+ offline speech pack + physical device verification.`;
-      detailMr = `या फोनवर ऑफलाइन ${langLabelMr} (${locale}) ASR उपलब्ध नाही; इंटरनेट किंवा Android 13+ ऑफलाइन स्पीच पॅक व प्रत्यक्ष डिव्हाइस तपासणी आवश्यक आहे.`;
+      statusLabelEn = 'Ready (Online Speech)';
+      statusLabelMr = 'तयार (ऑनलाइन स्पीच)';
+      detailEn = `${langLabelEn} (${locale}) voice typing works now. Offline speech pack is optional via Android Voice Settings.`;
+      detailMr = `${langLabelMr} (${locale}) बोलून लिहिणे आत्ता सुरू आहे. ऑफलाइन स्पीच पॅक सेटिंग्जमधून डाउनलोड करू शकता.`;
     } else {
       availability = 'requires_device_verification';
       statusLabelEn = 'Unavailable / Needs Device Verification';
@@ -508,11 +520,15 @@ export async function refreshUsableOsVoices(lang: VoiceModelLang): Promise<Speec
       await new Promise((r) => setTimeout(r, 150));
       voices = await Speech.getAvailableVoicesAsync();
     }
-    const matching = (voices || []).filter((v) => v.language && baseOf(v.language) === lang);
+    if (!voices || voices.length === 0) {
+      await new Promise((r) => setTimeout(r, 250));
+      voices = await Speech.getAvailableVoicesAsync();
+    }
+    const matching = (voices || []).filter((v) => isVoiceForLang(lang, v.language, v.identifier));
     // Prefer local offline voices first, exact locale before generic
     matching.sort((a, b) => {
-      const aExact = norm(a.language) === `${lang}-in` ? 0 : 1;
-      const bExact = norm(b.language) === `${lang}-in` ? 0 : 1;
+      const aExact = norm(a.language) === `${lang}-in` || (lang === 'mr' && norm(a.language) === 'mar-in') ? 0 : 1;
+      const bExact = norm(b.language) === `${lang}-in` || (lang === 'mr' && norm(b.language) === 'mar-in') ? 0 : 1;
       if (aExact !== bExact) return aExact - bExact;
       const aLocal = /local/i.test(a.identifier || '') ? 0 : 1;
       const bLocal = /local/i.test(b.identifier || '') ? 0 : 1;
@@ -535,7 +551,20 @@ export async function selectPreferredVoice(lang: VoiceModelLang, voiceId: string
   setModelState(lang, { selectedVoiceId: voiceId }, true);
 }
 
+let appStateHooked = false;
+
 export async function initializeVoiceModels(): Promise<void> {
+  if (!appStateHooked && Platform.OS !== 'web' && typeof AppState?.addEventListener === 'function') {
+    appStateHooked = true;
+    AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshVoiceCache();
+        refreshUsableOsVoices('mr').catch(() => {});
+        refreshUsableOsVoices('en').catch(() => {});
+        refreshDeviceSpeechRecognition().catch(() => {});
+      }
+    });
+  }
   try {
     const rateStr = await AsyncStorage.getItem(SPEECH_RATE_KEY).catch(() => null);
     if (rateStr) {
@@ -683,6 +712,10 @@ export async function downloadVoiceModel(lang: VoiceModelLang, uiLang: VoiceMode
     errorMessage: undefined,
   });
 
+  if (Platform.OS === 'android') {
+    downloadVoicePack(lang === 'mr' ? 'mr-IN' : 'en-IN').catch(() => {});
+  }
+
   try {
     const meta = await fetchManifestModel(lang);
     const fs = getFileSystem();
@@ -771,7 +804,9 @@ export async function downloadVoiceModel(lang: VoiceModelLang, uiLang: VoiceMode
         sampleSentence: bundle.sampleSentence,
         lexicon: bundle.lexicon,
       });
+      refreshVoiceCache();
       await refreshUsableOsVoices(lang);
+      await refreshDeviceSpeechRecognition(lang).catch(() => {});
       return;
     }
 
@@ -897,7 +932,9 @@ export async function downloadVoiceModel(lang: VoiceModelLang, uiLang: VoiceMode
       errorAction: undefined,
       errorMessage: undefined,
     });
+    refreshVoiceCache();
     await refreshUsableOsVoices(lang);
+    await refreshDeviceSpeechRecognition(lang).catch(() => {});
   } catch (e: any) {
     activeResumables.delete(lang);
     activeWebControllers.delete(lang);

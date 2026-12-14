@@ -70,8 +70,8 @@ function createMocks(overrides = {}) {
   const expoSpeechRecognitionMock = {
     ExpoSpeechRecognitionModule: {
       isRecognitionAvailable: overrides.isRecognitionAvailable || (() => true),
-      supportsOnDeviceRecognition: () => true,
-      getSupportedLocales: async () => ({ locales: ['en-IN', 'mr-IN'], installedLocales: ['en-IN', 'mr-IN'] }),
+      supportsOnDeviceRecognition: overrides.supportsOnDeviceRecognition || (() => true),
+      getSupportedLocales: overrides.getSupportedLocales || (async () => ({ locales: ['en-IN', 'mr-IN'], installedLocales: ['en-IN', 'mr-IN'] })),
       getSpeechRecognitionServices: () => ['com.google.android.as'],
       requestPermissionsAsync: overrides.requestPermissionsAsync || (async () => ({ granted: true })),
       start: overrides.recStart || (() => {}),
@@ -492,4 +492,44 @@ test('Hindi, Marathi, and English voice input detection, phone digits, numbers, 
   assert.equal(voiceTransliterate.translateVoiceText('मकान बंद', 'mr'), 'घर बंद');
   assert.equal(voiceTransliterate.translateVoiceText('घर बंद', 'en'), 'House locked');
   assert.equal(smartExtract.applySpokenValue('text', '', 'मु. पो. शिरूर, जि. पुणे', 'mr'), 'मु. पो. शिरूर, जि. पुणे');
+});
+
+test('Marathi STT runs standard recognizer without blocking when offline ASR pack is missing and Marathi TTS accepts mar-IN voices', async () => {
+  const startCalls = [];
+  const baseSetup = createMocks({
+    platformOS: 'android',
+    supportsOnDeviceRecognition: () => true,
+    getSupportedLocales: async () => ({ locales: ['en-IN', 'mr-IN'], installedLocales: ['en-IN'] }),
+    getAvailableVoicesAsync: async () => [
+      { language: 'en-IN', identifier: 'en-in-x-ene-local' },
+      { language: 'mar-IN', identifier: 'mar-in-x-mrb-local' },
+    ],
+  });
+  const origStart = baseSetup.mocks['expo-speech-recognition'].ExpoSpeechRecognitionModule.start;
+  baseSetup.mocks['expo-speech-recognition'].ExpoSpeechRecognitionModule.start = (opts) => {
+    startCalls.push(opts);
+    return origStart(opts);
+  };
+
+  const dic = loadTsModule('src/voice/dictation.ts', baseSetup.mocks);
+  await new Promise((resolve) => {
+    dic.Dictation.start('mr-IN', {
+      onFinal: () => {},
+      onError: () => {},
+      onEnd: () => resolve(),
+    });
+    setTimeout(() => {
+      dic.Dictation._result('माझे नाव सुनीता आहे', true);
+      dic.Dictation._end();
+    }, 30);
+  });
+
+  assert.equal(startCalls.length, 1);
+  assert.equal(startCalls[0].lang, 'mr-IN');
+  assert.equal(startCalls[0].requiresOnDeviceRecognition, false);
+
+  const engine = loadTsModule('src/voice/speechEngine.ts', baseSetup.mocks);
+  await engine.SpeechEngine.speak('नमस्कार आशा ताई', 'mr-IN');
+  assert.equal(baseSetup.speechCalls.length, 1);
+  assert.equal(baseSetup.speechCalls[0].opts.voice, 'mar-in-x-mrb-local');
 });

@@ -128,8 +128,8 @@ try:
 
     # 4. Seed ASHAs
     ashas = [
-        ('9876543210', 'Sunita Devi (ASHA)', 'Rampur', 'Chandpur Block', 'Varanasi', '9876543211', 'hi'),
-        ('9876543209', 'Kavita Shinde (ASHA)', 'Shivpur', 'Chandpur Block', 'Varanasi', '9876543211', 'hi'),
+        ('9876543210', 'Sunita Devi (ASHA)', 'Bhayandar East', 'Mira-Bhayandar Ward A (Navghar)', 'Thane', '9876543211', 'mr'),
+        ('9876543209', 'Kavita Shinde (ASHA)', 'Bhayandar West', 'Mira-Bhayandar Ward A', 'Thane', '9876543211', 'mr'),
         ('9876543208', 'Pooja Gaikwad (ASHA)', 'Wagholi', 'Haveli Block', 'Pune', '9876543212', 'mr'),
         ('9876543207', 'Meena Kumari (ASHA)', 'Khed', 'Haveli Block', 'Pune', '9876543212', 'mr'),
     ]

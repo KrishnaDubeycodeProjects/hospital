@@ -87,12 +87,13 @@ class WorkerAuthAndLocationSyncTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void updateFamilyOutside50mIsRejectedByServer() {
+    void updateFamilyOutside500mIsRejectedByServer() {
         when(jdbc.query(contains("FROM clinicqueue.family_units WHERE client_uuid"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(42));
         when(jdbc.queryForList(contains("SELECT latitude, longitude FROM clinicqueue.family_units WHERE id"), any(SqlParameterSource.class)))
                 .thenReturn(List.of(Map.of("latitude", 19.2952, "longitude", 72.8544)));
 
+        // ~756m away (> 500m) -> REJECTED
         SyncUploadRequest req = new SyncUploadRequest();
         req.setFamilies(List.of(Map.of(
                 "outboxId", "ob-loc-1",
@@ -100,7 +101,7 @@ class WorkerAuthAndLocationSyncTest {
                 "headName", "Suman Patil",
                 "houseNumber", "101",
                 "locationEvidence", Map.of(
-                        "latitude", 19.2970, // ~200m away (> 50m)
+                        "latitude", 19.3020,
                         "longitude", 72.8544,
                         "accuracy", 8.0,
                         "capturedAt", Instant.now().toString(),
@@ -111,6 +112,25 @@ class WorkerAuthAndLocationSyncTest {
         assertEquals(1, results.size());
         assertEquals(SyncRecordResult.REJECTED, results.get(0).status());
         assertEquals("LOCATION_OUT_OF_RANGE", results.get(0).reason());
+
+        // ~200m away (<= 500m) -> ACCEPTED
+        SyncUploadRequest reqWithin500 = new SyncUploadRequest();
+        reqWithin500.setFamilies(List.of(Map.of(
+                "outboxId", "ob-loc-within-500",
+                "clientUuid", "fam-uuid-42",
+                "headName", "Suman Patil",
+                "houseNumber", "101",
+                "locationEvidence", Map.of(
+                        "latitude", 19.2970,
+                        "longitude", 72.8544,
+                        "accuracy", 8.0,
+                        "capturedAt", Instant.now().toString(),
+                        "evidenceNonce", "nonce-within-500"))));
+
+        Map<String, Object> res500 = syncService.upload("9876543210", reqWithin500);
+        List<SyncRecordResult> results500 = (List<SyncRecordResult>) res500.get("results");
+        assertEquals(1, results500.size());
+        assertEquals(SyncRecordResult.ACCEPTED, results500.get(0).status());
     }
 
     @Test

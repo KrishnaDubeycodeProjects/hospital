@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.context.annotation.Profile;
@@ -139,29 +140,31 @@ public class DemoDataSeeder implements ApplicationRunner {
                 // Seed Sunita Devi (ASHA)
                 jdbc.update("""
                         INSERT INTO clinicqueue.asha_workers (phone, name, village_name, block_name, district_name, phc_id, anm_phone, role, preferred_language, is_active, created_at, updated_at)
-                        VALUES ('+919876543210', 'Sunita Devi', 'Mira Road East', 'Mira-Bhayandar Ward A', 'Thane', 1, '+919100000001', 'ASHA', 'mr', TRUE, NOW(), NOW())
+                        VALUES ('+919876543210', 'Sunita Devi', 'Bhayandar East', 'Mira-Bhayandar Ward A (Navghar)', 'Thane', 1, '+919100000001', 'ASHA', 'mr', TRUE, NOW(), NOW())
                         ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, village_name = EXCLUDED.village_name, block_name = EXCLUDED.block_name, district_name = EXCLUDED.district_name, role = 'ASHA', is_active = TRUE
                         """, Map.of());
 
                 // Seed Anita Kumari (ANM)
                 jdbc.update("""
                         INSERT INTO clinicqueue.asha_workers (phone, name, village_name, block_name, district_name, phc_id, anm_phone, role, preferred_language, is_active, created_at, updated_at)
-                        VALUES ('+919100000001', 'Anita Kumari', 'Kashimira Sub-Centre', 'Mira-Bhayandar Ward A', 'Thane', 1, NULL, 'ANM', 'mr', TRUE, NOW(), NOW())
+                        VALUES ('+919100000001', 'Anita Kumari', 'Navghar Sub-Centre, Bhayandar East', 'Mira-Bhayandar Ward A (Navghar)', 'Thane', 1, NULL, 'ANM', 'mr', TRUE, NOW(), NOW())
                         ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, village_name = EXCLUDED.village_name, block_name = EXCLUDED.block_name, district_name = EXCLUDED.district_name, role = 'ANM', is_active = TRUE
                         """, Map.of());
 
                 // Seed Dr. Amit Verma (CHO) and Dr. Krishna Dubey (CHO)
                 jdbc.update("""
                         INSERT INTO clinicqueue.cho_officers (phone, name, block_name, district_name, is_active, created_at)
-                        VALUES ('+919100000002', 'Dr. Amit Verma', 'Mira-Bhayandar Ward A', 'Thane', TRUE, NOW())
+                        VALUES ('+919100000002', 'Dr. Amit Verma', 'Mira-Bhayandar Ward A (Navghar)', 'Thane', TRUE, NOW())
                         ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, block_name = EXCLUDED.block_name, district_name = EXCLUDED.district_name, is_active = TRUE
                         """, Map.of());
 
                 jdbc.update("""
                         INSERT INTO clinicqueue.cho_officers (phone, name, block_name, district_name, is_active, created_at)
-                        VALUES ('+918850934544', 'Dr. Krishna Dubey', 'Mira-Bhayandar Ward A', 'Thane', TRUE, NOW())
+                        VALUES ('+918850934544', 'Dr. Krishna Dubey', 'Mira-Bhayandar Ward A (Navghar)', 'Thane', TRUE, NOW())
                         ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, block_name = EXCLUDED.block_name, district_name = EXCLUDED.district_name, is_active = TRUE
                         """, Map.of());
+
+                seedSunitaBhayandarFieldData();
 
                 log.info("✅ Seeded demo workers (Sunita Devi - ASHA, Anita Kumari - ANM, Dr. Amit Verma - CHO)");
             } catch (Exception e) {
@@ -423,5 +426,251 @@ public class DemoDataSeeder implements ApplicationRunner {
                 """.formatted(anomalyIntervalSql != null ? anomalyIntervalSql : "NULL");
 
         jdbc.update(sql, params);
+    }
+
+    /**
+     * Idempotently seeds Sunita Devi (+919876543210) with realistic Bhayandar East / Mira-Bhayandar
+     * buildings, households, GPS coordinates, members, surveys, follow-up tasks, and visit logs.
+     */
+    private void seedSunitaBhayandarFieldData() {
+        try {
+            jdbc.getJdbcTemplate().execute("""
+                    CREATE TABLE IF NOT EXISTS clinicqueue.asha_buildings (
+                        id SERIAL PRIMARY KEY, client_uuid VARCHAR(64) NOT NULL UNIQUE, asha_worker_phone VARCHAR(50) NOT NULL,
+                        area_name VARCHAR(180) NOT NULL, cluster_type VARCHAR(30) NOT NULL DEFAULT 'BUILDING',
+                        cluster_name VARCHAR(180) NOT NULL, building_name VARCHAR(160) NOT NULL, wing VARCHAR(50),
+                        latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL, location_accuracy DOUBLE PRECISION,
+                        location_captured_at TIMESTAMP, location_provider VARCHAR(40), location_mocked BOOLEAN DEFAULT FALSE,
+                        is_deleted BOOLEAN DEFAULT FALSE, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)
+                    """);
+            String[] colAlter = {
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS client_uuid VARCHAR(64)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS area_name VARCHAR(180)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS cluster_type VARCHAR(30)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS cluster_name VARCHAR(180)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_id VARCHAR(64)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_name VARCHAR(100)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS wing VARCHAR(50)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS floor VARCHAR(20)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS flat_unit_number VARCHAR(50)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS location_accuracy DOUBLE PRECISION",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS location_captured_at TIMESTAMP",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS location_provider VARCHAR(40)",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS location_mocked BOOLEAN DEFAULT FALSE",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_latitude DOUBLE PRECISION",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_longitude DOUBLE PRECISION",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_location_accuracy DOUBLE PRECISION",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_location_captured_at TIMESTAMP",
+                "ALTER TABLE clinicqueue.family_units ADD COLUMN IF NOT EXISTS building_location_provider VARCHAR(40)",
+                "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS client_uuid VARCHAR(64)",
+                "ALTER TABLE clinicqueue.family_members ADD COLUMN IF NOT EXISTS child_vaccinations_json JSONB DEFAULT '{}'::jsonb"
+            };
+            for (String ddl : colAlter) {
+                try { jdbc.getJdbcTemplate().execute(ddl); } catch (Exception ignored) {}
+            }
+
+            // 1. Bhayandar East / Navghar buildings assigned to Sunita Devi (+919876543210)
+            Object[][] bldgs = {
+                {"bhayandar-bldg-01", "Navghar Nagar, Bhayandar East", "BUILDING", "Navghar Nagar", "Navghar Nagar - Building A", "A", 19.3014, 72.8586, 12.0},
+                {"bhayandar-bldg-02", "Navghar Nagar, Bhayandar East", "BUILDING", "Navghar Nagar", "Sai Residency", "B", 19.3021, 72.8594, 14.0},
+                {"bhayandar-bldg-03", "Jesal Park, Bhayandar East", "BUILDING", "Jesal Park", "Shivaji Heights", "A", 19.3032, 72.8572, 15.0},
+                {"bhayandar-bldg-04", "BP Road Ward 04, Bhayandar East", "BUILDING", "BP Road", "Laxmi Apartment", "C", 19.2995, 72.8565, 16.0},
+                {"bhayandar-bldg-05", "Indralok, Bhayandar East", "SLUM_CLUSTER", "Indralok Phase 2", "Indralok Chawl Cluster", null, 19.3002, 72.8618, 18.0},
+                {"bhayandar-bldg-06", "Station Road, Bhayandar West", "BUILDING", "Station Road", "Shanti Sagar CHS", "A", 19.2984, 72.8479, 13.0}
+            };
+            for (Object[] b : bldgs) {
+                jdbc.update("""
+                        INSERT INTO clinicqueue.asha_buildings
+                        (client_uuid, asha_worker_phone, area_name, cluster_type, cluster_name, building_name, wing,
+                         latitude, longitude, location_accuracy, location_captured_at, location_provider, location_mocked)
+                        VALUES (:uuid, '+919876543210', :area, :ctype, :cname, :bname, :wing, :lat, :lon, :acc, NOW(), 'gps', FALSE)
+                        ON CONFLICT (client_uuid) DO NOTHING
+                        """,
+                        new MapSqlParameterSource("uuid", b[0]).addValue("area", b[1]).addValue("ctype", b[2])
+                                .addValue("cname", b[3]).addValue("bname", b[4]).addValue("wing", b[5])
+                                .addValue("lat", b[6]).addValue("lon", b[7]).addValue("acc", b[8]));
+            }
+
+            // 2. 10 realistic Bhayandar households for Sunita Devi (+919876543210)
+            Object[][] fams = {
+                {"bhayandar-fam-01", "9876510101", "Prakash Deshmukh", "Bhayandar East", "Navghar Nagar, Bhayandar East", "BUILDING", "Navghar Nagar", "bhayandar-bldg-01", "Navghar Nagar - Building A", "A", "2", "204", "101", 1, 7, 19.30142, 72.85862},
+                {"bhayandar-fam-02", "9876510102", "Sneha Kulkarni", "Bhayandar East", "Navghar Nagar, Bhayandar East", "BUILDING", "Navghar Nagar", "bhayandar-bldg-01", "Navghar Nagar - Building A", "A", "3", "302", "102", 2, 15, 19.30148, 72.85865},
+                {"bhayandar-fam-03", "9876510103", "Ramesh Sawant", "Bhayandar East", "Navghar Nagar, Bhayandar East", "BUILDING", "Navghar Nagar", "bhayandar-bldg-02", "Sai Residency", "B", "1", "102", "103", 3, 7, 19.30212, 72.85942},
+                {"bhayandar-fam-04", "9876510104", "Mahesh Jadhav", "Bhayandar East", "Navghar Nagar, Bhayandar East", "BUILDING", "Navghar Nagar", "bhayandar-bldg-02", "Sai Residency", "B", "4", "401", "104", 4, 30, 19.30216, 72.85946},
+                {"bhayandar-fam-05", "9876510105", "Santosh Shinde", "Bhayandar East", "Jesal Park, Bhayandar East", "BUILDING", "Jesal Park", "bhayandar-bldg-03", "Shivaji Heights", "A", "1", "104", "105", 5, 15, 19.30322, 72.85722},
+                {"bhayandar-fam-06", "9876510106", "Ganesh Pawar", "Bhayandar East", "Jesal Park, Bhayandar East", "BUILDING", "Jesal Park", "bhayandar-bldg-03", "Shivaji Heights", "A", "2", "201", "106", 6, 30, 19.30326, 72.85725},
+                {"bhayandar-fam-07", "9876510107", "Nitin More", "Bhayandar East", "BP Road Ward 04, Bhayandar East", "BUILDING", "BP Road", "bhayandar-bldg-04", "Laxmi Apartment", "C", "2", "203", "107", 7, 7, 19.29952, 72.85652},
+                {"bhayandar-fam-08", "9876510108", "Vijay Kadam", "Bhayandar East", "Indralok, Bhayandar East", "SLUM_CLUSTER", "Indralok Phase 2", "bhayandar-bldg-05", "Indralok Chawl Cluster", null, "Ground", "G-12", "108", 8, 7, 19.30022, 72.86182},
+                {"bhayandar-fam-09", "9876510109", "Ashok Bhosale", "Bhayandar East", "Indralok, Bhayandar East", "SLUM_CLUSTER", "Indralok Phase 2", "bhayandar-bldg-05", "Indralok Chawl Cluster", null, "Ground", "G-18", "109", 9, 15, 19.30028, 72.86185},
+                {"bhayandar-fam-10", "9876510110", "Suresh Patil", "Bhayandar West", "Station Road, Bhayandar West", "BUILDING", "Station Road", "bhayandar-bldg-06", "Shanti Sagar CHS", "A", "3", "305", "110", 10, 30, 19.29842, 72.84792}
+            };
+
+            for (Object[] f : fams) {
+                String uuid = (String) f[0];
+                Integer existingId = jdbc.query(
+                        "SELECT id FROM clinicqueue.family_units WHERE client_uuid = :uuid LIMIT 1",
+                        Map.of("uuid", uuid), (rs, rn) -> rs.getInt(1)).stream().findFirst().orElse(null);
+                if (existingId == null) {
+                    existingId = jdbc.queryForObject("""
+                            INSERT INTO clinicqueue.family_units
+                            (client_uuid, primary_phone, head_name, village_name, area_name, cluster_type, cluster_name,
+                             building_id, building_name, wing, floor, flat_unit_number, house_number, sequential_number,
+                             visit_interval_days, next_visit_date, last_visited_at, asha_worker_phone,
+                             latitude, longitude, location_accuracy, location_captured_at, location_provider, location_mocked,
+                             building_latitude, building_longitude, building_location_accuracy, building_location_captured_at, building_location_provider,
+                             toilet_type, water_source, is_deleted)
+                            VALUES (:uuid, :phone, :head, :village, :area, :ctype, :cname,
+                                    :bid, :bname, :wing, :fl, :flat, :hno, :seq,
+                                    :iv, CURRENT_DATE + (:iv * INTERVAL '1 day'), NOW() - INTERVAL '5 days', '+919876543210',
+                                    :lat, :lon, 12.0, NOW(), 'gps', FALSE,
+                                    :lat, :lon, 14.0, NOW(), 'gps',
+                                    'Flush Toilet', 'Municipal Piped Water', FALSE)
+                            RETURNING id
+                            """,
+                            new MapSqlParameterSource("uuid", uuid).addValue("phone", f[1]).addValue("head", f[2])
+                                    .addValue("village", f[3]).addValue("area", f[4]).addValue("ctype", f[5])
+                                    .addValue("cname", f[6]).addValue("bid", f[7]).addValue("bname", f[8])
+                                    .addValue("wing", f[9]).addValue("fl", f[10]).addValue("flat", f[11])
+                                    .addValue("hno", f[12]).addValue("seq", f[13]).addValue("iv", f[14])
+                                    .addValue("lat", f[15]).addValue("lon", f[16]),
+                            Integer.class);
+                }
+                if (existingId != null) {
+                    seedBhayandarMembersForFamily(existingId, uuid, (String) f[2], (String) f[1]);
+                }
+            }
+
+            // 3. Seed completed Bhayandar visit logs for Sunita Devi (with GPS evidence)
+            Integer vlCount = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM clinicqueue.visit_logs WHERE offline_id LIKE 'vl-bhayandar-%'",
+                    Map.of(), Integer.class);
+            if (vlCount == null || vlCount == 0) {
+                Integer fam1 = jdbc.query("SELECT id FROM clinicqueue.family_units WHERE client_uuid = 'bhayandar-fam-01' LIMIT 1",
+                        Map.of(), (rs, rn) -> rs.getInt(1)).stream().findFirst().orElse(null);
+                Integer fam3 = jdbc.query("SELECT id FROM clinicqueue.family_units WHERE client_uuid = 'bhayandar-fam-03' LIMIT 1",
+                        Map.of(), (rs, rn) -> rs.getInt(1)).stream().findFirst().orElse(null);
+                if (fam1 != null) {
+                    jdbc.update("""
+                            INSERT INTO clinicqueue.visit_logs
+                            (offline_id, asha_worker_phone, family_unit_id, building_name, wing, floor, flat_unit_number,
+                             start_time, end_time, duration_mins, visit_status, outcome, notes, visit_date,
+                             latitude, longitude, location_accuracy, distance_meters, location_mocked)
+                            VALUES
+                            ('vl-bhayandar-01', '+919876543210', :f1, 'Navghar Nagar - Building A', 'A', '2', '204',
+                             NOW() - INTERVAL '2 days' - INTERVAL '18 minutes', NOW() - INTERVAL '2 days', 18,
+                             'Completed', 'Survey Completed', 'ANC HRP Hb & BP check completed at Navghar Nagar Bhayandar East.', CURRENT_DATE - 2,
+                             19.30143, 72.85863, 12.0, 14.0, FALSE)
+                            ON CONFLICT DO NOTHING
+                            """, Map.of("f1", fam1));
+                }
+                if (fam3 != null) {
+                    jdbc.update("""
+                            INSERT INTO clinicqueue.visit_logs
+                            (offline_id, asha_worker_phone, family_unit_id, building_name, wing, floor, flat_unit_number,
+                             start_time, end_time, duration_mins, visit_status, outcome, notes, visit_date,
+                             latitude, longitude, location_accuracy, distance_meters, location_mocked)
+                            VALUES
+                            ('vl-bhayandar-02', '+919876543210', :f3, 'Sai Residency', 'B', '1', '102',
+                             NOW() - INTERVAL '1 day' - INTERVAL '12 minutes', NOW() - INTERVAL '1 day', 12,
+                             'Completed', 'Drive Completed', 'Child MR-1 & Vitamin A reminder delivered at Sai Residency.', CURRENT_DATE - 1,
+                             19.30213, 72.85941, 14.0, 18.0, FALSE)
+                            ON CONFLICT DO NOTHING
+                            """, Map.of("f3", fam3));
+                }
+            }
+
+            // 4. Seed follow-up task for Bhayandar HRP mother
+            Integer fuCount = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM clinicqueue.follow_up_tasks WHERE offline_id LIKE 'fu-bhayandar-%'",
+                    Map.of(), Integer.class);
+            if (fuCount == null || fuCount == 0) {
+                Integer fam1 = jdbc.query("SELECT id FROM clinicqueue.family_units WHERE client_uuid = 'bhayandar-fam-01' LIMIT 1",
+                        Map.of(), (rs, rn) -> rs.getInt(1)).stream().findFirst().orElse(null);
+                Integer mem1 = jdbc.query("SELECT id FROM clinicqueue.family_members WHERE client_uuid = 'bhayandar-mem-01-b' LIMIT 1",
+                        Map.of(), (rs, rn) -> rs.getInt(1)).stream().findFirst().orElse(null);
+                if (fam1 != null) {
+                    jdbc.update("""
+                            INSERT INTO clinicqueue.follow_up_tasks
+                            (offline_id, family_unit_id, family_member_id, asha_worker_phone, task_type, title, description,
+                             due_date, status)
+                            VALUES
+                            ('fu-bhayandar-01', :f1, :m1, '+919876543210', 'ANC_HRP_FOLLOWUP',
+                             'HRP ANC Follow-up — Pooja Deshmukh (Navghar Nagar)',
+                             'Severe anaemia (Hb 7.4 g/dL) check & Navghar UHC referral escort.',
+                             CURRENT_DATE + 1, 'Pending')
+                            ON CONFLICT DO NOTHING
+                            """, new MapSqlParameterSource("f1", fam1).addValue("m1", mem1));
+                }
+            }
+
+            log.info("✅ Seeded Sunita Devi Bhayandar East / MBMC buildings, families, members & GPS coordinates");
+        } catch (Exception e) {
+            log.warn("Sunita Bhayandar field data seed notice: {}", e.getMessage());
+        }
+    }
+
+    private void seedBhayandarMembersForFamily(int famId, String famUuid, String headName, String phone) {
+        Integer existing = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM clinicqueue.family_members WHERE family_unit_id = :fid",
+                Map.of("fid", famId), Integer.class);
+        if (existing != null && existing > 0) return;
+
+        switch (famUuid) {
+            case "bhayandar-fam-01" -> {
+                insertAshaMember("bhayandar-mem-01-a", famId, headName, 34, "male", "Head", phone, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-01-b", famId, "Pooja Deshmukh", 28, "female", "Wife", null, true, true, false, null,
+                        "{\"lmpDate\":\"2026-04-15\",\"eddDate\":\"2027-01-20\",\"hb\":7.4,\"bp\":\"138/88\"}");
+                insertAshaMember("bhayandar-mem-01-c", famId, "Aarav Deshmukh", 2, "male", "Son", null, false, false, false, null, null);
+            }
+            case "bhayandar-fam-02" -> {
+                insertAshaMember("bhayandar-mem-02-a", famId, headName, 31, "female", "Head", phone, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-02-b", famId, "Riya Kulkarni", 1, "female", "Daughter", null, false, false, false, null, null);
+            }
+            case "bhayandar-fam-03" -> {
+                insertAshaMember("bhayandar-mem-03-a", famId, headName, 36, "male", "Head", phone, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-03-b", famId, "Kavita Sawant", 29, "female", "Wife", null, true, false, false, null,
+                        "{\"lmpDate\":\"2026-06-10\",\"eddDate\":\"2027-03-17\",\"hb\":11.2,\"bp\":\"118/76\"}");
+                insertAshaMember("bhayandar-mem-03-c", famId, "Vihaan Sawant", 1, "male", "Son", null, false, false, false, null, null);
+            }
+            case "bhayandar-fam-04" -> {
+                insertAshaMember("bhayandar-mem-04-a", famId, headName, 58, "male", "Head", phone, false, false, true, "Hypertension", null);
+                insertAshaMember("bhayandar-mem-04-b", famId, "Sunanda Jadhav", 53, "female", "Wife", null, false, false, true, "Type 2 Diabetes", null);
+            }
+            case "bhayandar-fam-05" -> {
+                insertAshaMember("bhayandar-mem-05-a", famId, headName, 40, "male", "Head", phone, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-05-b", famId, "Meena Shinde", 35, "female", "Wife", null, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-05-c", famId, "Ananya Shinde", 4, "female", "Daughter", null, false, false, false, null, null);
+            }
+            case "bhayandar-fam-07" -> {
+                insertAshaMember("bhayandar-mem-07-a", famId, headName, 33, "male", "Head", phone, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-07-b", famId, "Pallavi More", 26, "female", "Wife", null, true, false, false, null,
+                        "{\"lmpDate\":\"2026-07-20\",\"eddDate\":\"2027-04-26\",\"hb\":10.6,\"bp\":\"114/72\"}");
+            }
+            case "bhayandar-fam-08" -> {
+                insertAshaMember("bhayandar-mem-08-a", famId, headName, 61, "male", "Head", phone, false, false, true, "Hypertension & Diabetes", null);
+                insertAshaMember("bhayandar-mem-08-b", famId, "Laxmi Kadam", 56, "female", "Wife", null, false, false, true, "Hypertension", null);
+            }
+            default -> {
+                insertAshaMember(famUuid + "-m1", famId, headName, 38, "male", "Head", phone, false, false, false, null, null);
+            }
+        }
+    }
+
+    private void insertAshaMember(String uuid, int famId, String name, int age, String gender, String rel, String phone,
+                                  boolean pregnant, boolean hrp, boolean chronic, String chronicType, String pregCareJson) {
+        jdbc.update("""
+                INSERT INTO clinicqueue.family_members
+                (client_uuid, family_unit_id, name, age, gender, relationship, phone, is_pregnant, is_hrp,
+                 has_chronic_condition, chronic_condition_type, pregnancy_care, is_deleted)
+                VALUES (:uuid, :fid, :name, :age, :gender, :rel, :phone, :preg, :hrp, :chr, :ctype,
+                        CASE WHEN :pcare IS NOT NULL THEN CAST(:pcare AS jsonb) ELSE '{}'::jsonb END, FALSE)
+                ON CONFLICT DO NOTHING
+                """,
+                new MapSqlParameterSource("uuid", uuid).addValue("fid", famId).addValue("name", name)
+                        .addValue("age", age).addValue("gender", gender).addValue("rel", rel)
+                        .addValue("phone", phone).addValue("preg", pregnant).addValue("hrp", hrp)
+                        .addValue("chr", chronic).addValue("ctype", chronicType).addValue("pcare", pregCareJson));
     }
 }

@@ -50,7 +50,7 @@ import { useAuth } from '../context/AuthContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { calculatePregnancyMetrics } from '../services/maternalMath';
 import { formatBuildingLabel, formatTileLabel } from '../services/locationHeatmap';
-import { FamilyProximityResult, validateProximityToFamily } from '../services/locationService';
+import { FamilyProximityResult, validateOrCaptureFamilyLocation } from '../services/locationService';
 import { ChildVaccinationRecord, FamilyMember, FamilyUnit, VisitStatus } from '../types/storage';
 import {
   AppBar,
@@ -161,7 +161,9 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setPriorityError(null);
     setSavingVisit(true);
     try {
-      const locCheck = await validateProximityToFamily(currentFamily.location);
+      const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        await updateFamily({ ...currentFamily, location: pt }, ev);
+      });
       setProximity(locCheck);
       if (!locCheck.valid) {
         setPriorityError(locCheck.message);
@@ -186,7 +188,9 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setDeleteMemberError(null);
     setDeletingMember(true);
     try {
-      const locCheck = await validateProximityToFamily(currentFamily.location);
+      const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        await updateFamily({ ...currentFamily, location: pt }, ev);
+      });
       setProximity(locCheck);
       if (!locCheck.valid) {
         setDeleteMemberError(locCheck.message);
@@ -212,7 +216,9 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setDeleteFamilyError(null);
     setDeletingFamily(true);
     try {
-      const locCheck = await validateProximityToFamily(currentFamily.location);
+      const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        await updateFamily({ ...currentFamily, location: pt }, ev);
+      });
       setProximity(locCheck);
       if (!locCheck.valid) {
         setDeleteFamilyError(locCheck.message);
@@ -424,7 +430,9 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setSavingMember(true);
     try {
       // Fresh per-mutation GPS validation at exact submit time (never reuse cached proximity)
-      const locCheck = await validateProximityToFamily(currentFamily.location);
+      const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        await updateFamily({ ...currentFamily, location: pt }, ev);
+      });
       setProximity(locCheck);
       if (!locCheck.valid) {
         setFormError(locCheck.message);
@@ -537,7 +545,9 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setSavingFamily(true);
     try {
       // Fresh per-mutation GPS validation at exact submit time (never reuse cached proximity)
-      const locCheck = await validateProximityToFamily(currentFamily.location);
+      const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        await updateFamily({ ...currentFamily, location: pt }, ev);
+      });
       setProximity(locCheck);
       if (!locCheck.valid) {
         setEditError(locCheck.message);

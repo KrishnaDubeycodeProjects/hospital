@@ -45,6 +45,7 @@ import {
   subscribeVoiceModels,
 } from '../voice/voiceModelManager';
 import { SpeechEngine } from '../voice/speechEngine';
+import { downloadVoicePack } from '../voice/languagePack';
 import { AppBar, Button, Card, Chips, SectionTitle, Segmented, StatusPill, Screen, Tone, color, radius, space, text, touch, useTr } from '../ui';
 import { SpeakButton } from '../components/SpeakButton';
 import { MetricStrip } from '../components/VisualCharts';
@@ -188,6 +189,21 @@ export const VoiceSettingsScreen: React.FC<Props> = ({ onBack }) => {
             </Text>
           </Text>
         </View>
+        {asr.availability === 'requires_offline_pack' ? (
+          <View style={styles.actionRow}>
+            <View style={styles.btnCol}>
+              <Button
+                label={tr(`Download Offline ${asr.lang === 'mr' ? 'Marathi' : 'English'} Speech`, `ऑफलाइन ${asr.lang === 'mr' ? 'मराठी' : 'इंग्रजी'} स्पीच डाउनलोड करा`)}
+                icon={Download}
+                variant="secondary"
+                onPress={async () => {
+                  await downloadVoicePack(asr.locale);
+                  await refreshDeviceSpeechRecognition(asr.lang);
+                }}
+              />
+            </View>
+          </View>
+        ) : null}
       </Card>
     );
   };

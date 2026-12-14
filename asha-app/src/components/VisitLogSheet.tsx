@@ -16,7 +16,7 @@ import { useOfflineData } from '../context/OfflineDataContext';
 import { validateVisitLogInput } from '../services/syncValidation';
 import {
   FamilyProximityResult,
-  validateProximityToFamily,
+  validateOrCaptureFamilyLocation,
 } from '../services/locationService';
 import { LocationGateBanner } from './LocationGateBanner';
 import { Button, Card, Chips, Field, Sheet, StatusPill, color, space, text, useTr } from '../ui';
@@ -94,9 +94,9 @@ export const VisitLogSheet: React.FC<{
       // Always perform a fresh per-mutation GPS validation (never reuse cached mount proximity)
       const locCheck =
         targetFamily != null
-          ? await validateProximityToFamily(targetFamily.location)
+          ? await validateOrCaptureFamilyLocation(targetFamily.location)
           : target.familyUnitId
-          ? await validateProximityToFamily(null)
+          ? await validateOrCaptureFamilyLocation(null)
           : null;
       if (locCheck) setProximity(locCheck);
       if (locCheck && !locCheck.valid) {

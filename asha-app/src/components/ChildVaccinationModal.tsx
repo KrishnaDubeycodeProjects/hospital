@@ -31,7 +31,7 @@ import {
 } from '../services/clinicalPriority';
 import {
   FamilyProximityResult,
-  validateProximityToFamily,
+  validateOrCaptureFamilyLocation,
 } from '../services/locationService';
 import { formatClinicalDate } from '../services/maternalMath';
 import { color, useTr } from '../ui';
@@ -63,7 +63,7 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
 }) => {
   const tr = useTr();
   const { language } = useLanguage();
-  const { childVaccinations, members, families, updateChildVaccine } = useOfflineData();
+  const { childVaccinations, members, families, updateChildVaccine, updateFamily } = useOfflineData();
 
   const liveChild = useMemo(() => {
     if (!childRecord) return null;
@@ -182,7 +182,9 @@ export const ChildVaccinationModal: React.FC<ChildVaccinationModalProps> = ({
     setSaving(true);
     try {
       // Always perform a fresh per-mutation GPS validation (never reuse cached mount proximity)
-      const locCheck = await validateProximityToFamily(family?.location);
+      const locCheck = await validateOrCaptureFamilyLocation(family?.location, async (pt, ev) => {
+        if (family) await updateFamily({ ...family, location: pt }, ev);
+      });
       setProximity(locCheck);
       if (!locCheck.valid) {
         // Preserve draft edits without clearing inputs!

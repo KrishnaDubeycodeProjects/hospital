@@ -317,7 +317,7 @@ public class SyncService {
         return R * c;
     }
 
-    public static final double MAX_FAMILY_EDIT_RADIUS_METERS = 50.0;
+    public static final double MAX_FAMILY_EDIT_RADIUS_METERS = 500.0;
     public static final double MAX_ALLOWED_ACCURACY_METERS = 35.0;
     public static final double MAX_BUILDING_ACCURACY_METERS = 150.0;
     public static final long MAX_LOCATION_EVIDENCE_AGE_HOURS = 48L;

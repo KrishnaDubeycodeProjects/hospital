@@ -446,7 +446,7 @@ class SyncServiceContractTest {
                 "clientUuid", "legacy-member-uuid",
                 "serverId", 88,
                 "locationEvidence", Map.of(
-                        "latitude", 19.2980,
+                        "latitude", 19.3020, // ~756m away (> 500m)
                         "longitude", 72.8544,
                         "accuracy", 10.0,
                         "capturedAt", Instant.now().toString(),

@@ -34,7 +34,7 @@ import {
 import { validateSurveyInput } from '../services/syncValidation';
 import {
   FamilyProximityResult,
-  validateProximityToFamily,
+  validateOrCaptureFamilyLocation,
 } from '../services/locationService';
 import { LocationGateBanner } from '../components/LocationGateBanner';
 import { SpeakButton } from '../components/SpeakButton';
@@ -471,7 +471,7 @@ export const SurveyQuestionScreen: React.FC<SurveyQuestionScreenProps> = ({
       const locCheck = targetFamily
         ? proximity?.valid
           ? proximity
-          : await validateProximityToFamily(targetFamily.location)
+          : await validateOrCaptureFamilyLocation(targetFamily.location)
         : null;
       if (locCheck) setProximity(locCheck);
       if (locCheck && !locCheck.valid) {

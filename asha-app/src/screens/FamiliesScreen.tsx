@@ -51,9 +51,13 @@ import {
 } from '../services/locationHeatmap';
 import {
   acquireCurrentLocation,
+  getCachedLocationPoint,
+  haversineMeters,
   LocationAcquisitionResult,
+  NEARBY_DISCOVERY_RADIUS_METERS,
   openDeviceLocationSettings,
   validateProximityToFamily,
+  warmUpLocationCache,
 } from '../services/locationService';
 import {
   validateBuildingName,
@@ -100,7 +104,7 @@ interface FamiliesScreenProps {
 }
 
 type ViewMode = 'hierarchy' | 'flat';
-type Filter = 'all' | 'due' | 'visited' | 'new';
+type Filter = 'all' | 'nearby' | 'due' | 'visited' | 'new';
 
 const houseNoOf = (f: FamilyUnit) => Number(f.houseNumber) || f.sequentialNumber;
 
@@ -123,6 +127,21 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [isListening, setIsListening] = useState(false);
+  const [nearbyPoint, setNearbyPoint] = useState<GeoPointRecord | null>(() => getCachedLocationPoint());
+
+  useEffect(() => {
+    let cancelled = false;
+    warmUpLocationCache(true)
+      .then((res) => {
+        if (!cancelled && res.ok && res.point) {
+          setNearbyPoint(res.point);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Structured Family Creation Wizard
   const [showAddModal, setShowAddModal] = useState(false);
@@ -218,6 +237,9 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
   const openWizard = () => {
     resetWizard();
     setShowAddModal(true);
+    // Silently pre-capture location in background as soon as wizard opens
+    captureBuildingLocation().catch(() => {});
+    captureFamilyLocation().catch(() => {});
   };
 
   const captureBuildingLocation = async () => {
@@ -466,8 +488,8 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         setFormError(
           locCheck.message ||
             tr(
-              'Fresh high-accuracy (≤ 35m), non-mocked GPS within 50m of the house is required to save.',
-              'जतन करण्यासाठी घराच्या ५० मीटरच्या आत अचूक (≤ ३५ मी) व खरे GPS आवश्यक आहे.'
+              'Could not verify household location. Please retry.',
+              'घराचे ठिकाण पडताळता आले नाही. कृपया पुन्हा प्रयत्न करा.'
             )
         );
         return;
@@ -685,20 +707,46 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     return base;
   }, [searchQuery, families, members, viewMode, selectedArea, selectedCluster, selectedBuildingKey, tr]);
 
-  const filtered = searchResults.filter(({ family }) => {
-    if (filter === 'due') return family.status === '7days' || family.status === '15days' || family.status === '30days';
-    if (filter === 'visited') return family.status === 'visited';
-    if (filter === 'new') return family.status === 'noData';
-    return true;
-  });
+  const nearbyDistanceById = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!nearbyPoint) return map;
+    const bldgMap = new Map(buildings.map((b) => [b.id, b]));
+    for (const f of families) {
+      const refPt =
+        f.location || f.buildingLocation || (f.buildingId ? bldgMap.get(f.buildingId)?.location : undefined);
+      if (!refPt) continue;
+      const dist = haversineMeters(nearbyPoint.latitude, nearbyPoint.longitude, refPt.latitude, refPt.longitude);
+      if (dist <= NEARBY_DISCOVERY_RADIUS_METERS) {
+        map.set(f.id, dist);
+      }
+    }
+    return map;
+  }, [nearbyPoint, buildings, families]);
+
+  const filtered = useMemo(() => {
+    const list = searchResults.filter(({ family }) => {
+      if (filter === 'nearby') return nearbyDistanceById.has(family.id);
+      if (filter === 'due') return family.status === '7days' || family.status === '15days' || family.status === '30days';
+      if (filter === 'visited') return family.status === 'visited';
+      if (filter === 'new') return family.status === 'noData';
+      return true;
+    });
+    if (filter === 'nearby') {
+      return [...list].sort(
+        (a, b) => (nearbyDistanceById.get(a.family.id) ?? 999999) - (nearbyDistanceById.get(b.family.id) ?? 999999)
+      );
+    }
+    return list;
+  }, [searchResults, filter, nearbyDistanceById]);
 
   const counts = useMemo(
     () => ({
+      nearby: nearbyDistanceById.size,
       due: families.filter((f) => f.status === '7days' || f.status === '15days' || f.status === '30days').length,
       visited: families.filter((f) => f.status === 'visited').length,
       fresh: families.filter((f) => f.status === 'noData').length,
     }),
-    [families]
+    [families, nearbyDistanceById]
   );
 
   const membersOf = (familyId: string) => members.filter((m) => m.familyUnitId === familyId);
@@ -988,9 +1036,20 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         {viewMode === 'flat' ? (
           <Chips
             value={filter}
-            onChange={setFilter}
+            onChange={(next) => {
+              const f = next as Filter;
+              setFilter(f);
+              if (f === 'nearby') {
+                acquireCurrentLocation({ requireHighAccuracy: false, promptPermission: true })
+                  .then((res) => {
+                    if (res.ok && res.point) setNearbyPoint(res.point);
+                  })
+                  .catch(() => {});
+              }
+            }}
             options={[
               { key: 'all', label: tr('All', 'सर्व'), count: families.length },
+              { key: 'nearby', label: tr('Nearby', 'जवळपास'), count: counts.nearby, tone: 'accent' },
               { key: 'due', label: tr('Due', 'देय'), count: counts.due, tone: 'amber' },
               { key: 'visited', label: tr('Done', 'पूर्ण'), count: counts.visited, tone: 'green' },
               { key: 'new', label: tr('New', 'नवीन'), count: counts.fresh, tone: 'neutral' },
@@ -1140,13 +1199,13 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                         <View style={styles.gpsHeader}>
                           <MapPin size={18} color={capturedBuildingGps ? '#15803D' : color.accent} />
                           <Text style={[text.label, styles.flex]}>
-                            {tr('Mandatory Building GPS Location', 'इमारतीचे अनिवार्य GPS ठिकाण')}
+                            {tr('Building Location', 'इमारतीचे ठिकाण')}
                           </Text>
                         </View>
                         <Text style={text.caption}>
                           {tr(
-                            'Saved to help find nearby homes within 500 metres.',
-                            'जवळपासची ५०० मीटरमधील घरे शोधण्यासाठी हे ठिकाण उपयोगी पडते.'
+                            'Automatically captured in the background for nearby household grouping.',
+                            'जवळपासची घरे एकत्र दाखवण्यासाठी ठिकाण आपोआप नोंदवले जाते.'
                           )}
                         </Text>
                         {capturedBuildingGps ? (
@@ -1299,13 +1358,13 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
                     <View style={styles.gpsHeader}>
                       <MapPin size={18} color={capturedFamilyGps ? '#15803D' : color.accent} />
                       <Text style={[text.label, styles.flex]}>
-                        {tr('Household Location (Required)', 'कुटुंबाचे स्वतंत्र ठिकाण (आवश्यक)')}
+                        {tr('Household Location', 'कुटुंबाचे ठिकाण')}
                       </Text>
                     </View>
                     <Text style={text.caption}>
                       {tr(
-                        'Saved for this home. Future updates require being within 50m of this home.',
-                        'हे ठिकाण या घरासाठी जतन केले जाईल. पुढील बदल घराच्या ५० मी. आत राहून करता येतील.'
+                        'Saved silently for this home.',
+                        'हे ठिकाण या घरासाठी जतन केले जाईल.'
                       )}
                     </Text>
                     {capturedFamilyGps ? (

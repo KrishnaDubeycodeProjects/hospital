@@ -334,13 +334,13 @@ export function formatSyncFailureReason(code?: string, tr: Tr = defaultTr): stri
       return tr('Please sign in again', 'कृपया पुन्हा साइन इन करा');
     case 'LOCATION_OUT_OF_RANGE':
       return tr(
-        'You are too far from this house (must be within 50 m)',
-        'तुम्ही या घरापासून खूप दूर आहात (५० मीटरच्या आत असावे)'
+        'You are outside the nearby area for this household',
+        'तुम्ही या घराच्या निर्धारित परिसराबाहेर आहात'
       );
     case 'LOCATION_EVIDENCE_MISSING':
       return tr(
-        'Turn on Location near the family house before saving changes',
-        'बदल जतन करण्यासाठी कुटुंबाच्या घराजवळ लोकेशन सुरू ठेवा'
+        'Location verification is needed before saving changes',
+        'बदल जतन करण्यापूर्वी लोकेशन पडताळणी आवश्यक आहे'
       );
     case 'LOCATION_ACCURACY_POOR':
       return tr(

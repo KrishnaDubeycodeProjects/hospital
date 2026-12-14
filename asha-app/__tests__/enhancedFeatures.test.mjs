@@ -161,29 +161,29 @@ test('isDuplicateHouseInScope enforces uniqueness per area/cluster/building scop
   );
 });
 
-test('Haversine distance and 50m family validation work accurately', async () => {
-  assert.equal(FAMILY_EDIT_RADIUS_METERS, 50);
+test('Haversine distance and 500m family validation work accurately', async () => {
+  assert.equal(FAMILY_EDIT_RADIUS_METERS, 500);
   assert.equal(NEARBY_DISCOVERY_RADIUS_METERS, 500);
 
   // Same point => 0m
   assert.equal(Math.round(haversineMeters(19.2952, 72.8544, 19.2952, 72.8544)), 0);
 
-  // ~0.001 deg latitude is ~111m (outside 50m, inside 500m)
+  // ~0.001 deg latitude is ~111m (inside 500m)
   const dist111 = haversineMeters(19.2952, 72.8544, 19.2962, 72.8544);
   assert.ok(dist111 > 100 && dist111 < 120, `Expected ~111m, got ${dist111}`);
 
-  // Within 50m using mocked point (19.2952, 72.8544)
+  // Within 500m (~200m) using mocked point (19.2952, 72.8544) => allowed
   const nearRes = await validateProximityToFamily({
-    latitude: 19.29525,
-    longitude: 72.85445,
+    latitude: 19.297,
+    longitude: 72.8544,
     capturedAt: new Date().toISOString(),
   });
   assert.equal(nearRes.valid, true);
-  assert.ok((nearRes.distanceMeters || 0) < 15);
+  assert.ok((nearRes.distanceMeters || 0) < 250);
 
-  // Outside 50m => blocked
+  // Outside 500m (~756m) => blocked
   const farRes = await validateProximityToFamily({
-    latitude: 19.297,
+    latitude: 19.302,
     longitude: 72.8544,
     capturedAt: new Date().toISOString(),
   });
@@ -615,6 +615,18 @@ function loadRuntimeWithSecureStore(asyncDisk, secureDisk, platformOS = 'android
       }
       if (spec === 'expo-speech') {
         return { VoiceQuality: { Enhanced: 'Enhanced', Default: 'Default' }, getAvailableVoicesAsync: async () => [] };
+      }
+      if (spec === 'expo-speech-recognition') {
+        return {
+          ExpoSpeechRecognitionModule: {
+            isRecognitionAvailable: () => false,
+            supportsOnDeviceRecognition: () => false,
+            getSupportedLocales: async () => ({ locales: [], installedLocales: [] }),
+            getSpeechRecognitionServices: () => [],
+            androidTriggerOfflineModelDownload: async () => ({ status: 'download_canceled' }),
+          },
+          useSpeechRecognitionEvent: () => {},
+        };
       }
       if (spec === 'react') {
         return { createContext: () => ({ Provider: () => null }), useContext: () => ({}), useState: (v) => [v, () => {}], useEffect: () => {}, useCallback: (fn) => fn };
@@ -1053,6 +1065,7 @@ test('Voice ASR separation distinguishes App Phrase Pack from Device Speech Reco
       }
       if (spec === 'expo-speech') return { VoiceQuality: { Enhanced: 'Enhanced' }, getAvailableVoicesAsync: async () => [] };
       if (spec === 'react-native') return { Platform: { OS: 'android', Version: 33 }, Linking: { openSettings: async () => {}, sendIntent: async () => {} } };
+      if (spec === './languagePack') return { downloadVoicePack: async () => 'missing', refreshVoiceCache: () => {} };
       if (spec.startsWith('../api/syncApi')) return { BACKEND_BASE_URL: 'http://localhost:8080' };
       return require(spec);
     },
