@@ -7,8 +7,26 @@
  */
 import { Platform } from 'react-native';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
-import { getVoicePackState, refreshVoicePack } from './languagePack';
+import { getPreferredServicePackage, getVoicePackState, refreshVoicePack } from './languagePack';
 import { promptVoicePack } from './voicePackPrompt';
+
+const OFFLINE_SERVICE_FALLBACKS = [
+  'com.google.android.tts',
+  'com.google.android.as',
+  'com.google.android.googlequicksearchbox',
+] as const;
+
+async function isDeviceOffline(): Promise<boolean> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const NetInfo = require('@react-native-community/netinfo').default;
+    const net = await NetInfo.fetch();
+    if (!net) return false;
+    return net.isConnected === false || net.isInternetReachable === false;
+  } catch {
+    return false;
+  }
+}
 
 export interface DictationHandlers {
   /** Live (interim) transcript while the worker is speaking. */
@@ -28,9 +46,13 @@ interface Session extends DictationHandlers {
   ended: boolean;
   started: boolean;
   usedOnDevice: boolean;
+  isOffline: boolean;
+  servicePackage?: string;
   fallbackStage: 0 | 1 | 2;
   retryingFallback: boolean;
   pendingFallbackLang?: string;
+  pendingFallbackOnDevice?: boolean;
+  pendingFallbackPackage?: string;
 }
 
 let current: Session | null = null;
@@ -171,6 +193,7 @@ export const Dictation = {
       ended: false,
       started: false,
       usedOnDevice: false,
+      isOffline: false,
       fallbackStage: 0,
       retryingFallback: false,
     };
@@ -208,13 +231,23 @@ export const Dictation = {
         }
         if (current !== session) return;
 
+        const offline = Platform.OS !== 'web' ? await isDeviceOffline() : false;
+        if (current !== session) return;
+        session.isOffline = offline;
+
+        const preferredPkg = Platform.OS === 'android' ? getPreferredServicePackage(lang) : undefined;
+        session.servicePackage = preferredPkg;
+
         const useOnDevice = pack === 'ready';
         const base = {
           lang,
           interimResults: true,
-          maxAlternatives: 3,
+          maxAlternatives: 5,
           continuous: false,
-          ...(useOnDevice ? { androidIntentOptions: { EXTRA_PREFER_OFFLINE: true } } : {}),
+          ...(useOnDevice || offline ? { androidIntentOptions: { EXTRA_PREFER_OFFLINE: true } } : {}),
+          ...(Platform.OS === 'android' && (useOnDevice || offline) && preferredPkg
+            ? { androidRecognitionServicePackage: preferredPkg }
+            : {}),
         };
 
         session.started = true;
@@ -225,14 +258,15 @@ export const Dictation = {
             requiresOnDeviceRecognition: useOnDevice,
           });
         } catch {
-          // Fallback to online/standard recognizer if on-device initialization failed
+          // Fallback: preserve offline preference when offline and try standard/TTS recognizer
           session.usedOnDevice = false;
           ExpoSpeechRecognitionModule.start({
             lang,
             interimResults: true,
-            maxAlternatives: 3,
+            maxAlternatives: 5,
             continuous: false,
             requiresOnDeviceRecognition: false,
+            ...(offline ? { androidIntentOptions: { EXTRA_PREFER_OFFLINE: true } } : {}),
           });
         }
       })
@@ -306,14 +340,18 @@ export const Dictation = {
     if (current && current.retryingFallback) {
       current.retryingFallback = false;
       const fallbackLang = current.pendingFallbackLang || (current.lang.toLowerCase().startsWith('mr') ? 'mr-IN' : 'en-US');
-      current.usedOnDevice = false;
+      const fallbackOnDevice = Boolean(current.pendingFallbackOnDevice);
+      const fallbackPkg = current.pendingFallbackPackage;
+      current.usedOnDevice = fallbackOnDevice;
       try {
         ExpoSpeechRecognitionModule.start({
           lang: fallbackLang,
           interimResults: true,
-          maxAlternatives: 3,
+          maxAlternatives: 5,
           continuous: false,
-          requiresOnDeviceRecognition: false,
+          requiresOnDeviceRecognition: fallbackOnDevice,
+          ...(current.isOffline || fallbackOnDevice ? { androidIntentOptions: { EXTRA_PREFER_OFFLINE: true } } : {}),
+          ...(Platform.OS === 'android' && fallbackPkg ? { androidRecognitionServicePackage: fallbackPkg } : {}),
         });
         return;
       } catch {
@@ -329,7 +367,7 @@ export const Dictation = {
     if (code === 'aborted') return;
     if ((code === 'no-speech' || code === 'speech-timeout') && s.latest.trim()) return;
     if (Platform.OS !== 'web' && !s.latest.trim()) {
-      // Stage 1: If on-device recognition failed, retry immediately with standard/online recognizer
+      // Stage 1: If on-device recognition failed (or failed with specific package), retry with Google offline/standard recognizer
       if (
         s.usedOnDevice &&
         s.fallbackStage === 0 &&
@@ -337,10 +375,17 @@ export const Dictation = {
       ) {
         s.fallbackStage = 1;
         s.pendingFallbackLang = s.lang;
+        // When offline with Marathi, prefer trying Google Speech Services (TTS/Search offline pack) with EXTRA_PREFER_OFFLINE
+        const altPkg =
+          s.servicePackage === 'com.google.android.as'
+            ? OFFLINE_SERVICE_FALLBACKS[0]
+            : undefined;
+        s.pendingFallbackPackage = altPkg;
+        s.pendingFallbackOnDevice = false;
         s.retryingFallback = true;
         return;
       }
-      // Stage 2: If mr-IN reported language-not-supported on OEM recognizer, try short locale 'mr'
+      // Stage 2: If mr-IN reported language-not-supported on OEM recognizer, try short locale 'mr' (or en-US)
       if (
         code === 'language-not-supported' &&
         s.fallbackStage < 2 &&
@@ -348,6 +393,8 @@ export const Dictation = {
       ) {
         s.fallbackStage = 2;
         s.pendingFallbackLang = 'mr';
+        s.pendingFallbackPackage = s.isOffline ? OFFLINE_SERVICE_FALLBACKS[0] : undefined;
+        s.pendingFallbackOnDevice = false;
         s.retryingFallback = true;
         return;
       }
@@ -359,6 +406,8 @@ export const Dictation = {
       ) {
         s.fallbackStage = 2;
         s.pendingFallbackLang = 'en-US';
+        s.pendingFallbackPackage = undefined;
+        s.pendingFallbackOnDevice = false;
         s.retryingFallback = true;
         return;
       }
@@ -371,7 +420,11 @@ export const Dictation = {
 /** Mount once near the root: forwards native recognizer events to the active dictation session. */
 export function DictationEventBridge(): null {
   useSpeechRecognitionEvent('result', (event) => {
-    Dictation._result(event.results?.[0]?.transcript || '', !!event.isFinal);
+    const primary = event.results?.[0]?.transcript;
+    const alt = !primary && Array.isArray(event.results)
+      ? event.results.map((r) => r?.transcript).find((t) => typeof t === 'string' && t.trim().length > 0)
+      : undefined;
+    Dictation._result(primary || alt || '', !!event.isFinal);
   });
   useSpeechRecognitionEvent('end', () => Dictation._end());
   useSpeechRecognitionEvent('error', (event) => Dictation._error(String(event.error || 'error')));

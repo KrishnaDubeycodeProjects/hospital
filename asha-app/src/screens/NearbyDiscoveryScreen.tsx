@@ -54,6 +54,7 @@ interface NearbyDiscoveryScreenProps {
 
 interface NearbyFamilyItem {
   familyId: string;
+  buildingKey: string;
   houseNo: number;
   headName: string;
   areaName: string;
@@ -65,6 +66,20 @@ interface NearbyFamilyItem {
   dueDateIso: string | null;
   reasonEn: string;
   reasonMr: string;
+}
+
+interface NearbyBuildingGroup {
+  key: string;
+  buildingLabel: string;
+  areaName: string;
+  clusterName: string;
+  minDistanceMeters: number;
+  highestPriorityLevel: HealthcarePriorityLevel;
+  highestPriorityRank: number;
+  familyCount: number;
+  urgentCount: number;
+  dueCount: number;
+  families: NearbyFamilyItem[];
 }
 
 const PRIORITY_RANK: Record<string, number> = {
@@ -93,6 +108,7 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
   const [drillArea, setDrillArea] = useState<string | null>(null);
   const [drillCluster, setDrillCluster] = useState<string | null>(null);
   const [drillBuilding, setDrillBuilding] = useState<string | null>(null);
+  const [selectedBuildingKey, setSelectedBuildingKey] = useState<string | null>(null);
 
   const refreshLocation = useCallback(async () => {
     if (!getCachedLocationPoint()) {
@@ -156,20 +172,31 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
     const items: NearbyFamilyItem[] = [];
 
     for (const f of families) {
-      const refPt = f.location || f.buildingLocation || (f.buildingId ? bldgMap.get(f.buildingId)?.location : undefined);
+      const linkedBldg = f.buildingId ? bldgMap.get(f.buildingId) : undefined;
+      const refPt = f.location || f.buildingLocation || linkedBldg?.location;
       if (!refPt) continue;
       const dist = haversineMeters(pt.latitude, pt.longitude, refPt.latitude, refPt.longitude);
       if (dist > NEARBY_DISCOVERY_RADIUS_METERS) continue;
 
       const prio = prioritiesByFamily.get(f.id);
       const priorityLevel: HealthcarePriorityLevel = prio?.priorityLevel || 'Routine';
+      const areaName = f.areaName || linkedBldg?.areaName || f.villageName || tr('Area', 'परिसर');
+      const clusterName =
+        f.clusterName || linkedBldg?.clusterName || f.buildingName || linkedBldg?.buildingName || tr('Cluster', 'वस्ती/रस्ता');
+      const buildingLabel =
+        formatBuildingLabel(linkedBldg ? { buildingName: linkedBldg.buildingName, wing: linkedBldg.wing } : f) ||
+        `${tr('House', 'घर')} ${f.houseNumber}`;
+      const buildingKey = linkedBldg?.id
+        ? `b:${linkedBldg.id}`
+        : `k:${areaName.toLowerCase()}::${buildingLabel.toLowerCase()}`;
       items.push({
         familyId: f.id,
+        buildingKey,
         houseNo: Number(f.houseNumber) || f.sequentialNumber,
         headName: f.headName,
-        areaName: f.areaName || f.villageName || tr('Area', 'परिसर'),
-        clusterName: f.clusterName || f.buildingName || tr('Cluster', 'वस्ती/रस्ता'),
-        buildingLabel: formatBuildingLabel(f) || `${tr('House', 'घर')} ${f.houseNumber}`,
+        areaName,
+        clusterName,
+        buildingLabel,
         distanceMeters: dist,
         priorityLevel,
         priorityRank: PRIORITY_RANK[priorityLevel],
@@ -201,6 +228,100 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
     });
   }, [gpsState, buildings, families, prioritiesByFamily, searchQuery, drillArea, drillCluster, drillBuilding, tr]);
 
+  const nearbyBuildings = useMemo<NearbyBuildingGroup[]>(() => {
+    const pt = gpsState?.ok ? gpsState.point : null;
+    if (!pt) return [];
+
+    const groupMap = new Map<string, NearbyBuildingGroup>();
+
+    // Seed registered buildings within radius (so newly created buildings show first even with 0 families)
+    for (const b of buildings) {
+      if (!b.location) continue;
+      const dist = haversineMeters(pt.latitude, pt.longitude, b.location.latitude, b.location.longitude);
+      if (dist > NEARBY_DISCOVERY_RADIUS_METERS) continue;
+      const buildingLabel = formatBuildingLabel({ buildingName: b.buildingName, wing: b.wing }) || b.buildingName;
+      const areaName = b.areaName || tr('Area', 'परिसर');
+      const clusterName = b.clusterName || b.buildingName || tr('Cluster', 'वस्ती/रस्ता');
+      const key = `b:${b.id}`;
+      groupMap.set(key, {
+        key,
+        buildingLabel,
+        areaName,
+        clusterName,
+        minDistanceMeters: dist,
+        highestPriorityLevel: 'Routine',
+        highestPriorityRank: PRIORITY_RANK.Routine,
+        familyCount: 0,
+        urgentCount: 0,
+        dueCount: 0,
+        families: [],
+      });
+    }
+
+    for (const fam of nearbyFamilies) {
+      let grp = groupMap.get(fam.buildingKey);
+      if (!grp) {
+        grp = {
+          key: fam.buildingKey,
+          buildingLabel: fam.buildingLabel,
+          areaName: fam.areaName,
+          clusterName: fam.clusterName,
+          minDistanceMeters: fam.distanceMeters,
+          highestPriorityLevel: fam.priorityLevel,
+          highestPriorityRank: fam.priorityRank,
+          familyCount: 0,
+          urgentCount: 0,
+          dueCount: 0,
+          families: [],
+        };
+        groupMap.set(fam.buildingKey, grp);
+      }
+      grp.families.push(fam);
+      grp.familyCount = grp.families.length;
+      if (fam.distanceMeters < grp.minDistanceMeters) grp.minDistanceMeters = fam.distanceMeters;
+      if (fam.priorityRank < grp.highestPriorityRank) {
+        grp.highestPriorityRank = fam.priorityRank;
+        grp.highestPriorityLevel = fam.priorityLevel;
+      }
+      if (fam.priorityLevel === 'Urgent') grp.urgentCount += 1;
+      else if (fam.priorityLevel === 'Due') grp.dueCount += 1;
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    return Array.from(groupMap.values())
+      .filter((g) => {
+        if (drillArea && g.areaName !== drillArea) return false;
+        if (drillCluster && g.clusterName !== drillCluster) return false;
+        if (drillBuilding && g.buildingLabel !== drillBuilding) return false;
+        if (!q) return true;
+        return (
+          g.buildingLabel.toLowerCase().includes(q) ||
+          g.areaName.toLowerCase().includes(q) ||
+          g.clusterName.toLowerCase().includes(q) ||
+          g.families.length > 0
+        );
+      })
+      .sort((a, b) => {
+        if (a.highestPriorityRank !== b.highestPriorityRank) {
+          return a.highestPriorityRank - b.highestPriorityRank;
+        }
+        if (Math.abs(a.minDistanceMeters - b.minDistanceMeters) > 5) {
+          return a.minDistanceMeters - b.minDistanceMeters;
+        }
+        return a.buildingLabel.localeCompare(b.buildingLabel);
+      });
+  }, [gpsState, buildings, nearbyFamilies, searchQuery, drillArea, drillCluster, drillBuilding, tr]);
+
+  const selectedBuilding = useMemo(
+    () => (selectedBuildingKey ? nearbyBuildings.find((b) => b.key === selectedBuildingKey) || null : null),
+    [nearbyBuildings, selectedBuildingKey]
+  );
+
+  const visibleFamilies = useMemo(() => {
+    if (!selectedBuildingKey) return nearbyFamilies;
+    return selectedBuilding ? selectedBuilding.families : [];
+  }, [selectedBuildingKey, selectedBuilding, nearbyFamilies]);
+
   const uniqueAreas = useMemo(
     () => Array.from(new Set(nearbyFamilies.map((f) => f.areaName))),
     [nearbyFamilies]
@@ -226,14 +347,20 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
   return (
     <View style={styles.container}>
       <AppBar
-        title={tr('Nearby Families', 'जवळपासची कुटुंबे')}
+        title={
+          selectedBuilding
+            ? selectedBuilding.buildingLabel
+            : tr('Nearby Buildings', 'जवळपासच्या इमारती')
+        }
         subtitle={
           gpsState?.ok && gpsState.point
-            ? `${nearbyFamilies.length} ${tr('nearby households', 'जवळपासची कुटुंबे')}`
+            ? selectedBuilding
+              ? `${selectedBuilding.families.length} ${tr('families inside', 'इमारतीतील कुटुंबे')}`
+              : `${nearbyBuildings.length} ${tr('nearby buildings', 'जवळपासच्या इमारती')}`
             : undefined
         }
-        onBack={onBack}
-        backLabel={tr('Back', 'मागे')}
+        onBack={selectedBuildingKey ? () => setSelectedBuildingKey(null) : onBack}
+        backLabel={selectedBuildingKey ? tr('Buildings', 'इमारती') : tr('Back', 'मागे')}
         right={<IconButton icon={RefreshCw} label={tr('Refresh', 'रीफ्रेश')} onPress={refreshLocation} />}
       />
 
@@ -333,11 +460,79 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
             ) : null}
           </View>
         </View>
+      ) : !selectedBuildingKey ? (
+        <FlatList
+          data={nearbyBuildings}
+          keyExtractor={(item) => item.key}
+          contentContainerStyle={styles.listPad}
+          renderItem={({ item }) => {
+            const b = badgeStyle(item.highestPriorityLevel);
+            const spoken =
+              language === 'mr'
+                ? `${item.buildingLabel}, ${item.areaName}, अंतर ${Math.round(item.minDistanceMeters)} मीटर, ${item.familyCount} कुटुंबे`
+                : `${item.buildingLabel}, ${item.areaName}, distance ${Math.round(item.minDistanceMeters)} metres, ${item.familyCount} families`;
+
+            return (
+              <Pressable
+                onPress={() => setSelectedBuildingKey(item.key)}
+                style={styles.card}
+              >
+                <View style={styles.cardTop}>
+                  <View style={[styles.prioPill, { backgroundColor: b.bg }]}>
+                    <Text style={[styles.prioText, { color: b.text }]}>{b.label}</Text>
+                  </View>
+                  <Text style={styles.distText}>{Math.round(item.minDistanceMeters)} m</Text>
+                  <SpeakButton id={`nearby-bldg-${item.key}`} text={spoken} size="sm" />
+                  <ChevronRight size={18} color={color.muted} />
+                </View>
+
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                  <Building2 size={16} color={color.accent} />
+                  <Text style={[styles.cardHead, { marginTop: 0, flex: 1 }]} numberOfLines={1}>
+                    {item.buildingLabel}
+                  </Text>
+                </View>
+                <Text style={styles.cardLoc}>
+                  {item.clusterName} · {item.areaName}
+                </Text>
+                <Text style={styles.cardReason}>
+                  {item.familyCount} {tr('families', 'कुटुंबे')}
+                  {item.urgentCount > 0 ? ` · ${item.urgentCount} ${tr('urgent', 'तातडीची')}` : ''}
+                  {item.dueCount > 0 ? ` · ${item.dueCount} ${tr('due', 'देय')}` : ''}
+                </Text>
+              </Pressable>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={styles.center}>
+              <Compass size={34} color={color.muted} />
+              <Text style={styles.loadingText}>
+                {tr(
+                  'No mapped buildings found nearby.',
+                  'जवळपास कोणत्याही नोंदवलेल्या इमारती सापडल्या नाहीत.'
+                )}
+              </Text>
+            </View>
+          }
+        />
       ) : (
         <FlatList
-          data={nearbyFamilies}
+          data={visibleFamilies}
           keyExtractor={(item) => item.familyId}
           contentContainerStyle={styles.listPad}
+          ListHeaderComponent={
+            selectedBuilding ? (
+              <TouchableOpacity
+                onPress={() => setSelectedBuildingKey(null)}
+                style={[styles.crumbBar, { marginBottom: 4 }]}
+              >
+                <ArrowLeft size={15} color={color.accent} />
+                <Text style={styles.crumbText}>
+                  {tr('All Nearby Buildings', 'सर्व जवळपासच्या इमारती')} › {selectedBuilding.buildingLabel}
+                </Text>
+              </TouchableOpacity>
+            ) : null
+          }
           renderItem={({ item }) => {
             const b = badgeStyle(item.priorityLevel);
             const spoken =
@@ -360,7 +555,7 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
 
                 <Text style={styles.cardHead}>{item.headName}</Text>
                 <Text style={styles.cardLoc}>
-                  {item.buildingLabel} · {item.clusterName} · {item.areaName}
+                  {tr('House', 'घर')} {item.houseNo} · {item.buildingLabel} · {item.areaName}
                 </Text>
                 <Text style={styles.cardReason}>{tr(item.reasonEn, item.reasonMr)}</Text>
                 {item.dueDateIso ? (
@@ -376,8 +571,8 @@ export const NearbyDiscoveryScreen: React.FC<NearbyDiscoveryScreenProps> = ({
               <Compass size={34} color={color.muted} />
               <Text style={styles.loadingText}>
                 {tr(
-                  'No mapped families found nearby.',
-                  'जवळपास कोणतीही नोंदवलेली कुटुंबे सापडली नाहीत.'
+                  'No families registered inside this building yet.',
+                  'या इमारतीमध्ये अद्याप कोणतीही कुटुंबे नोंदवलेली नाहीत.'
                 )}
               </Text>
             </View>

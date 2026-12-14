@@ -62,7 +62,18 @@ const POLL_LIMIT_MS = 20 * 60 * 1000;
  * "Android System Intelligence", many others only "Speech Services by Google".
  * `undefined` = the platform's default on-device recognizer.
  */
-const SERVICE_CANDIDATES: (string | undefined)[] = [undefined, 'com.google.android.as', 'com.google.android.tts'];
+const SERVICE_CANDIDATES: (string | undefined)[] = [
+  undefined,
+  'com.google.android.as',
+  'com.google.android.tts',
+  'com.google.android.googlequicksearchbox',
+];
+
+const preferredServicePackages = new Map<string, string>(); // localeKey -> concrete pkg name
+
+export function getPreferredServicePackage(locale: string): string | undefined {
+  return preferredServicePackages.get(norm(locale));
+}
 
 function setState(key: string, next: VoicePackState) {
   if (states.get(key) === next) return;
@@ -88,6 +99,10 @@ export function subscribeVoicePacks(fn: () => void): () => void {
 }
 
 async function queryLocales(): Promise<{ installed: string[]; supported: string[] } | null> {
+  const installedSet = new Set<string>();
+  const supportedSet = new Set<string>();
+  let anySucceeded = false;
+
   for (const pkg of SERVICE_CANDIDATES) {
     try {
       const res = await ExpoSpeechRecognitionModule.getSupportedLocales(
@@ -95,12 +110,34 @@ async function queryLocales(): Promise<{ installed: string[]; supported: string[
       );
       const installed = (res.installedLocales || []).map(norm);
       const supported = (res.locales || []).map(norm);
-      if (installed.length > 0 || supported.length > 0) return { installed, supported };
+      if (installed.length > 0 || supported.length > 0) {
+        anySucceeded = true;
+      }
+      for (const l of installed) {
+        installedSet.add(l);
+        if (pkg) {
+          if (!preferredServicePackages.has(l)) preferredServicePackages.set(l, pkg);
+          if (isMarathiCode(l) && !preferredServicePackages.has('mr-in')) {
+            preferredServicePackages.set('mr-in', pkg);
+          }
+          if (baseOf(l) === 'en' && !preferredServicePackages.has('en-in')) {
+            preferredServicePackages.set('en-in', pkg);
+          }
+        }
+      }
+      for (const l of supported) {
+        supportedSet.add(l);
+      }
     } catch {
       // package not on this phone / service error → try the next one
     }
   }
-  return null;
+
+  if (!anySucceeded) return null;
+  return {
+    installed: Array.from(installedSet),
+    supported: Array.from(supportedSet),
+  };
 }
 
 const listHas = (list: string[], key: string) => {

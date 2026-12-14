@@ -121,6 +121,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [selectedNearbyBuildingKey, setSelectedNearbyBuildingKey] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [nearbyPoint, setNearbyPoint] = useState<GeoPointRecord | null>(() => getCachedLocationPoint());
 
@@ -707,9 +708,70 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
     return map;
   }, [nearbyPoint, buildings, families]);
 
+  const nearbyBuildingsList = useMemo(() => {
+    if (!nearbyPoint) return [];
+    const map = new Map<
+      string,
+      { key: string; label: string; areaName: string; clusterName: string; familyCount: number; dueCount: number; minDistance: number }
+    >();
+    const bldgById = new Map(buildings.map((b) => [b.id, b]));
+
+    for (const b of buildings) {
+      if (!b.location) continue;
+      const dist = haversineMeters(nearbyPoint.latitude, nearbyPoint.longitude, b.location.latitude, b.location.longitude);
+      if (dist > NEARBY_DISCOVERY_RADIUS_METERS) continue;
+      const key = `b:${b.id}`;
+      const label = formatBuildingLabel({ buildingName: b.buildingName, wing: b.wing }) || b.buildingName;
+      map.set(key, {
+        key,
+        label,
+        areaName: b.areaName || tr('Area', 'परिसर'),
+        clusterName: b.clusterName || b.buildingName,
+        familyCount: 0,
+        dueCount: 0,
+        minDistance: dist,
+      });
+    }
+
+    for (const { family } of searchResults) {
+      const dist = nearbyDistanceById.get(family.id);
+      if (dist == null) continue;
+      const linked = family.buildingId ? bldgById.get(family.buildingId) : undefined;
+      const label =
+        formatBuildingLabel(linked ? { buildingName: linked.buildingName, wing: linked.wing } : family) ||
+        `${tr('House', 'घर')} ${family.houseNumber}`;
+      const areaName = family.areaName || linked?.areaName || family.villageName || tr('Area', 'परिसर');
+      const clusterName = family.clusterName || linked?.clusterName || family.buildingName || label;
+      const key = linked ? `b:${linked.id}` : `k:${areaName.toLowerCase()}::${label.toLowerCase()}`;
+      if (!map.has(key)) {
+        map.set(key, { key, label, areaName, clusterName, familyCount: 0, dueCount: 0, minDistance: dist });
+      }
+      const grp = map.get(key)!;
+      grp.familyCount += 1;
+      if (family.status === '7days' || family.status === '15days' || family.status === '30days') grp.dueCount += 1;
+      if (dist < grp.minDistance) grp.minDistance = dist;
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    return Array.from(map.values())
+      .filter((b) => !q || b.label.toLowerCase().includes(q) || b.areaName.toLowerCase().includes(q) || b.familyCount > 0)
+      .sort((a, b) => a.minDistance - b.minDistance);
+  }, [nearbyPoint, buildings, searchResults, nearbyDistanceById, searchQuery, tr]);
+
+  const familyNearbyBuildingKey = (f: FamilyUnit) => {
+    if (f.buildingId && buildings.some((b) => b.id === f.buildingId)) return `b:${f.buildingId}`;
+    const label = formatBuildingLabel(f) || `${tr('House', 'घर')} ${f.houseNumber}`;
+    const areaName = f.areaName || f.villageName || tr('Area', 'परिसर');
+    return `k:${areaName.toLowerCase()}::${label.toLowerCase()}`;
+  };
+
   const filtered = useMemo(() => {
     const list = searchResults.filter(({ family }) => {
-      if (filter === 'nearby') return nearbyDistanceById.has(family.id);
+      if (filter === 'nearby') {
+        if (!nearbyDistanceById.has(family.id)) return false;
+        if (selectedNearbyBuildingKey && familyNearbyBuildingKey(family) !== selectedNearbyBuildingKey) return false;
+        return true;
+      }
       if (filter === 'due') return family.status === '7days' || family.status === '15days' || family.status === '30days';
       if (filter === 'visited') return family.status === 'visited';
       if (filter === 'new') return family.status === 'noData';
@@ -721,16 +783,16 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
       );
     }
     return list;
-  }, [searchResults, filter, nearbyDistanceById]);
+  }, [searchResults, filter, nearbyDistanceById, selectedNearbyBuildingKey, buildings]);
 
   const counts = useMemo(
     () => ({
-      nearby: nearbyDistanceById.size,
+      nearby: nearbyBuildingsList.length,
       due: families.filter((f) => f.status === '7days' || f.status === '15days' || f.status === '30days').length,
       visited: families.filter((f) => f.status === 'visited').length,
       fresh: families.filter((f) => f.status === 'noData').length,
     }),
-    [families, nearbyDistanceById]
+    [families, nearbyBuildingsList]
   );
 
   const membersOf = (familyId: string) => members.filter((m) => m.familyUnitId === familyId);
@@ -1023,6 +1085,7 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
             onChange={(next) => {
               const f = next as Filter;
               setFilter(f);
+              setSelectedNearbyBuildingKey(null);
               if (f === 'nearby') {
                 acquireCurrentLocation({ requireHighAccuracy: false, promptPermission: true })
                   .then((res) => {
@@ -1048,10 +1111,46 @@ export const FamiliesScreen: React.FC<FamiliesScreenProps> = ({
         </View>
       ) : viewMode === 'hierarchy' ? (
         renderHierarchyContent()
+      ) : filter === 'nearby' && !selectedNearbyBuildingKey ? (
+        <FlatList
+          data={nearbyBuildingsList}
+          keyExtractor={(item) => item.key}
+          contentContainerStyle={styles.listPad}
+          keyboardShouldPersistTaps="handled"
+          renderItem={({ item }) => (
+            <Pressable
+              onPress={() => setSelectedNearbyBuildingKey(item.key)}
+              style={({ pressed }) => [styles.hierCard, pressed && styles.pressed]}
+            >
+              <Building2 size={20} color={color.accent} />
+              <View style={styles.flex}>
+                <Text style={text.heading}>{item.label}</Text>
+                <Text style={text.caption}>
+                  {item.areaName} · {item.familyCount} {tr('families', 'कुटुंबे')} · {Math.round(item.minDistance)} m
+                </Text>
+              </View>
+              {item.dueCount > 0 ? <StatusPill tone="amber" label={`${item.dueCount} ${tr('Due', 'देय')}`} /> : null}
+              <ChevronRight size={20} color={color.faint} />
+            </Pressable>
+          )}
+        />
       ) : (
         <FlatList
           data={filtered}
           keyExtractor={(item) => item.family.id}
+          ListHeaderComponent={
+            filter === 'nearby' && selectedNearbyBuildingKey ? (
+              <TouchableOpacity
+                onPress={() => setSelectedNearbyBuildingKey(null)}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingBottom: 8 }}
+              >
+                <ArrowLeft size={16} color={color.accent} />
+                <Text style={{ fontSize: 13, fontWeight: '700', color: color.accent }}>
+                  {tr('All Nearby Buildings', 'सर्व जवळपासच्या इमारती')}
+                </Text>
+              </TouchableOpacity>
+            ) : null
+          }
           renderItem={renderFamily}
           contentContainerStyle={styles.listPad}
           keyboardShouldPersistTaps="handled"

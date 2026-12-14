@@ -299,15 +299,17 @@ class OfflineStorageServiceImpl {
 
     const fam = families.find((f) => f.id === familyUnitId);
     if (fam && fam.serverId == null) {
-      const hasPendingFam = outbox.some(
+      const hasFamInOutbox = outbox.some(
         (o) =>
-          o.status === 'PENDING' &&
+          (o.status === 'PENDING' || o.status === 'FAILED' || o.status === 'SYNCED') &&
           (o.action === 'CREATE_FAMILY' || o.action === 'UPDATE_FAMILY' || o.action === 'DELETE_FAMILY') &&
           (o.payload?.id === fam.id || o.payload?.clientUuid === fam.id)
       );
-      if (!hasPendingFam) {
+      if (!hasFamInOutbox) {
+        // Pre-seeded legacy families without serverId yet can queue CREATE_FAMILY; only carry coordinates when signed with evidenceNonce
+        const { location: _unverifiedLoc, ...famWithoutLoc } = fam;
         await this.addToOutbox('CREATE_FAMILY', {
-          ...fam,
+          ...famWithoutLoc,
           nextVisitDate: toIsoDate(fam.nextVisitDate) || undefined,
         });
       }
@@ -316,13 +318,13 @@ class OfflineStorageServiceImpl {
     if (familyMemberId && !isSyntheticMemberId(familyMemberId)) {
       const mem = members.find((m) => m.id === familyMemberId);
       if (mem && mem.serverId == null) {
-        const hasPendingMem = outbox.some(
+        const hasMemInOutbox = outbox.some(
           (o) =>
-            o.status === 'PENDING' &&
+            (o.status === 'PENDING' || o.status === 'FAILED' || o.status === 'SYNCED') &&
             (o.action === 'ADD_MEMBER' || o.action === 'DELETE_MEMBER') &&
             (o.payload?.id === mem.id || o.payload?.clientUuid === mem.id)
         );
-        if (!hasPendingMem) {
+        if (!hasMemInOutbox && fam && (!fam.location || fam.serverId == null)) {
           await this.addToOutbox('ADD_MEMBER', mem);
         }
       }
@@ -1545,13 +1547,11 @@ class OfflineStorageServiceImpl {
     if (targetRecord.familyUnitId) {
       await this.ensureFamilyAndMemberQueued(targetRecord.familyUnitId, childMemberId);
     }
-    if (childIdx >= 0 && childContext?.doseRecord) {
-      await this.addToOutbox(
-        'ADD_MEMBER',
-        childContext.locationEvidence
-          ? { ...members[childIdx], locationEvidence: childContext.locationEvidence }
-          : members[childIdx]
-      );
+    if (childIdx >= 0 && childContext?.doseRecord && childContext.locationEvidence) {
+      await this.addToOutbox('ADD_MEMBER', {
+        ...members[childIdx],
+        locationEvidence: childContext.locationEvidence,
+      });
     }
     await this.addToOutbox('UPDATE_CHILD_VACCINE', {
       childMemberId,

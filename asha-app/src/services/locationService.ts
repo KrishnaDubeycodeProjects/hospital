@@ -471,13 +471,13 @@ export async function acquireCurrentLocation(options?: {
     if (nativeGps) {
       if (typeof nativeGps.getLastKnownPosition === 'function') {
         try {
-          const lastKnown = await nativeGps.getLastKnownPosition(requireAcc ? 20000 : 180000);
+          const lastKnown = await nativeGps.getLastKnownPosition(requireAcc ? 120000 : 300000);
           if (lastKnown && hasValidCoordinates(lastKnown.coords) && !lastKnown.mocked) {
             const lkAcc = lastKnown.coords?.accuracy;
             const freshTs =
               typeof lastKnown.timestamp === 'number' &&
               Number.isFinite(lastKnown.timestamp) &&
-              Date.now() - lastKnown.timestamp <= 20000;
+              Date.now() - lastKnown.timestamp <= (requireAcc ? 120000 : 300000);
             if (!requireAcc || (freshTs && isAccuracyAcceptable(lkAcc))) {
               pos = lastKnown;
             }
@@ -565,8 +565,8 @@ export async function acquireCurrentLocation(options?: {
         gpsEnabled: true,
         errorCode: 'unavailable',
         message: msg(
-          'Could not obtain GPS coordinates. Ensure clear sky view and retry.',
-          'वैध GPS स्थान मिळू शकले नाही. कृपया पुन्हा प्रयत्न करा.'
+          'Location fix timed out indoors. Move briefly near a window or retry.',
+          'घरामध्ये लोकेशन मिळण्यास विलंब झाला. खिडकीजवळ जाऊन किंवा पुन्हा प्रयत्न करा.'
         ),
       };
     }
@@ -589,8 +589,8 @@ export async function acquireCurrentLocation(options?: {
         gpsEnabled: true,
         errorCode: 'unavailable',
         message: msg(
-          'Could not obtain valid GPS coordinates. Ensure clear sky view and retry.',
-          'वैध GPS स्थान मिळू शकले नाही. कृपया पुन्हा प्रयत्न करा.'
+          'Location fix timed out indoors. Move briefly near a window or retry.',
+          'वैध लोकेशन मिळाले नाही. कृपया खिडकीजवळ जाऊन पुन्हा प्रयत्न करा.'
         ),
       };
     }
@@ -638,8 +638,8 @@ export async function acquireCurrentLocation(options?: {
       gpsEnabled: true,
       errorCode: 'unavailable',
       message: msg(
-        'Could not obtain GPS coordinates. Ensure clear sky view and retry.',
-        'GPS स्थान मिळू शकले नाही. कृपया पुन्हा प्रयत्न करा.'
+        'Location fix timed out indoors. Move briefly near a window or retry.',
+        'लोकेशन मिळू शकले नाही. कृपया पुन्हा प्रयत्न करा.'
       ),
     };
   }
@@ -882,6 +882,18 @@ export async function validateProximityToFamily(
       'Location verified.',
       'लोकेशन पडताळले.'
     ),
+  };
+}
+
+export function withFreshEvidenceNonce(
+  evidence: VerifiedLocationEvidence,
+  captureType?: VerifiedLocationEvidence['captureType']
+): VerifiedLocationEvidence {
+  return {
+    ...evidence,
+    ...(captureType ? { captureType } : {}),
+    evidenceNonce: generateEvidenceNonce(),
+    operationTimestamp: new Date().toISOString(),
   };
 }
 

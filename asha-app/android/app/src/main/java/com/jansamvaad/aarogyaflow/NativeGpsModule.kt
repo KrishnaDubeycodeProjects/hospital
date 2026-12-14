@@ -82,12 +82,8 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
         add(LocationManager.FUSED_PROVIDER)
       }
       add(LocationManager.GPS_PROVIDER)
-      if (!highAccuracy || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        add(LocationManager.NETWORK_PROVIDER)
-      }
-      if (!highAccuracy) {
-        add(LocationManager.PASSIVE_PROVIDER)
-      }
+      add(LocationManager.NETWORK_PROVIDER)
+      add(LocationManager.PASSIVE_PROVIDER)
     }
     var best: Location? = null
     val now = System.currentTimeMillis()
@@ -194,15 +190,17 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
       if (highAccuracy) {
         if (fusedEnabled) providersToUse.add(LocationManager.FUSED_PROVIDER)
         if (gpsEnabled) providersToUse.add(LocationManager.GPS_PROVIDER)
-        if (netEnabled && !fusedEnabled) providersToUse.add(LocationManager.NETWORK_PROVIDER)
+        if (netEnabled) providersToUse.add(LocationManager.NETWORK_PROVIDER)
+        providersToUse.add(LocationManager.PASSIVE_PROVIDER)
       } else {
         if (fusedEnabled) providersToUse.add(LocationManager.FUSED_PROVIDER)
         if (netEnabled) providersToUse.add(LocationManager.NETWORK_PROVIDER)
         if (gpsEnabled) providersToUse.add(LocationManager.GPS_PROVIDER)
+        providersToUse.add(LocationManager.PASSIVE_PROVIDER)
       }
 
       val targetAccMeters = if (highAccuracy) 35.0f else 100.0f
-      val recentKnown = bestLastKnown(lm, if (highAccuracy) 20_000L else 180_000L, highAccuracy)
+      val recentKnown = bestLastKnown(lm, if (highAccuracy) 120_000L else 300_000L, highAccuracy)
       if (recentKnown != null && !isMockLocation(recentKnown)) {
         val recentAcc = if (recentKnown.hasAccuracy() && recentKnown.accuracy > 0f) recentKnown.accuracy else Float.MAX_VALUE
         if (recentAcc <= targetAccMeters) {
@@ -317,12 +315,11 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
             safeResolve(best)
             return@Runnable
           }
-          if (!highAccuracy) {
-            val fallback = bestLastKnown(lm, 600_000L)
-            if (fallback != null) {
-              safeResolve(fallback)
-              return@Runnable
-            }
+          // Even indoors without a fresh satellite lock, accept a recent non-mocked fused/Wi-Fi/GPS fix
+          val fallback = bestLastKnown(lm, 600_000L, highAccuracy)
+          if (fallback != null && !isMockLocation(fallback)) {
+            safeResolve(fallback)
+            return@Runnable
           }
           safeReject("LOCATION_TIMEOUT", "Timed out waiting for location")
         } catch (t: Throwable) {

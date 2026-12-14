@@ -880,3 +880,71 @@ test('Limitless (exp-less) worker JWT is accepted without expiration and network
     globalThis.fetch = origFetch;
   }
 });
+
+test('withFreshEvidenceNonce generates a unique sibling nonce and ensureFamilyAndMemberQueued does not inject unsigned CREATE_FAMILY over failed/pending signed family', async () => {
+  const asyncDisk = new Map();
+  const secureDisk = new Map();
+  const rt = loadRuntime({
+    asyncDisk,
+    mocks: {
+      'expo-secure-store': {
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+        getItemAsync: async (k) => (secureDisk.has(k) ? secureDisk.get(k) : null),
+        setItemAsync: async (k, v) => {
+          secureDisk.set(k, String(v));
+        },
+      },
+    },
+  });
+  const loc = rt.loadMod('services/locationService.ts');
+  const contract = rt.loadMod('api/syncContract.ts');
+  const { OfflineStorageService, setStorageWorkerPhone } = rt.loadMod('storage/OfflineStorageService.ts');
+  setStorageWorkerPhone('9876543210');
+
+  const baseEv = {
+    latitude: 19.2952,
+    longitude: 72.8544,
+    accuracy: 10,
+    capturedAt: '2026-12-10T01:00:00Z',
+    evidenceNonce: 'nonce-base-orig-1',
+    operationTimestamp: '2026-12-10T01:00:01Z',
+    captureType: 'BASELINE_CAPTURE',
+  };
+  const siblingEv = loc.withFreshEvidenceNonce(baseEv, 'PROXIMITY_VERIFIED');
+  assert.notEqual(siblingEv.evidenceNonce, baseEv.evidenceNonce);
+  assert.equal(siblingEv.captureType, 'PROXIMITY_VERIFIED');
+
+  const fam = await OfflineStorageService.saveFamily(
+    {
+      houseNumber: '88',
+      headName: 'सुनीता पाटील',
+      villageName: 'भाईंदर पूर्व',
+      sequentialNumber: 88,
+      visitIntervalDays: 30,
+      location: { latitude: 19.2952, longitude: 72.8544, accuracy: 10, capturedAt: baseEv.capturedAt },
+      buildingId: 'bldg-marathi-1',
+    },
+    baseEv
+  );
+  // Simulate prior sync failure on CREATE_FAMILY outbox item
+  const outboxBefore = await OfflineStorageService.getOutbox();
+  await OfflineStorageService.applyOutboxOutcomes([{ id: outboxBefore[0].id, outcome: 'FAILED', error: 'TEST_ERR' }]);
+
+  const member = await OfflineStorageService.saveMember(
+    {
+      familyUnitId: fam.id,
+      name: 'आशा पाटील',
+      relationship: 'Wife',
+      age: 30,
+      gender: 'Female',
+    },
+    siblingEv
+  );
+  const outboxAfter = await OfflineStorageService.getOutbox();
+  const famCreates = outboxAfter.filter((o) => o.action === 'CREATE_FAMILY');
+  assert.equal(famCreates.length, 1, 'Must never enqueue duplicate unsigned CREATE_FAMILY without locationEvidence');
+  assert.equal(famCreates[0].payload.locationEvidence.evidenceNonce, baseEv.evidenceNonce);
+  assert.equal(outboxAfter.filter((o) => o.action === 'ADD_MEMBER')[0].payload.locationEvidence.evidenceNonce, siblingEv.evidenceNonce);
+  assert.ok(member.id);
+  assert.ok(contract);
+});

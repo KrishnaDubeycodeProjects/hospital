@@ -533,3 +533,48 @@ test('Marathi STT runs standard recognizer without blocking when offline ASR pac
   assert.equal(baseSetup.speechCalls.length, 1);
   assert.equal(baseSetup.speechCalls[0].opts.voice, 'mar-in-x-mrb-local');
 });
+
+test('Offline Marathi STT discovers mr-IN inside Google TTS service package and phone extraction handles Marathi speech variants', async () => {
+  // Marathi ASR phone speech variants
+  assert.equal(smartExtract.extractPhone('माझा मोबाईल नंबर नऊ आठ दोन तीन चार पाच सहा सात शून्य नव आहे'), '9823456709');
+  assert.equal(smartExtract.extractPhone('घर ४ मोबाईल नंबर ९८२३४५६७८९'), '9823456789');
+  assert.equal(smartExtract.extractPhone('९ डबल८ सात सहा ५४३२१'), '9887654321');
+  assert.equal(smartExtract.extractPhone('अठ्ठ्याण्णव वीस बेचाळीस पंचावन्न बारा'), '9820425512');
+
+  const startCalls = [];
+  const offlineSetup = createMocks({
+    platformOS: 'android',
+    supportsOnDeviceRecognition: () => true,
+    getSupportedLocales: async (arg) => {
+      if (arg?.androidRecognitionServicePackage === 'com.google.android.tts') {
+        return { locales: ['en-IN', 'mr-IN'], installedLocales: ['en-IN', 'mr-IN'] };
+      }
+      return { locales: ['en-IN', 'mr-IN'], installedLocales: ['en-IN'] };
+    },
+  });
+  offlineSetup.mocks['@react-native-community/netinfo'] = {
+    default: { fetch: async () => ({ isConnected: false, isInternetReachable: false }) },
+  };
+  offlineSetup.mocks['expo-speech-recognition'].ExpoSpeechRecognitionModule.start = (opts) => {
+    startCalls.push(opts);
+  };
+
+  const dic = loadTsModule('src/voice/dictation.ts', offlineSetup.mocks);
+  await new Promise((resolve) => {
+    dic.Dictation.start('mr-IN', {
+      onFinal: () => {},
+      onError: () => {},
+      onEnd: () => resolve(),
+    });
+    setTimeout(() => {
+      dic.Dictation._result('नऊ आठ दोन तीन चार पाच सहा सात शून्य नव', true);
+      dic.Dictation._end();
+    }, 30);
+  });
+
+  assert.equal(startCalls.length, 1);
+  assert.equal(startCalls[0].lang, 'mr-IN');
+  assert.equal(startCalls[0].requiresOnDeviceRecognition, true);
+  assert.equal(startCalls[0].androidRecognitionServicePackage, 'com.google.android.tts');
+  assert.equal(startCalls[0].androidIntentOptions?.EXTRA_PREFER_OFFLINE, true);
+});

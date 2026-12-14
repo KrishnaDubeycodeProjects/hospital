@@ -50,7 +50,11 @@ import { useAuth } from '../context/AuthContext';
 import { useOfflineData } from '../context/OfflineDataContext';
 import { calculatePregnancyMetrics } from '../services/maternalMath';
 import { formatBuildingLabel, formatTileLabel } from '../services/locationHeatmap';
-import { FamilyProximityResult, validateOrCaptureFamilyLocation } from '../services/locationService';
+import {
+  FamilyProximityResult,
+  validateOrCaptureFamilyLocation,
+  withFreshEvidenceNonce,
+} from '../services/locationService';
 import { ChildVaccinationRecord, FamilyMember, FamilyUnit, VisitStatus } from '../types/storage';
 import {
   AppBar,
@@ -161,15 +165,20 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setPriorityError(null);
     setSavingVisit(true);
     try {
+      let baselineCaptured = false;
       const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        baselineCaptured = true;
         await updateFamily({ ...currentFamily, location: pt }, ev);
       });
       setProximity(locCheck);
-      if (!locCheck.valid) {
-        setPriorityError(locCheck.message);
+      if (!locCheck.valid || !locCheck.evidence) {
+        setPriorityError(locCheck.message || tr('Could not verify location.', 'लोकेशन पडताळता आले नाही.'));
         return;
       }
-      await markFamilyVisited(currentFamily.id, p, locCheck.evidence);
+      const opEvidence = baselineCaptured
+        ? withFreshEvidenceNonce(locCheck.evidence, 'PROXIMITY_VERIFIED')
+        : locCheck.evidence;
+      await markFamilyVisited(currentFamily.id, p, opEvidence);
       setShowPriority(false);
       flash(tr('Visit recorded', 'भेट नोंदवली'));
     } catch (e: any) {
@@ -188,16 +197,21 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setDeleteMemberError(null);
     setDeletingMember(true);
     try {
+      let baselineCaptured = false;
       const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        baselineCaptured = true;
         await updateFamily({ ...currentFamily, location: pt }, ev);
       });
       setProximity(locCheck);
-      if (!locCheck.valid) {
-        setDeleteMemberError(locCheck.message);
+      if (!locCheck.valid || !locCheck.evidence) {
+        setDeleteMemberError(locCheck.message || tr('Could not verify location.', 'लोकेशन पडताळता आले नाही.'));
         return;
       }
+      const opEvidence = baselineCaptured
+        ? withFreshEvidenceNonce(locCheck.evidence, 'PROXIMITY_VERIFIED')
+        : locCheck.evidence;
       const n = memberToDelete.name;
-      await deleteMember(memberToDelete.id, locCheck.evidence);
+      await deleteMember(memberToDelete.id, opEvidence);
       setMemberToDelete(null);
       flash(`${n} — ${tr('Removed', 'काढले')}`);
     } catch (e: any) {
@@ -216,15 +230,20 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setDeleteFamilyError(null);
     setDeletingFamily(true);
     try {
+      let baselineCaptured = false;
       const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        baselineCaptured = true;
         await updateFamily({ ...currentFamily, location: pt }, ev);
       });
       setProximity(locCheck);
-      if (!locCheck.valid) {
-        setDeleteFamilyError(locCheck.message);
+      if (!locCheck.valid || !locCheck.evidence) {
+        setDeleteFamilyError(locCheck.message || tr('Could not verify location.', 'लोकेशन पडताळता आले नाही.'));
         return;
       }
-      await deleteFamily(currentFamily.id, locCheck.evidence);
+      const opEvidence = baselineCaptured
+        ? withFreshEvidenceNonce(locCheck.evidence, 'PROXIMITY_VERIFIED')
+        : locCheck.evidence;
+      await deleteFamily(currentFamily.id, opEvidence);
       setConfirmFamilyDelete(false);
       onBack();
     } catch (e: any) {
@@ -318,17 +337,37 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
       return;
     }
     try {
-      const created = await addMember({
-        familyUnitId: currentFamily.id,
-        name: headNameClean,
-        initials: initialsOf(headNameClean) || 'HD',
-        phone: normalizePhone(currentFamily.primaryPhone || '') || undefined,
-        relationship: 'Head',
-        isAbhaLinked: false,
-        isPregnant: !!currentFamily.hasPregnancy,
-        hasChronicCondition: !!currentFamily.hasDisease,
-        isChild: !!currentFamily.hasChild,
+      let baselineCaptured = false;
+      const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        baselineCaptured = true;
+        await updateFamily({ ...currentFamily, location: pt }, ev);
       });
+      setProximity(locCheck);
+      if (!locCheck.valid || !locCheck.evidence) {
+        setName(headNameClean);
+        setRelationship('Head');
+        setPhone(currentFamily.primaryPhone || '');
+        setFormError(locCheck.message || tr('Could not verify location.', 'लोकेशन पडताळता आले नाही.'));
+        setShowAdd(true);
+        return;
+      }
+      const opEvidence = baselineCaptured
+        ? withFreshEvidenceNonce(locCheck.evidence, 'PROXIMITY_VERIFIED')
+        : locCheck.evidence;
+      const created = await addMember(
+        {
+          familyUnitId: currentFamily.id,
+          name: headNameClean,
+          initials: initialsOf(headNameClean) || 'HD',
+          phone: normalizePhone(currentFamily.primaryPhone || '') || undefined,
+          relationship: 'Head',
+          isAbhaLinked: false,
+          isPregnant: !!currentFamily.hasPregnancy,
+          hasChronicCondition: !!currentFamily.hasDisease,
+          isChild: !!currentFamily.hasChild,
+        },
+        opEvidence
+      );
       onSelectMember(created);
     } catch (e: any) {
       setName(headNameClean);
@@ -430,14 +469,19 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     setSavingMember(true);
     try {
       // Fresh per-mutation GPS validation at exact submit time (never reuse cached proximity)
+      let baselineCaptured = false;
       const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
+        baselineCaptured = true;
         await updateFamily({ ...currentFamily, location: pt }, ev);
       });
       setProximity(locCheck);
-      if (!locCheck.valid) {
-        setFormError(locCheck.message);
+      if (!locCheck.valid || !locCheck.evidence) {
+        setFormError(locCheck.message || tr('Could not verify location.', 'लोकेशन पडताळता आले नाही.'));
         return;
       }
+      const opEvidence = baselineCaptured
+        ? withFreshEvidenceNonce(locCheck.evidence, 'PROXIMITY_VERIFIED')
+        : locCheck.evidence;
       const nowIso = new Date().toISOString();
       const formalHrpAllowed = canAuthoriseHrp && pregnant && isHrp;
       const alertActive = pregnant && screeningAlert;
@@ -470,7 +514,7 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
           hasChronicCondition: hasChronic,
           chronicConditionType: hasChronic ? 'Chronic General' : undefined,
         },
-        locCheck.evidence
+        opEvidence
       );
       if (alertActive) {
         await createReferralToCho({
@@ -544,18 +588,17 @@ export const FamilyDetailScreen: React.FC<FamilyDetailScreenProps> = ({ houseNo,
     }
     setSavingFamily(true);
     try {
-      // Fresh per-mutation GPS validation at exact submit time (never reuse cached proximity)
-      const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location, async (pt, ev) => {
-        await updateFamily({ ...currentFamily, location: pt }, ev);
-      });
+      // Fresh per-mutation GPS validation at exact submit time (avoid duplicate UPDATE_FAMILY when baseline just captured)
+      const locCheck = await validateOrCaptureFamilyLocation(currentFamily.location);
       setProximity(locCheck);
-      if (!locCheck.valid) {
-        setEditError(locCheck.message);
+      if (!locCheck.valid || !locCheck.evidence) {
+        setEditError(locCheck.message || tr('Could not verify location.', 'लोकेशन पडताळता आले नाही.'));
         return;
       }
       await updateFamily(
         {
           ...currentFamily,
+          ...(currentFamily.location ? {} : { location: locCheck.currentPoint }),
           headName: head,
           primaryPhone: phoneDigits,
           buildingName: editBuildingName.trim().replace(/\s+/g, ' ') || undefined,

@@ -17,6 +17,7 @@ import { validateVisitLogInput } from '../services/syncValidation';
 import {
   FamilyProximityResult,
   validateOrCaptureFamilyLocation,
+  warmUpLocationCache,
 } from '../services/locationService';
 import { LocationGateBanner } from './LocationGateBanner';
 import { Button, Card, Chips, Field, Sheet, StatusPill, color, space, text, useTr } from '../ui';
@@ -68,6 +69,7 @@ export const VisitLogSheet: React.FC<{
     setNotes('');
     setError(null);
     setSaving(false);
+    warmUpLocationCache(true).catch(() => {});
   }, [target]);
 
   const handleSubmit = async () => {
