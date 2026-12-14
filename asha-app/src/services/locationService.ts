@@ -726,6 +726,39 @@ export async function captureFamilyBaselineLocation(): Promise<FamilyProximityRe
 }
 
 /**
+ * Builds a fresh BASELINE_CAPTURE evidence object with a unique CSPRNG nonce from an
+ * already-validated recent high-accuracy point captured during the current creation session.
+ */
+export function buildBaselineEvidenceFromPoint(
+  point?: GeoPointRecord | null,
+  maxAgeMs = 180_000,
+  maxAccuracyMeters = MAX_ACCEPTABLE_ACCURACY_METERS
+): VerifiedLocationEvidence | null {
+  if (!point || !hasValidCoordinates(point) || point.mocked === true) {
+    return null;
+  }
+  const { latitude, longitude, accuracy } = point;
+  if (typeof accuracy !== 'number' || !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > maxAccuracyMeters) {
+    return null;
+  }
+  const capturedMs = point.capturedAt ? Date.parse(point.capturedAt) : NaN;
+  if (!Number.isFinite(capturedMs) || Date.now() - capturedMs > maxAgeMs) {
+    return null;
+  }
+  return {
+    ...point,
+    latitude,
+    longitude,
+    accuracy,
+    distanceMeters: 0,
+    withinRadius: true,
+    captureType: 'BASELINE_CAPTURE',
+    evidenceNonce: generateEvidenceNonce(),
+    operationTimestamp: new Date().toISOString(),
+  };
+}
+
+/**
  * Silently warms up the device location cache in the background and requests
  * location permission automatically if not yet granted.
  */

@@ -306,6 +306,23 @@ class WorkerAuthAndLocationSyncTest {
                         "evidenceNonce", "nonce-fam-bldg-85")))));
         List<SyncRecordResult> fResOk = (List<SyncRecordResult>) syncService.upload("9876543210", famWithBldg).get("results");
         assertEquals(SyncRecordResult.ACCEPTED, fResOk.get(0).status());
+
+        // New family inside an existing/saved building with indoor 85m GPS accuracy -> ACCEPTED (<= 150m)
+        SyncUploadRequest famIndoorBldg = new SyncUploadRequest();
+        famIndoorBldg.setFamilies(List.of(Map.ofEntries(
+                Map.entry("outboxId", "ob-fam-indoor-85"),
+                Map.entry("clientUuid", "fam-uuid-indoor-85"),
+                Map.entry("headName", "Sunita Indoor"),
+                Map.entry("buildingId", "bldg-uuid-85"),
+                Map.entry("locationEvidence", Map.of(
+                        "latitude", 19.3109,
+                        "longitude", 72.8608,
+                        "accuracy", 85.0,
+                        "capturedAt", Instant.now().toString(),
+                        "operationTimestamp", Instant.now().toString(),
+                        "evidenceNonce", "nonce-fam-indoor-85")))));
+        List<SyncRecordResult> fResIndoor = (List<SyncRecordResult>) syncService.upload("9876543210", famIndoorBldg).get("results");
+        assertEquals(SyncRecordResult.ACCEPTED, fResIndoor.get(0).status(), "Unexpected reason: " + fResIndoor.get(0).reason());
     }
 
     @Test

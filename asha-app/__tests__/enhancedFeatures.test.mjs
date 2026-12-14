@@ -1379,7 +1379,7 @@ test('locationService prefers NativeModules.NativeGps and PermissionsAndroid on 
   assert.equal(expoLocationRequired, false);
 });
 
-test('BuildingPriorityGrid removes U/D code chips and FamiliesScreen uses in-tree overlay + Save Building GPS flow', () => {
+test('BuildingPriorityGrid removes U/D code chips and FamiliesScreen uses silent background location without manual GPS prompts or reconfirmation', () => {
   const gridSrc = fs.readFileSync(path.join(SRC_ROOT, 'components/BuildingPriorityGrid.tsx'), 'utf8');
   assert.equal(gridSrc.includes('countChip'), false);
   assert.equal(gridSrc.includes('·D${'), false);
@@ -1388,6 +1388,10 @@ test('BuildingPriorityGrid removes U/D code chips and FamiliesScreen uses in-tre
   assert.equal(famSrc.includes('<Modal'), false);
   assert.equal(famSrc.includes('handleSaveBuildingOnly'), true);
   assert.equal(famSrc.includes('setBackGuard'), true);
-  assert.equal(famSrc.includes('selectedExistingBuilding.location ?'), true);
+  assert.equal(famSrc.includes('ensureBackgroundBuildingGps'), true);
+  assert.equal(famSrc.includes('captureFamilyBaselineLocation'), true);
+  assert.equal(famSrc.includes('validateProximityToFamily'), false);
+  assert.equal(famSrc.includes('Capture Building GPS'), false);
+  assert.equal(famSrc.includes('Capture Household Location'), false);
   assert.equal(famSrc.includes('promptPermission: true'), true);
 });

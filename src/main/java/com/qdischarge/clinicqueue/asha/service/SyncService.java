@@ -1107,7 +1107,11 @@ public class SyncService {
                 || buildingId != null || bldgLat != null || bldgLon != null || bldgAcc != null || bldgCap != null
                 || Boolean.TRUE.equals(ClinicalValueNormalizer.affirmative(rec.get("requireLocation")));
         if (gpsRequiredOnInsert) {
-            String famLocErr = validateLocationRecordAndNonce(rec, ashaPhone, firstNonNull(outboxId, uuid), true);
+            double maxNewFamilyAccuracy = (buildingId != null || (bldgLat != null && bldgLon != null))
+                    ? MAX_BUILDING_ACCURACY_METERS
+                    : MAX_ALLOWED_ACCURACY_METERS;
+            String famLocErr = validateLocationRecordAndNonce(
+                    rec, ashaPhone, firstNonNull(outboxId, uuid), true, maxNewFamilyAccuracy);
             if (famLocErr != null) {
                 return SyncRecordResult.rejected(outboxId, uuid, "FAMILY", famLocErr, false);
             }

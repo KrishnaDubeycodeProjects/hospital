@@ -75,15 +75,19 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
   }
 
   @SuppressLint("MissingPermission")
-  private fun bestLastKnown(lm: LocationManager, maxAgeMs: Long): Location? {
+  private fun bestLastKnown(lm: LocationManager, maxAgeMs: Long, highAccuracy: Boolean = false): Location? {
     if (!hasPermission()) return null
     val providers = buildList {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         add(LocationManager.FUSED_PROVIDER)
       }
       add(LocationManager.GPS_PROVIDER)
-      add(LocationManager.NETWORK_PROVIDER)
-      add(LocationManager.PASSIVE_PROVIDER)
+      if (!highAccuracy || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        add(LocationManager.NETWORK_PROVIDER)
+      }
+      if (!highAccuracy) {
+        add(LocationManager.PASSIVE_PROVIDER)
+      }
     }
     var best: Location? = null
     val now = System.currentTimeMillis()
@@ -93,15 +97,26 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
       } catch (_: Throwable) {
         null
       } ?: continue
+      if (!candidate.latitude.isFinite() || !candidate.longitude.isFinite() ||
+        (candidate.latitude == 0.0 && candidate.longitude == 0.0)
+      ) {
+        continue
+      }
       if (maxAgeMs > 0 && candidate.time > 0 && (now - candidate.time) > maxAgeMs) {
+        continue
+      }
+      val candAcc = if (candidate.hasAccuracy() && candidate.accuracy > 0f) candidate.accuracy else Float.MAX_VALUE
+      // Never accept coarse cell-tower cached fixes (e.g. >100m on highAccuracy or >250m otherwise) over sharper GPS
+      if (highAccuracy && candAcc > 100f) {
         continue
       }
       if (best == null) {
         best = candidate
       } else {
-        val candAcc = if (candidate.hasAccuracy()) candidate.accuracy else Float.MAX_VALUE
-        val bestAcc = if (best.hasAccuracy()) best.accuracy else Float.MAX_VALUE
-        if (candAcc < bestAcc || (candidate.time - best.time) > 30_000L) {
+        val bestAcc = if (best.hasAccuracy() && best.accuracy > 0f) best.accuracy else Float.MAX_VALUE
+        val significantlyNewer = (candidate.time - best.time) > 30_000L
+        val acceptableCoarseness = candAcc <= maxOf(bestAcc * 1.5f, 35f)
+        if (candAcc < bestAcc || (significantlyNewer && acceptableCoarseness)) {
           best = candidate
         }
       }
@@ -179,7 +194,7 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
       if (highAccuracy) {
         if (fusedEnabled) providersToUse.add(LocationManager.FUSED_PROVIDER)
         if (gpsEnabled) providersToUse.add(LocationManager.GPS_PROVIDER)
-        if (netEnabled) providersToUse.add(LocationManager.NETWORK_PROVIDER)
+        if (netEnabled && !fusedEnabled) providersToUse.add(LocationManager.NETWORK_PROVIDER)
       } else {
         if (fusedEnabled) providersToUse.add(LocationManager.FUSED_PROVIDER)
         if (netEnabled) providersToUse.add(LocationManager.NETWORK_PROVIDER)
@@ -187,7 +202,7 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
       }
 
       val targetAccMeters = if (highAccuracy) 35.0f else 100.0f
-      val recentKnown = bestLastKnown(lm, if (highAccuracy) 20_000L else 180_000L)
+      val recentKnown = bestLastKnown(lm, if (highAccuracy) 20_000L else 180_000L, highAccuracy)
       if (recentKnown != null && !isMockLocation(recentKnown)) {
         val recentAcc = if (recentKnown.hasAccuracy() && recentKnown.accuracy > 0f) recentKnown.accuracy else Float.MAX_VALUE
         if (recentAcc <= targetAccMeters) {
@@ -270,13 +285,17 @@ class NativeGpsModule(reactContext: ReactApplicationContext) :
                 resolveNow = loc
               } else {
                 val acc = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else Float.MAX_VALUE
-                val prev = bestLocation
-                val prevAcc = if (prev != null && prev.hasAccuracy() && prev.accuracy > 0f) prev.accuracy else Float.MAX_VALUE
-                if (prev == null || acc < prevAcc) {
-                  bestLocation = loc
-                }
-                if (acc <= targetAccMeters) {
-                  resolveNow = loc
+                // Ignore coarse cell-tower network fixes during high-accuracy capture so coordinates never jump km away
+                val skipCoarse = highAccuracy && loc.provider == LocationManager.NETWORK_PROVIDER && acc > 150.0f
+                if (!skipCoarse) {
+                  val prev = bestLocation
+                  val prevAcc = if (prev != null && prev.hasAccuracy() && prev.accuracy > 0f) prev.accuracy else Float.MAX_VALUE
+                  if (prev == null || acc < prevAcc) {
+                    bestLocation = loc
+                  }
+                  if (acc <= targetAccMeters) {
+                    resolveNow = loc
+                  }
                 }
               }
             }
