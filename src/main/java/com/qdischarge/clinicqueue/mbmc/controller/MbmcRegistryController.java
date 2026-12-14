@@ -527,23 +527,170 @@ public class MbmcRegistryController {
     }
 
     @GetMapping("/beneficiaries/duplicates")
-    public ResponseEntity<List<Map<String, Object>>> findDuplicateCandidates() {
+    public ResponseEntity<List<Map<String, Object>>> findDuplicateCandidates(
+            @RequestParam(required = false) Integer facilityId,
+            @RequestParam(defaultValue = "false") boolean unmask) {
         init();
         MbmcAccessService.MbmcPrincipal p = accessService.require(MbmcPermission.BENEFICIARY_VIEW);
-        Integer scopedFac = accessService.resolveFacilityScope(p, null);
+        boolean canUnmask = unmask && p.can(MbmcPermission.BENEFICIARY_SENSITIVE_UNMASK);
+        if (unmask && !canUnmask) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorised to unmask beneficiary contact details");
+        }
+        Integer scopedFac = accessService.resolveFacilityScope(p, facilityId);
+        String phoneExprA = "COALESCE(NULLIF(a.phone,''), NULLIF(fa.primary_phone,''))";
+        String phoneExprB = "COALESCE(NULLIF(b.phone,''), NULLIF(fb.primary_phone,''))";
+        String d10A = d10(phoneExprA);
+        String d10B = d10(phoneExprB);
+        String w10A = d10("fa.asha_worker_phone");
+        String w10B = d10("fb.asha_worker_phone");
+
         String sql =
-                "SELECT a.id AS \"memberAId\", a.name AS \"memberAName\", a.age AS \"memberAAge\", fa.village_name AS \"villageA\", " +
-                "b.id AS \"memberBId\", b.name AS \"memberBName\", b.age AS \"memberBAge\", fb.village_name AS \"villageB\" " +
+                "SELECT a.id AS \"memberAId\", a.name AS \"memberAName\", a.age AS \"memberAAge\", a.gender AS \"memberAGender\", " +
+                "a.relationship AS \"memberARelationship\", " + phoneExprA + " AS \"phoneA\", " +
+                "a.is_pregnant AS \"pregnantA\", a.is_hrp AS \"hrpA\", a.has_chronic_condition AS \"chronicA\", a.chronic_condition_type AS \"chronicTypeA\", " +
+                "fa.id AS \"familyUnitIdA\", fa.head_name AS \"headNameA\", fa.house_number AS \"houseNumberA\", fa.building_name AS \"buildingA\", " +
+                "fa.flat_unit_number AS \"flatA\", COALESCE(NULLIF(fa.area_name,''), fa.village_name) AS \"villageA\", " +
+                "fa.asha_worker_phone AS \"ashaPhoneA\", COALESCE(wa.name, fa.asha_worker_phone) AS \"ashaNameA\", COALESCE(faca.name, 'Health Centre') AS \"facilityA\", " +
+                "b.id AS \"memberBId\", b.name AS \"memberBName\", b.age AS \"memberBAge\", b.gender AS \"memberBGender\", " +
+                "b.relationship AS \"memberBRelationship\", " + phoneExprB + " AS \"phoneB\", " +
+                "b.is_pregnant AS \"pregnantB\", b.is_hrp AS \"hrpB\", b.has_chronic_condition AS \"chronicB\", b.chronic_condition_type AS \"chronicTypeB\", " +
+                "fb.id AS \"familyUnitIdB\", fb.head_name AS \"headNameB\", fb.house_number AS \"houseNumberB\", fb.building_name AS \"buildingB\", " +
+                "fb.flat_unit_number AS \"flatB\", COALESCE(NULLIF(fb.area_name,''), fb.village_name) AS \"villageB\", " +
+                "fb.asha_worker_phone AS \"ashaPhoneB\", COALESCE(wb.name, fb.asha_worker_phone) AS \"ashaNameB\", COALESCE(facb.name, 'Health Centre') AS \"facilityB\" " +
                 "FROM clinicqueue.family_members a " +
                 "JOIN clinicqueue.family_units fa ON fa.id = a.family_unit_id " +
-                "JOIN clinicqueue.family_members b ON a.id < b.id AND LOWER(TRIM(a.name)) = LOWER(TRIM(b.name)) " +
+                "LEFT JOIN clinicqueue.asha_workers wa ON " + d10("wa.phone") + " = " + w10A + " " +
+                "LEFT JOIN clinicqueue.mbmc_facilities faca ON faca.id = fa.facility_id " +
+                "JOIN clinicqueue.family_members b ON a.id < b.id AND (" +
+                "  LOWER(TRIM(a.name)) = LOWER(TRIM(b.name)) " +
+                "  OR (LENGTH(" + d10A + ") = 10 AND " + d10A + " = " + d10B + " AND (" +
+                "      LOWER(SPLIT_PART(TRIM(a.name), ' ', 1)) = LOWER(SPLIT_PART(TRIM(b.name), ' ', 1)) " +
+                "      OR (a.age IS NOT NULL AND b.age IS NOT NULL AND ABS(a.age - b.age) <= 2)" +
+                "  ))" +
+                ") " +
                 "JOIN clinicqueue.family_units fb ON fb.id = b.family_unit_id " +
+                "LEFT JOIN clinicqueue.asha_workers wb ON " + d10("wb.phone") + " = " + w10B + " " +
+                "LEFT JOIN clinicqueue.mbmc_facilities facb ON facb.id = fb.facility_id " +
                 "WHERE (a.is_deleted IS NULL OR a.is_deleted = FALSE) AND (b.is_deleted IS NULL OR b.is_deleted = FALSE) " +
+                "AND (fa.is_deleted IS NULL OR fa.is_deleted = FALSE) AND (fb.is_deleted IS NULL OR fb.is_deleted = FALSE) " +
+                "AND LOWER(TRIM(a.name)) <> 'primary user' AND LOWER(TRIM(b.name)) <> 'primary user' " +
                 "AND fa.asha_worker_phone IS NOT NULL AND fb.asha_worker_phone IS NOT NULL " +
-                (scopedFac != null ? "AND fa.facility_id = :fid AND fb.facility_id = :fid " : "") +
-                "LIMIT 50";
-        return ResponseEntity.ok(jdbc.queryForList(sql,
-                scopedFac != null ? new MapSqlParameterSource("fid", scopedFac) : new MapSqlParameterSource()));
+                (scopedFac != null ? "AND (fa.facility_id = :fid OR fb.facility_id = :fid) " : "") +
+                "ORDER BY CASE WHEN " + w10A + " <> " + w10B + " THEN 0 ELSE 1 END, " +
+                "CASE WHEN LENGTH(" + d10A + ") = 10 AND " + d10A + " = " + d10B + " THEN 0 ELSE 1 END, " +
+                "b.id DESC, a.id DESC LIMIT 50";
+        List<Map<String, Object>> raw = jdbc.queryForList(sql,
+                scopedFac != null ? new MapSqlParameterSource("fid", scopedFac) : new MapSqlParameterSource());
+        return ResponseEntity.ok(raw.stream().map(r -> enrichDuplicateCandidate(r, canUnmask)).toList());
+    }
+
+    private static Map<String, Object> enrichDuplicateCandidate(Map<String, Object> row, boolean canUnmask) {
+        Map<String, Object> out = new LinkedHashMap<>(row);
+        String rawPhoneA = str(row.get("phoneA"));
+        String rawPhoneB = str(row.get("phoneB"));
+        String dA = digits10(rawPhoneA);
+        String dB = digits10(rawPhoneB);
+        String dispPhoneA = canUnmask ? (rawPhoneA != null ? rawPhoneA : "—") : MbmcAccessService.maskPhone(rawPhoneA);
+        String dispPhoneB = canUnmask ? (rawPhoneB != null ? rawPhoneB : "—") : MbmcAccessService.maskPhone(rawPhoneB);
+        out.put("phoneA", dispPhoneA);
+        out.put("phoneB", dispPhoneB);
+
+        String nameA = str(row.get("memberAName"));
+        String nameB = str(row.get("memberBName"));
+        boolean exactName = nameA != null && nameB != null && nameA.equalsIgnoreCase(nameB);
+        boolean firstNameMatch = !exactName && nameA != null && nameB != null
+                && nameA.split("\\s+")[0].equalsIgnoreCase(nameB.split("\\s+")[0]);
+        boolean phoneMatch = dA.length() == 10 && dA.equals(dB);
+
+        String headA = str(row.get("headNameA"));
+        String headB = str(row.get("headNameB"));
+        boolean headMatch = headA != null && headB != null
+                && (headA.equalsIgnoreCase(headB) || lastWord(headA).equalsIgnoreCase(lastWord(headB)));
+
+        Integer ageA = intOrNull(row.get("memberAAge"));
+        Integer ageB = intOrNull(row.get("memberBAge"));
+        String genA = str(row.get("memberAGender"));
+        String genB = str(row.get("memberBGender"));
+        boolean ageClose = ageA != null && ageB != null && Math.abs(ageA - ageB) <= 2;
+        boolean genderMatch = genA == null || genB == null || genA.equalsIgnoreCase(genB);
+
+        String addrA = joinAddr(str(row.get("buildingA")), str(row.get("flatA")), str(row.get("villageA")));
+        String addrB = joinAddr(str(row.get("buildingB")), str(row.get("flatB")), str(row.get("villageB")));
+        String bA = str(row.get("buildingA"));
+        String bB = str(row.get("buildingB"));
+        String vA = str(row.get("villageA"));
+        String vB = str(row.get("villageB"));
+        boolean addressMatch = (bA != null && bB != null && bA.equalsIgnoreCase(bB))
+                || (vA != null && vB != null && vA.equalsIgnoreCase(vB));
+
+        String asha10A = digits10(str(row.get("ashaPhoneA")));
+        String asha10B = digits10(str(row.get("ashaPhoneB")));
+        boolean crossAsha = !asha10A.isEmpty() && !asha10B.isEmpty() && !asha10A.equals(asha10B);
+
+        int score = 35;
+        if (exactName) score += 25;
+        else if (firstNameMatch) score += 12;
+        if (phoneMatch) score += 20;
+        if (headMatch) score += 10;
+        if (ageClose && genderMatch) score += 6;
+        if (addressMatch) score += 4;
+        score = Math.min(99, score);
+
+        List<Map<String, Object>> criteria = new ArrayList<>();
+        criteria.add(criterion("name", "Member Name", nameA, nameB, exactName || firstNameMatch,
+                exactName ? "Exact Name Match" : firstNameMatch ? "Same First Name" : "Different Name"));
+        criteria.add(criterion("phone", "Mobile Number", dispPhoneA, dispPhoneB, phoneMatch,
+                phoneMatch ? "Same Number" : "Different Number"));
+        criteria.add(criterion("family", "Family Record", headA, headB, headMatch,
+                headMatch ? "Matching Family Record" : "Different Family Head"));
+        criteria.add(criterion("ageGender", "Age & Sex",
+                (ageA != null ? ageA + " yrs" : "?") + (genA != null ? " · " + genA : ""),
+                (ageB != null ? ageB + " yrs" : "?") + (genB != null ? " · " + genB : ""),
+                ageClose && genderMatch,
+                ageClose && genderMatch ? "Same Age Group" : "Age / Sex Differs"));
+        criteria.add(criterion("address", "Building / Area", addrA, addrB, addressMatch,
+                addressMatch ? "Same Locality / Building" : "Nearby Area"));
+        criteria.add(criterion("asha", "Assigned ASHA",
+                str(row.get("ashaNameA")), str(row.get("ashaNameB")), crossAsha,
+                crossAsha ? "2 Different ASHA Workers" : "Same ASHA Worker"));
+
+        out.put("matchScore", score);
+        out.put("crossAsha", crossAsha);
+        out.put("addressA", addrA);
+        out.put("addressB", addrB);
+        out.put("matchedCriteria", criteria);
+        return out;
+    }
+
+    private static Map<String, Object> criterion(String key, String label, String valA, String valB, boolean matched, String badge) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("key", key);
+        m.put("label", label);
+        m.put("valueA", valA != null ? valA : "—");
+        m.put("valueB", valB != null ? valB : "—");
+        m.put("matched", matched);
+        m.put("badge", badge);
+        return m;
+    }
+
+    private static String digits10(String raw) {
+        if (raw == null) return "";
+        String d = raw.replaceAll("[^0-9]", "");
+        return d.length() >= 10 ? d.substring(d.length() - 10) : d;
+    }
+
+    private static String lastWord(String s) {
+        if (s == null || s.isBlank()) return "";
+        String[] parts = s.trim().split("\\s+");
+        return parts[parts.length - 1];
+    }
+
+    private static String joinAddr(String building, String flat, String village) {
+        List<String> parts = new ArrayList<>();
+        if (building != null && !building.isBlank()) parts.add(building);
+        if (flat != null && !flat.isBlank()) parts.add("Flat " + flat);
+        if (village != null && !village.isBlank()) parts.add(village);
+        return parts.isEmpty() ? "—" : String.join(" · ", parts);
     }
 
     @PostMapping("/beneficiaries/duplicates/resolve")
@@ -554,13 +701,19 @@ public class MbmcRegistryController {
         Integer archiveId = intOrNull(body.get("archiveMemberId"));
         String decision = str(body.get("decision")); // ARCHIVE_DUPLICATE | NOT_DUPLICATE
         String reason = str(body.get("reason"));
-        if (keepId == null || archiveId == null || decision == null || reason == null) {
+        if (keepId == null || archiveId == null || Objects.equals(keepId, archiveId) || decision == null || reason == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "keepMemberId, archiveMemberId, decision, and mandatory reason are required");
+                    "distinct keepMemberId, archiveMemberId, decision, and mandatory reason are required");
         }
         if ("ARCHIVE_DUPLICATE".equalsIgnoreCase(decision)) {
-            jdbc.update("UPDATE clinicqueue.family_members SET is_deleted = TRUE, updated_at = NOW() WHERE id = :id",
-                    new MapSqlParameterSource("id", archiveId));
+            MapSqlParameterSource mergeParams = new MapSqlParameterSource()
+                    .addValue("keepId", keepId)
+                    .addValue("archiveId", archiveId);
+            // Re-link clinical history so zero field records are lost on merge
+            jdbc.update("UPDATE clinicqueue.follow_up_tasks SET family_member_id = :keepId WHERE family_member_id = :archiveId", mergeParams);
+            jdbc.update("UPDATE clinicqueue.visit_logs SET family_member_id = :keepId WHERE family_member_id = :archiveId", mergeParams);
+            jdbc.update("UPDATE clinicqueue.mbmc_programme_enrolments SET family_member_id = :keepId WHERE family_member_id = :archiveId", mergeParams);
+            jdbc.update("UPDATE clinicqueue.family_members SET is_deleted = TRUE, updated_at = NOW() WHERE id = :archiveId", mergeParams);
         }
         auditService.record(p.actorId(), p.mbmcRole().name(), "DUPLICATE_RESOLUTION_" + decision.toUpperCase(),
                 "BENEFICIARY", keepId + "/" + archiveId, null, decision, reason, "WEB_ADMIN");

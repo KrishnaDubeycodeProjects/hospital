@@ -140,7 +140,8 @@ export const mbmcApi = {
   createHousehold: (body) => post('/api/mbmc/households', body),
   listBeneficiaries: (params) => get('/api/mbmc/beneficiaries', params),
   beneficiaryDetail: (id) => get(`/api/mbmc/beneficiaries/${id}`),
-  duplicateCandidates: () => get('/api/mbmc/beneficiaries/duplicates'),
+  duplicateCandidates: (unmask) =>
+    get('/api/mbmc/beneficiaries/duplicates', unmask ? { unmask: true } : undefined),
   resolveDuplicate: (body) => post('/api/mbmc/beneficiaries/duplicates/resolve', body),
 
   // Assignments & Visits

@@ -14,6 +14,7 @@ import {
   Printer,
   RefreshCw,
   Save,
+  Send,
   Sliders,
   Sparkles,
   Users,
@@ -658,11 +659,11 @@ export function MbmcIncentivesPage() {
         {claimDetail && (
           <DataTable
             columns={[
-              { key: 'taskCode', label: 'Activity' },
-              { key: 'quantity', label: 'Count', align: 'right' },
-              { key: 'unitRate', label: 'Rate', align: 'right', render: (r) => `₹${Number(r.unitRate).toFixed(2)}` },
-              { key: 'lineAmount', label: 'Total', align: 'right', render: (r) => <strong>₹{Number(r.lineAmount).toFixed(2)}</strong> },
-              { key: 'formulaExplanation', label: 'Calculation' },
+              { key: 'taskCode', label: 'Activity', render: (r) => formatSettingFieldLabel(r.taskCode) },
+              { key: 'quantity', label: 'Verified Count', align: 'right' },
+              { key: 'unitRate', label: 'Approved Rate', align: 'right', render: (r) => `₹${Number(r.unitRate).toFixed(2)}` },
+              { key: 'lineAmount', label: 'Amount', align: 'right', render: (r) => <strong>₹{Number(r.lineAmount).toFixed(2)}</strong> },
+              { key: 'formulaExplanation', label: 'Details' },
             ]}
             rows={claimDetail.lines || []}
           />
@@ -678,13 +679,17 @@ export function MbmcInventoryPage() {
   const [data, setData] = useState({ stock: [], ledger: [], items: [] });
   const [workers, setWorkers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [txOpen, setTxOpen] = useState(false);
+  const [invTab, setInvTab] = useState('overview'); // 'overview' | 'issue' | 'receive' | 'history'
+  const [stockFilter, setStockFilter] = useState('ALL'); // 'ALL' | 'LOW' | 'OUT' | 'EXPIRING'
+  const [stockSearch, setStockSearch] = useState('');
+  const [historyFilter, setHistoryFilter] = useState('ALL');
   const [manualPhoneMode, setManualPhoneMode] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     itemId: '',
     facilityId: '',
     batchId: '',
-    txType: 'RECEIPT',
+    txType: 'ISSUE_TO_ASHA',
     quantity: 10,
     batchNumber: '',
     expiryDate: '',
@@ -716,11 +721,11 @@ export function MbmcInventoryPage() {
 
   const stockSummary = useMemo(() => summarizeInventoryStock(data.stock), [data.stock]);
 
-  const effectiveModalFacilityId = String(form.facilityId || defaultFacilityId);
+  const effectiveFormFacilityId = String(form.facilityId || defaultFacilityId);
 
   const availableBatches = useMemo(() => {
     if (form.txType === 'RECEIPT') return [];
-    const targetFac = effectiveModalFacilityId;
+    const targetFac = effectiveFormFacilityId;
     const targetItem = String(form.itemId || '');
     return (data.stock || []).filter((b) => {
       if (targetFac && String(b.facilityId || '') !== targetFac) return false;
@@ -728,7 +733,7 @@ export function MbmcInventoryPage() {
       if (Number(b.quantityOnHand || 0) <= 0) return false;
       return true;
     });
-  }, [data.stock, form.txType, effectiveModalFacilityId, form.itemId]);
+  }, [data.stock, form.txType, effectiveFormFacilityId, form.itemId]);
 
   const selectedBatch = useMemo(
     () => availableBatches.find((b) => String(b.batchId) === String(form.batchId)) || null,
@@ -736,12 +741,12 @@ export function MbmcInventoryPage() {
   );
 
   const modalWorkers = useMemo(() => {
-    const targetFac = effectiveModalFacilityId;
+    const targetFac = effectiveFormFacilityId;
     const scoped = targetFac
       ? workers.filter((w) => String(w.facilityId || '') === targetFac)
       : workers;
     return scoped.length > 0 ? scoped : workers;
-  }, [workers, effectiveModalFacilityId]);
+  }, [workers, effectiveFormFacilityId]);
 
   const workerNameByPhone = useMemo(() => {
     const map = new Map();
@@ -751,20 +756,45 @@ export function MbmcInventoryPage() {
     return map;
   }, [workers]);
 
-  function openTxModal() {
+  const filteredStock = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
+    return (data.stock || []).filter((r) => {
+      const meta = getBatchStockMeta(r);
+      if (stockFilter === 'LOW' && !meta.isLowStock) return false;
+      if (stockFilter === 'OUT' && !meta.isOutOfStock) return false;
+      if (stockFilter === 'EXPIRING' && !meta.isExpiringSoon && !meta.isExpired) return false;
+      if (!q) return true;
+      return (
+        String(r.itemName || '').toLowerCase().includes(q) ||
+        String(r.facilityName || '').toLowerCase().includes(q) ||
+        String(r.batchNumber || '').toLowerCase().includes(q)
+      );
+    });
+  }, [data.stock, stockFilter, stockSearch]);
+
+  const filteredHistory = useMemo(() => {
+    return (data.ledger || []).filter((r) => {
+      if (historyFilter === 'ALL') return true;
+      if (historyFilter === 'OTHER') return !['ISSUE_TO_ASHA', 'RECEIPT'].includes(r.txType);
+      return r.txType === historyFilter;
+    });
+  }, [data.ledger, historyFilter]);
+
+  function switchToTab(nextTab, prefill = {}) {
     setManualPhoneMode(false);
+    const defaultTx = nextTab === 'receive' ? 'RECEIPT' : 'ISSUE_TO_ASHA';
     setForm({
-      itemId: '',
-      facilityId: defaultFacilityId,
-      batchId: '',
-      txType: 'RECEIPT',
-      quantity: 10,
+      itemId: prefill.itemId != null ? String(prefill.itemId) : '',
+      facilityId: prefill.facilityId != null ? String(prefill.facilityId) : defaultFacilityId,
+      batchId: prefill.batchId != null ? String(prefill.batchId) : '',
+      txType: prefill.txType || defaultTx,
+      quantity: prefill.quantity ?? 10,
       batchNumber: '',
       expiryDate: '',
       recipientWorkerPhone: '',
-      reason: '',
+      reason: prefill.reason || '',
     });
-    setTxOpen(true);
+    setInvTab(nextTab);
   }
 
   function updateForm(patch) {
@@ -793,20 +823,29 @@ export function MbmcInventoryPage() {
 
   async function handleTx(e) {
     e.preventDefault();
+    setSubmitting(true);
     try {
       await mbmcApi.postInventoryTx({
         ...form,
         itemId: Number(form.itemId),
-        facilityId: Number(effectiveModalFacilityId),
+        facilityId: Number(effectiveFormFacilityId),
         batchId: form.batchId ? Number(form.batchId) : null,
         quantity: Number(form.quantity),
         recipientWorkerPhone: form.txType === 'ISSUE_TO_ASHA' ? form.recipientWorkerPhone : undefined,
       });
-      toast.success('Stock updated');
-      setTxOpen(false);
-      load();
+      toast.success(
+        form.txType === 'ISSUE_TO_ASHA'
+          ? 'Kit issued to ASHA worker'
+          : form.txType === 'RECEIPT'
+          ? 'New stock added'
+          : 'Stock updated',
+      );
+      await load();
+      setInvTab('overview');
     } catch (err) {
       toast.error(err.message);
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -822,43 +861,80 @@ export function MbmcInventoryPage() {
       `}</style>
       <PageHeader
         title="Supplies & Kits"
-        subtitle="Live batch stock, expiry alerts, and store updates."
+        subtitle="Check stock, issue kits to ASHA workers, and log supplier deliveries"
         actions={
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button type="button" onClick={load} style={touchBtn('secondary')}>
-              <RefreshCw size={15} /> Refresh
-            </button>
-            {hasPerm('INVENTORY_MANAGE') && (
-              <button type="button" onClick={openTxModal} style={touchBtn('primary')}>
-                <Plus size={15} /> Update Stock
-              </button>
-            )}
-          </div>
+          <button type="button" onClick={load} style={touchBtn('secondary')}>
+            <RefreshCw size={15} /> Refresh
+          </button>
         }
       />
+
+      {/* 4 Direct Task Tabs */}
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
+        <button type="button" onClick={() => setInvTab('overview')} style={touchBtn(invTab === 'overview' ? 'primary' : 'secondary')}>
+          <Boxes size={15} /> Stock Overview ({data.stock.length})
+        </button>
+        {hasPerm('INVENTORY_MANAGE') && (
+          <>
+            <button type="button" onClick={() => switchToTab('issue', { txType: 'ISSUE_TO_ASHA' })} style={touchBtn(invTab === 'issue' ? 'primary' : 'secondary')}>
+              <Send size={15} /> Issue Kits to ASHA
+            </button>
+            <button type="button" onClick={() => switchToTab('receive', { txType: 'RECEIPT' })} style={touchBtn(invTab === 'receive' ? 'primary' : 'secondary')}>
+              <Plus size={15} /> Receive / Adjust Stock
+            </button>
+          </>
+        )}
+        <button type="button" onClick={() => setInvTab('history')} style={touchBtn(invTab === 'history' ? 'primary' : 'secondary')}>
+          <Clock size={15} /> Activity History ({data.ledger.length})
+        </button>
+      </div>
 
       {/* Live Stock KPI Strip */}
       <div
         className="mbmc-inv-kpis"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
           gap: '10px',
           marginBottom: '16px',
         }}
       >
-        <StatCard label="Total Batches" value={stockSummary.totalBatches} icon={Boxes} tone="slate" />
-        <StatCard label="In Stock" value={stockSummary.inStock} icon={PackageCheck} tone="green" />
-        <StatCard label="Low Stock" value={stockSummary.lowStock} icon={AlertTriangle} tone={stockSummary.lowStock > 0 ? 'amber' : 'slate'} />
-        <StatCard label="Out of Stock" value={stockSummary.outOfStock} icon={PackageX} tone={stockSummary.outOfStock > 0 ? 'red' : 'slate'} />
-        <StatCard label="Expiring / Expired" value={stockSummary.expiringOrExpired} icon={Clock} tone={stockSummary.expiringOrExpired > 0 ? 'red' : 'slate'} />
+        <StatCard label="In Stock" value={stockSummary.inStock} icon={PackageCheck} tone="green" onClick={() => { setInvTab('overview'); setStockFilter('ALL'); }} />
+        <StatCard label="Low Stock" value={stockSummary.lowStock} icon={AlertTriangle} tone={stockSummary.lowStock > 0 ? 'amber' : 'slate'} onClick={() => { setInvTab('overview'); setStockFilter('LOW'); }} />
+        <StatCard label="Out of Stock" value={stockSummary.outOfStock} icon={PackageX} tone={stockSummary.outOfStock > 0 ? 'red' : 'slate'} onClick={() => { setInvTab('overview'); setStockFilter('OUT'); }} />
+        <StatCard label="Expiring / Expired" value={stockSummary.expiringOrExpired} icon={Clock} tone={stockSummary.expiringOrExpired > 0 ? 'red' : 'slate'} onClick={() => { setInvTab('overview'); setStockFilter('EXPIRING'); }} />
       </div>
 
-      <div style={{ marginBottom: '20px' }}>
-        <Panel title="Batch Stock" noPadding>
+      {invTab === 'overview' && (
+        <Panel
+          title="Current Supplies & Kits"
+          subtitle="Click Issue Kit or Restock directly on any item"
+          right={
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+              <select
+                aria-label="Filter stock status"
+                value={stockFilter}
+                onChange={(e) => setStockFilter(e.target.value)}
+                style={{ ...touchInput, width: '165px' }}
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="LOW">Low Stock Only</option>
+                <option value="EXPIRING">Expiring Soon</option>
+                <option value="OUT">Out of Stock</option>
+              </select>
+              <input
+                type="search"
+                placeholder="Search kit, centre, or batch..."
+                value={stockSearch}
+                onChange={(e) => setStockSearch(e.target.value)}
+                style={{ ...touchInput, width: '210px' }}
+              />
+            </div>
+          }
+          noPadding
+        >
           <DataTable
             columns={[
-              { key: 'itemCode', label: 'Code' },
               { key: 'itemName', label: 'Supply / Kit', render: (r) => <strong>{r.itemName}</strong> },
               { key: 'facilityName', label: 'Health Centre' },
               { key: 'batchNumber', label: 'Batch' },
@@ -878,7 +954,7 @@ export function MbmcInventoryPage() {
               },
               {
                 key: 'alerts',
-                label: 'Stock Status',
+                label: 'Status',
                 render: (r) => {
                   const meta = getBatchStockMeta(r);
                   return (
@@ -890,192 +966,295 @@ export function MbmcInventoryPage() {
                   );
                 },
               },
+              ...(hasPerm('INVENTORY_MANAGE')
+                ? [
+                    {
+                      key: 'actions',
+                      label: 'Quick Action',
+                      render: (r) => (
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          {Number(r.quantityOnHand || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                switchToTab('issue', {
+                                  txType: 'ISSUE_TO_ASHA',
+                                  facilityId: r.facilityId,
+                                  itemId: r.itemId,
+                                  batchId: r.batchId,
+                                })
+                              }
+                              style={touchBtn('primary')}
+                            >
+                              Issue Kit
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              switchToTab('receive', {
+                                txType: 'RECEIPT',
+                                facilityId: r.facilityId,
+                                itemId: r.itemId,
+                              })
+                            }
+                            style={touchBtn('secondary')}
+                          >
+                            Restock
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]
+                : []),
             ]}
-            rows={data.stock}
+            rows={filteredStock}
           />
         </Panel>
-      </div>
+      )}
 
-      <Panel title="Stock Updates" noPadding>
-        <DataTable
-          columns={[
-            { key: 'createdAt', label: 'When', render: (r) => fmtDateTime(r.createdAt) },
-            {
-              key: 'txType',
-              label: 'Type',
-              render: (r) => <StatusBadge label={TX_TYPE_LABELS[r.txType] || r.txType} tone="blue" raw />,
-            },
-            { key: 'itemName', label: 'Supply / Kit' },
-            { key: 'batchNumber', label: 'Batch' },
-            { key: 'quantityDelta', label: 'Change', align: 'right' },
-            {
-              key: 'reason',
-              label: 'Note',
-              render: (r) => {
-                const ashaName = r.recipientWorkerPhone ? workerNameByPhone.get(String(r.recipientWorkerPhone).slice(-10)) : null;
-                return (
-                  <div>
-                    <div>{r.reason || '—'}</div>
-                    {r.recipientWorkerPhone && (
-                      <div style={{ fontSize: '11.5px', color: '#64748B' }}>
-                        ASHA: {ashaName ? `${ashaName} (${r.recipientWorkerPhone})` : r.recipientWorkerPhone}
-                      </div>
-                    )}
+      {(invTab === 'issue' || invTab === 'receive') && hasPerm('INVENTORY_MANAGE') && (
+        <Panel
+          title={invTab === 'issue' ? 'Issue Supplies / Kits to ASHA Worker' : 'Receive Supplier Stock or Update Count'}
+          subtitle={
+            invTab === 'issue'
+              ? 'Select the health centre, kit batch, quantity, and receiving ASHA worker'
+              : 'Record new supplies arriving from municipal store / supplier or fix batch count'
+          }
+        >
+          <form onSubmit={handleTx} style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxWidth: '720px' }}>
+            {invTab === 'receive' && (
+              <div>
+                <label style={labelStyle}>Update Type *</label>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {[
+                    { key: 'RECEIPT', label: 'New Supplier Delivery' },
+                    { key: 'RETURN', label: 'Return to Store' },
+                    { key: 'ADJUSTMENT', label: 'Count Correction' },
+                    { key: 'WRITE_OFF', label: 'Damaged / Expired' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => updateForm({ txType: opt.key })}
+                      style={touchBtn(form.txType === opt.key ? 'primary' : 'secondary')}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+              <div>
+                <label style={labelStyle}>Health Centre *</label>
+                <select
+                  required
+                  disabled={!user?.departmentWide && Boolean(user?.facilityId)}
+                  value={effectiveFormFacilityId}
+                  onChange={(e) => updateForm({ facilityId: e.target.value })}
+                  style={touchInput}
+                >
+                  <option value="">Select Health Centre</option>
+                  {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={labelStyle}>Supply / Kit *</label>
+                <select required value={form.itemId} onChange={(e) => updateForm({ itemId: e.target.value })} style={touchInput}>
+                  <option value="">Select Supply / Kit</option>
+                  {data.items.map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={labelStyle}>Quantity *</label>
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  max={isDeductionTx && selectedBatch ? Number(selectedBatch.quantityOnHand) : undefined}
+                  value={form.quantity}
+                  onChange={(e) => updateForm({ quantity: e.target.value })}
+                  style={touchInput}
+                />
+              </div>
+            </div>
+
+            {form.txType === 'RECEIPT' ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+                <div>
+                  <label style={labelStyle}>Batch Number</label>
+                  <input value={form.batchNumber} onChange={(e) => updateForm({ batchNumber: e.target.value })} placeholder="e.g. BMC-2026-A4" style={touchInput} />
+                </div>
+                <div>
+                  <label style={labelStyle}>Expiry Date</label>
+                  <input type="date" value={form.expiryDate} onChange={(e) => updateForm({ expiryDate: e.target.value })} style={touchInput} />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label style={labelStyle}>Select Batch *</label>
+                <select
+                  required
+                  value={form.batchId}
+                  onChange={(e) => {
+                    const chosenId = e.target.value;
+                    const chosen = availableBatches.find((b) => String(b.batchId) === String(chosenId));
+                    updateForm({
+                      batchId: chosenId,
+                      itemId: !form.itemId && chosen ? String(chosen.itemId) : form.itemId,
+                    });
+                  }}
+                  style={touchInput}
+                >
+                  <option value="">{availableBatches.length > 0 ? 'Select Batch...' : 'No in-stock batches available'}</option>
+                  {availableBatches.map((b) => (
+                    <option key={b.batchId} value={b.batchId}>
+                      {b.itemName} · Batch {b.batchNumber} ({b.quantityOnHand} {b.unit} left{b.expiryDate ? ` · Exp ${fmtDate(b.expiryDate)}` : ''})
+                    </option>
+                  ))}
+                </select>
+                {availableBatches.length === 0 && (
+                  <div style={{ fontSize: '12px', color: '#B45309', marginTop: '4px' }}>
+                    No in-stock batches match this centre &amp; kit. Switch to Receive Stock to add supply first.
                   </div>
-                );
-              },
-            },
-            { key: 'performedBy', label: 'By' },
-          ]}
-          rows={data.ledger}
-        />
-      </Panel>
+                )}
+              </div>
+            )}
 
-      <ModalDialog open={txOpen} title="Update Stock" onClose={() => setTxOpen(false)}>
-        <form onSubmit={handleTx} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
+            {form.txType === 'ISSUE_TO_ASHA' && (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px', gap: '8px' }}>
+                  <label style={{ ...labelStyle, marginBottom: 0 }}>Receiving ASHA Worker *</label>
+                  {hasPerm('ASHA_VIEW') && modalWorkers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualPhoneMode((m) => !m);
+                        updateForm({ recipientWorkerPhone: '' });
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: '#0F766E',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {manualPhoneMode ? 'Pick from list' : 'Enter mobile manually'}
+                    </button>
+                  )}
+                </div>
+                {hasPerm('ASHA_VIEW') && modalWorkers.length > 0 && !manualPhoneMode ? (
+                  <select
+                    required
+                    value={form.recipientWorkerPhone}
+                    onChange={(e) => updateForm({ recipientWorkerPhone: e.target.value })}
+                    style={touchInput}
+                  >
+                    <option value="">Select ASHA Worker...</option>
+                    {modalWorkers.map((w) => (
+                      <option key={w.phone} value={w.phone}>{w.name} ({w.villageName || 'Field Beat'})</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    required
+                    type="tel"
+                    value={form.recipientWorkerPhone}
+                    onChange={(e) => updateForm({ recipientWorkerPhone: e.target.value })}
+                    placeholder="ASHA mobile number"
+                    style={touchInput}
+                  />
+                )}
+              </div>
+            )}
+
             <div>
-              <label style={labelStyle}>Update Type *</label>
-              <select value={form.txType} onChange={(e) => updateForm({ txType: e.target.value })} style={touchInput}>
-                <option value="RECEIPT">New Stock Received</option>
-                <option value="ISSUE_TO_ASHA">Issue to ASHA</option>
-                <option value="RETURN">Return to Store</option>
-                <option value="ADJUSTMENT">Stock Count Fix</option>
-                <option value="WRITE_OFF">Damaged / Expired</option>
-              </select>
-            </div>
-            <div>
-              <label style={labelStyle}>Health Centre *</label>
-              <select
-                required
-                disabled={!user?.departmentWide && Boolean(user?.facilityId)}
-                value={effectiveModalFacilityId}
-                onChange={(e) => updateForm({ facilityId: e.target.value })}
-                style={touchInput}
-              >
-                <option value="">Select Health Centre</option>
-                {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </select>
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
-            <div>
-              <label style={labelStyle}>Supply / Kit *</label>
-              <select required value={form.itemId} onChange={(e) => updateForm({ itemId: e.target.value })} style={touchInput}>
-                <option value="">Select Item</option>
-                {data.items.map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label style={labelStyle}>Quantity *</label>
+              <label style={labelStyle}>{form.txType === 'RECEIPT' ? 'Supplier / Delivery Note *' : 'Note / Purpose *'}</label>
               <input
                 required
-                type="number"
-                min={1}
-                max={isDeductionTx && selectedBatch ? Number(selectedBatch.quantityOnHand) : undefined}
-                value={form.quantity}
-                onChange={(e) => updateForm({ quantity: e.target.value })}
+                value={form.reason}
+                onChange={(e) => updateForm({ reason: e.target.value })}
+                placeholder={form.txType === 'RECEIPT' ? 'e.g. BMC Central Medical Store Challan #412' : 'e.g. Monthly field kit distribution'}
                 style={touchInput}
               />
             </div>
-          </div>
-
-          {form.txType === 'RECEIPT' ? (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
-              <div><label style={labelStyle}>Batch Number</label><input value={form.batchNumber} onChange={(e) => updateForm({ batchNumber: e.target.value })} style={touchInput} /></div>
-              <div><label style={labelStyle}>Expiry Date</label><input type="date" value={form.expiryDate} onChange={(e) => updateForm({ expiryDate: e.target.value })} style={touchInput} /></div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => setInvTab('overview')} style={touchBtn('secondary')}>Back to Stock</button>
+              <button type="submit" disabled={submitting} style={touchBtn('primary')}>
+                {submitting
+                  ? 'Saving...'
+                  : form.txType === 'ISSUE_TO_ASHA'
+                  ? 'Issue Kit to ASHA'
+                  : 'Save Stock Update'}
+              </button>
             </div>
-          ) : (
-            <div>
-              <label style={labelStyle}>Select Batch *</label>
-              <select
-                required
-                value={form.batchId}
-                onChange={(e) => {
-                  const chosenId = e.target.value;
-                  const chosen = availableBatches.find((b) => String(b.batchId) === String(chosenId));
-                  updateForm({
-                    batchId: chosenId,
-                    itemId: !form.itemId && chosen ? String(chosen.itemId) : form.itemId,
-                  });
-                }}
-                style={touchInput}
-              >
-                <option value="">{availableBatches.length > 0 ? 'Select Batch...' : 'No in-stock batches available'}</option>
-                {availableBatches.map((b) => (
-                  <option key={b.batchId} value={b.batchId}>
-                    {b.itemName} · {b.batchNumber} ({b.quantityOnHand} {b.unit} left{b.expiryDate ? ` · Exp ${fmtDate(b.expiryDate)}` : ''})
-                  </option>
-                ))}
-              </select>
-              {availableBatches.length === 0 && (
-                <div style={{ fontSize: '12px', color: '#B45309', marginTop: '4px' }}>
-                  No in-stock batches match this centre &amp; supply.
-                </div>
-              )}
-            </div>
-          )}
+          </form>
+        </Panel>
+      )}
 
-          {form.txType === 'ISSUE_TO_ASHA' && (
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px', gap: '8px' }}>
-                <label style={{ ...labelStyle, marginBottom: 0 }}>ASHA Worker *</label>
-                {hasPerm('ASHA_VIEW') && modalWorkers.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualPhoneMode((m) => !m);
-                      updateForm({ recipientWorkerPhone: '' });
-                    }}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      padding: 0,
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: '#0F766E',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {manualPhoneMode ? 'Pick from list' : 'Enter phone manually'}
-                  </button>
-                )}
-              </div>
-              {hasPerm('ASHA_VIEW') && modalWorkers.length > 0 && !manualPhoneMode ? (
-                <select
-                  required
-                  value={form.recipientWorkerPhone}
-                  onChange={(e) => updateForm({ recipientWorkerPhone: e.target.value })}
-                  style={touchInput}
-                >
-                  <option value="">Select ASHA Worker...</option>
-                  {modalWorkers.map((w) => (
-                    <option key={w.phone} value={w.phone}>{w.name} ({w.phone})</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  required
-                  type="tel"
-                  value={form.recipientWorkerPhone}
-                  onChange={(e) => updateForm({ recipientWorkerPhone: e.target.value })}
-                  placeholder="ASHA mobile number"
-                  style={touchInput}
-                />
-              )}
-            </div>
-          )}
-
-          <div>
-            <label style={labelStyle}>Note *</label>
-            <input required value={form.reason} onChange={(e) => updateForm({ reason: e.target.value })} placeholder="e.g. Monthly kit issue" style={touchInput} />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => setTxOpen(false)} style={touchBtn('secondary')}>Cancel</button>
-            <button type="submit" style={touchBtn('primary')}>Save Update</button>
-          </div>
-        </form>
-      </ModalDialog>
+      {invTab === 'history' && (
+        <Panel
+          title="Supplies & Kits Activity History"
+          right={
+            <select
+              aria-label="Filter stock history"
+              value={historyFilter}
+              onChange={(e) => setHistoryFilter(e.target.value)}
+              style={{ ...touchInput, width: '190px' }}
+            >
+              <option value="ALL">All Updates</option>
+              <option value="ISSUE_TO_ASHA">Issued to ASHA</option>
+              <option value="RECEIPT">New Stock Received</option>
+              <option value="OTHER">Returns &amp; Write-Offs</option>
+            </select>
+          }
+          noPadding
+        >
+          <DataTable
+            columns={[
+              { key: 'createdAt', label: 'When', render: (r) => fmtDateTime(r.createdAt) },
+              {
+                key: 'txType',
+                label: 'Action',
+                render: (r) => (
+                  <StatusBadge
+                    label={TX_TYPE_LABELS[r.txType] || r.txType}
+                    tone={r.txType === 'RECEIPT' ? 'green' : r.txType === 'ISSUE_TO_ASHA' ? 'blue' : 'amber'}
+                    raw
+                  />
+                ),
+              },
+              { key: 'itemName', label: 'Supply / Kit', render: (r) => <strong>{r.itemName}</strong> },
+              { key: 'batchNumber', label: 'Batch' },
+              { key: 'quantityDelta', label: 'Qty Change', align: 'right' },
+              {
+                key: 'reason',
+                label: 'Details',
+                render: (r) => {
+                  const ashaName = r.recipientWorkerPhone ? workerNameByPhone.get(String(r.recipientWorkerPhone).slice(-10)) : null;
+                  return (
+                    <div>
+                      <div>{r.reason || '—'}</div>
+                      {r.recipientWorkerPhone && (
+                        <div style={{ fontSize: '11.5px', color: '#0F766E', fontWeight: 600 }}>
+                          Issued to: {ashaName || r.recipientWorkerPhone}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              { key: 'performedBy', label: 'Updated By' },
+            ]}
+            rows={filteredHistory}
+          />
+        </Panel>
+      )}
     </div>
   );
 }

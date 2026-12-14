@@ -3,9 +3,11 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Building2,
   CalendarClock,
+  Check,
   Eye,
   EyeOff,
   FileText,
+  GitMerge,
   Home,
   MapPin,
   Plus,
@@ -723,6 +725,8 @@ export function MbmcHouseholdManagementPage() {
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [selectedArea, setSelectedArea] = useState(searchParams.get('area') || '');
   const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const [hhTab, setHhTab] = useState('families');
+  const [selectedBuildingFilter, setSelectedBuildingFilter] = useState('');
   const [selectedHousehold, setSelectedHousehold] = useState(null);
   const [householdDocs, setHouseholdDocs] = useState([]);
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -1000,18 +1004,45 @@ export function MbmcHouseholdManagementPage() {
         </div>
       )}
 
-      <div style={{ marginBottom: '20px' }}>
+      {/* Clean View Switcher: Registered Families vs Buildings */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => setHhTab('families')} style={touchBtnStyle(hhTab === 'families' ? 'primary' : 'secondary')}>
+            <Home size={15} />
+            <span>Registered Families ({filteredHouseholds.length})</span>
+          </button>
+          <button type="button" onClick={() => setHhTab('buildings')} style={touchBtnStyle(hhTab === 'buildings' ? 'primary' : 'secondary')}>
+            <Building2 size={15} />
+            <span>Buildings &amp; Streets ({filteredHierarchy.length})</span>
+          </button>
+        </div>
+        {selectedBuildingFilter && (
+          <button
+            type="button"
+            onClick={() => setSelectedBuildingFilter('')}
+            style={touchBtnStyle('secondary')}
+          >
+            Building: {selectedBuildingFilter} · Clear
+          </button>
+        )}
+      </div>
+
+      {hhTab === 'buildings' ? (
         <Panel
           title="Buildings & Streets"
-          subtitle={selectedArea ? `${selectedArea} · ${filteredHierarchy.length} buildings` : `${filteredHierarchy.length} buildings`}
+          subtitle={selectedArea ? `${selectedArea} · ${filteredHierarchy.length} buildings` : 'Click any building to view families inside'}
           noPadding
         >
           <DataTable
             loading={loading}
             error={error}
             onRetry={load}
-            pageSize={8}
+            pageSize={10}
             getRowId={(r) => r.id}
+            onRowClick={(r) => {
+              setSelectedBuildingFilter(r.buildingName);
+              setHhTab('families');
+            }}
             columns={[
               { key: 'facilityName', label: 'Health Centre' },
               { key: 'locality', label: 'Area' },
@@ -1023,101 +1054,121 @@ export function MbmcHouseholdManagementPage() {
                 align: 'right',
                 render: (r) => (Number(r.overdueCount) > 0 ? <StatusBadge label={r.overdueCount} tone="red" /> : '0'),
               },
+              {
+                key: 'open',
+                label: 'Action',
+                render: (r) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedBuildingFilter(r.buildingName);
+                      setHhTab('families');
+                    }}
+                    style={touchBtnStyle('secondary')}
+                  >
+                    View Families
+                  </button>
+                ),
+              },
             ]}
             rows={filteredHierarchy}
           />
         </Panel>
-      </div>
-
-      <Panel
-        title="Registered Families"
-        subtitle={`${filteredHouseholds.length} families${selectedArea ? ` · ${selectedArea}` : ''}`}
-        right={
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontSize: '13px',
-                fontWeight: 600,
-                minHeight: '44px',
-                padding: '0 10px',
-                borderRadius: '8px',
-                border: '1px solid #E2E8F0',
-                backgroundColor: incompleteOnly ? '#FFFBEB' : '#F8FAFC',
-                cursor: 'pointer',
-              }}
-            >
+      ) : (
+        <Panel
+          title="Registered Families"
+          subtitle={`${(selectedBuildingFilter ? filteredHouseholds.filter((h) => (h.buildingName || 'Independent Houses') === selectedBuildingFilter) : filteredHouseholds).length} families${selectedArea ? ` · ${selectedArea}` : ''}`}
+          right={
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  minHeight: '44px',
+                  padding: '0 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #E2E8F0',
+                  backgroundColor: incompleteOnly ? '#FFFBEB' : '#F8FAFC',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={incompleteOnly}
+                  onChange={(e) => setIncompleteOnly(e.target.checked)}
+                  style={{ width: '16px', height: '16px' }}
+                />
+                Incomplete Address
+              </label>
               <input
-                type="checkbox"
-                checked={incompleteOnly}
-                onChange={(e) => setIncompleteOnly(e.target.checked)}
-                style={{ width: '16px', height: '16px' }}
+                type="search"
+                placeholder="Search family or flat..."
+                value={search}
+                onChange={(e) => updateSearch(e.target.value)}
+                style={{ ...touchInputStyle, width: '220px' }}
               />
-              Incomplete Address
-            </label>
-            <input
-              type="search"
-              placeholder="Search family or flat..."
-              value={search}
-              onChange={(e) => updateSearch(e.target.value)}
-              style={{ ...touchInputStyle, width: '220px' }}
-            />
-          </div>
-        }
-        noPadding
-      >
-        <DataTable
-          loading={loading}
-          error={error}
-          onRetry={load}
-          onRowClick={openHouseholdDetail}
-          columns={[
-            { key: 'headName', label: 'Head of Family', render: (r) => <strong>{r.headName}</strong> },
-            {
-              key: 'address',
-              label: 'House / Flat',
-              render: (r) => (
-                <div style={{ fontSize: '12.5px' }}>
-                  {r.buildingName
-                    ? `${r.buildingName} · Flat ${r.flatUnitNumber || '—'}`
-                    : `House #${r.houseNumber || '—'}`}
-                  <div style={{ color: '#64748B', fontSize: '11.5px' }}>{r.villageName}</div>
-                </div>
-              ),
-            },
-            { key: 'ashaWorkerName', label: 'Assigned ASHA', render: (r) => r.ashaWorkerName || r.ashaWorkerPhone },
-            { key: 'memberCount', label: 'Members', align: 'right' },
-            {
-              key: 'visitStatus',
-              label: 'Care & Visit',
-              render: (r) => {
-                const health = familyHealthMap[r.id] || { pregnant: 0, childUnder5: 0 };
-                const due = isHouseholdVisitDue(r);
-                return (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                    <StatusBadge label={due ? 'Visit Due' : 'Visited'} tone={due ? 'amber' : 'green'} />
-                    {health.pregnant > 0 && <StatusBadge label="Pregnant Mother" tone="blue" />}
-                    {health.childUnder5 > 0 && <StatusBadge label="Child <5" tone="teal" />}
+            </div>
+          }
+          noPadding
+        >
+          <DataTable
+            loading={loading}
+            error={error}
+            onRetry={load}
+            onRowClick={openHouseholdDetail}
+            columns={[
+              { key: 'headName', label: 'Head of Family', render: (r) => <strong>{r.headName}</strong> },
+              {
+                key: 'address',
+                label: 'House / Flat',
+                render: (r) => (
+                  <div style={{ fontSize: '12.5px' }}>
+                    {r.buildingName
+                      ? `${r.buildingName} · Flat ${r.flatUnitNumber || '—'}`
+                      : `House #${r.houseNumber || '—'}`}
+                    <div style={{ color: '#64748B', fontSize: '11.5px' }}>{r.villageName}</div>
                   </div>
-                );
+                ),
               },
-            },
-            { key: 'lastVisitedAt', label: 'Last Visit', render: (r) => fmtDate(r.lastVisitedAt) },
-            {
-              key: 'actions',
-              label: 'Details',
-              render: (r) => (
-                <button type="button" onClick={() => openHouseholdDetail(r)} style={touchBtnStyle('secondary')}>
-                  Inspect
-                </button>
-              ),
-            },
-          ]}
-          rows={filteredHouseholds}
-        />
-      </Panel>
+              { key: 'ashaWorkerName', label: 'Assigned ASHA', render: (r) => r.ashaWorkerName || r.ashaWorkerPhone },
+              { key: 'memberCount', label: 'Members', align: 'right' },
+              {
+                key: 'visitStatus',
+                label: 'Care & Visit',
+                render: (r) => {
+                  const health = familyHealthMap[r.id] || { pregnant: 0, childUnder5: 0 };
+                  const due = isHouseholdVisitDue(r);
+                  return (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                      <StatusBadge label={due ? 'Visit Due' : 'Visited'} tone={due ? 'amber' : 'green'} />
+                      {health.pregnant > 0 && <StatusBadge label="Pregnant Mother" tone="blue" />}
+                      {health.childUnder5 > 0 && <StatusBadge label="Child <5" tone="teal" />}
+                    </div>
+                  );
+                },
+              },
+              { key: 'lastVisitedAt', label: 'Last Visit', render: (r) => fmtDate(r.lastVisitedAt) },
+              {
+                key: 'actions',
+                label: 'Details',
+                render: (r) => (
+                  <button type="button" onClick={() => openHouseholdDetail(r)} style={touchBtnStyle('secondary')}>
+                    Inspect
+                  </button>
+                ),
+              },
+            ]}
+            rows={
+              selectedBuildingFilter
+                ? filteredHouseholds.filter((h) => (h.buildingName || 'Independent Houses') === selectedBuildingFilter)
+                : filteredHouseholds
+            }
+          />
+        </Panel>
+      )}
 
       <DetailDrawer
         open={Boolean(selectedHousehold)}
@@ -1224,11 +1275,13 @@ export function MbmcBeneficiaryManagementPage() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [programme, setProgramme] = useState(searchParams.get('programme') || '');
+  const [viewTab, setViewTab] = useState(searchParams.get('view') === 'duplicates' ? 'duplicates' : 'people');
   const [unmask, setUnmask] = useState(false);
   const [detail, setDetail] = useState(null);
   const [benDocs, setBenDocs] = useState([]);
   const [previewDoc, setPreviewDoc] = useState(null);
   const [dupDialog, setDupDialog] = useState(null);
+  const [keepChoice, setKeepChoice] = useState('A');
   const [dupReason, setDupReason] = useState('');
 
   const load = useCallback(async () => {
@@ -1242,12 +1295,12 @@ export function MbmcBeneficiaryManagementPage() {
           search: search || undefined,
           unmask,
         }),
-        mbmcApi.duplicateCandidates(),
+        mbmcApi.duplicateCandidates(unmask),
       ]);
       setRows(bRows);
       setDups(dRows);
     } catch (e) {
-      setError(e.message || 'Unable to load people & patients');
+      setError(e.message || 'Unable to load people & duplicate matches');
     } finally {
       setLoading(false);
     }
@@ -1260,6 +1313,7 @@ export function MbmcBeneficiaryManagementPage() {
   function updateFilter(key, val) {
     if (key === 'q') setSearch(val);
     if (key === 'programme') setProgramme(val);
+    if (key === 'view') setViewTab(val === 'duplicates' ? 'duplicates' : 'people');
     const next = new URLSearchParams(searchParams);
     if (val) next.set(key, val);
     else next.delete(key);
@@ -1280,24 +1334,25 @@ export function MbmcBeneficiaryManagementPage() {
     }
   }
 
-  function openDupDialog(pair, decision) {
-    setDupDialog({ pair, decision });
+  function openDupCompare(pair) {
+    setDupDialog(pair);
+    setKeepChoice('A');
     setDupReason('');
   }
 
-  async function submitDupResolution(e) {
-    e.preventDefault();
+  async function submitDupResolution(decision) {
     if (!dupDialog || !hasPerm('HOUSEHOLD_MANAGE')) return;
-    const { pair, decision } = dupDialog;
-    const note = dupReason.trim() || (decision === 'ARCHIVE_DUPLICATE' ? 'Confirmed duplicate entry' : 'Verified separate person');
+    const keepMemberId = keepChoice === 'B' ? dupDialog.memberBId : dupDialog.memberAId;
+    const archiveMemberId = keepChoice === 'B' ? dupDialog.memberAId : dupDialog.memberBId;
+    const note = dupReason.trim() || (decision === 'ARCHIVE_DUPLICATE' ? 'Confirmed duplicate entry across ASHA records' : 'Verified separate person');
     try {
       await mbmcApi.resolveDuplicate({
-        keepMemberId: pair.memberAId,
-        archiveMemberId: pair.memberBId,
+        keepMemberId,
+        archiveMemberId,
         decision,
         reason: note,
       });
-      toast.success(decision === 'ARCHIVE_DUPLICATE' ? 'Duplicate merged' : 'Entries kept separate');
+      toast.success(decision === 'ARCHIVE_DUPLICATE' ? 'Duplicate merged & history kept' : 'Entries kept separate');
       setDupDialog(null);
       setDupReason('');
       load();
@@ -1309,8 +1364,8 @@ export function MbmcBeneficiaryManagementPage() {
   return (
     <div>
       <PageHeader
-        title="People & Patients"
-        subtitle="Health status, visits & records"
+        title="People & Duplicate Check"
+        subtitle="Member health records and cross-ASHA duplicate matching"
         actions={
           hasPerm('BENEFICIARY_SENSITIVE_UNMASK') && (
             <button type="button" onClick={() => setUnmask((u) => !u)} style={touchBtnStyle(unmask ? 'danger' : 'secondary')}>
@@ -1321,146 +1376,359 @@ export function MbmcBeneficiaryManagementPage() {
         }
       />
 
-      {dups.length > 0 && (
-        <div style={{ marginBottom: '20px' }}>
-          <Panel
-            title={`Possible Duplicates (${dups.length})`}
-            subtitle="Review matching names"
-            noPadding
-          >
-            <DataTable
-              pageSize={5}
-              columns={[
-                { key: 'memberAName', label: 'First Entry', render: (r) => `${r.memberAName} (${r.memberAAge ?? '?'} yrs, ${r.villageA || '—'})` },
-                { key: 'memberBName', label: 'Second Entry', render: (r) => `${r.memberBName} (${r.memberBAge ?? '?'} yrs, ${r.villageB || '—'})` },
-                ...(hasPerm('HOUSEHOLD_MANAGE')
-                  ? [
-                      {
-                        key: 'actions',
-                        label: 'Decision',
-                        render: (r) => (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                            <button type="button" onClick={() => openDupDialog(r, 'NOT_DUPLICATE')} style={touchBtnStyle('secondary')}>
-                              Keep Separate
-                            </button>
-                            <button type="button" onClick={() => openDupDialog(r, 'ARCHIVE_DUPLICATE')} style={touchBtnStyle('danger')}>
-                              Merge Duplicate
-                            </button>
-                          </div>
-                        ),
-                      },
-                    ]
-                  : []),
-              ]}
-              rows={dups}
-            />
-          </Panel>
-        </div>
+      {/* Top Mode Switcher: All People vs Duplicate Review */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
+        <button
+          type="button"
+          onClick={() => updateFilter('view', '')}
+          style={touchBtnStyle(viewTab === 'people' ? 'primary' : 'secondary')}
+        >
+          <Users size={15} />
+          <span>All People ({rows.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => updateFilter('view', 'duplicates')}
+          style={{
+            ...touchBtnStyle(viewTab === 'duplicates' ? 'primary' : 'secondary'),
+            borderColor: dups.length > 0 && viewTab !== 'duplicates' ? '#F59E0B' : undefined,
+            backgroundColor: dups.length > 0 && viewTab !== 'duplicates' ? '#FFFBEB' : undefined,
+            color: dups.length > 0 && viewTab !== 'duplicates' ? '#B45309' : undefined,
+          }}
+        >
+          <GitMerge size={15} />
+          <span>Duplicate Matches ({dups.length})</span>
+        </button>
+      </div>
+
+      {viewTab === 'duplicates' ? (
+        <Panel
+          title={`Cross-ASHA Duplicate Review (${dups.length})`}
+          subtitle="Click Compare Details to inspect matching name, family record, mobile number, and ASHA worker"
+          noPadding
+        >
+          <DataTable
+            loading={loading}
+            error={error}
+            onRetry={load}
+            onRowClick={openDupCompare}
+            emptyMessage="No duplicate or overlapping records found."
+            columns={[
+              {
+                key: 'memberAName',
+                label: 'First Record',
+                render: (r) => (
+                  <div>
+                    <strong>{r.memberAName}</strong>
+                    <div style={{ fontSize: '12px', color: '#475569' }}>
+                      {r.memberAAge ?? '?'} yrs · Family: {r.headNameA || '—'}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: '#0F766E', fontWeight: 600 }}>
+                      ASHA: {r.ashaNameA || '—'}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'memberBName',
+                label: 'Matching Record',
+                render: (r) => (
+                  <div>
+                    <strong>{r.memberBName}</strong>
+                    <div style={{ fontSize: '12px', color: '#475569' }}>
+                      {r.memberBAge ?? '?'} yrs · Family: {r.headNameB || '—'}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: r.crossAsha ? '#B45309' : '#0F766E', fontWeight: 600 }}>
+                      ASHA: {r.ashaNameB || '—'}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'matchScore',
+                label: 'Matched Fields',
+                render: (r) => (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                    <StatusBadge label={`${r.matchScore ?? 85}% Match`} tone="blue" raw />
+                    {r.crossAsha && <StatusBadge label="2 ASHAs" tone="amber" raw />}
+                    {(r.matchedCriteria || [])
+                      .filter((c) => c.matched && c.key !== 'asha')
+                      .slice(0, 3)
+                      .map((c) => (
+                        <StatusBadge key={c.key} label={c.label} tone="green" raw />
+                      ))}
+                  </div>
+                ),
+              },
+              {
+                key: 'actions',
+                label: 'Details',
+                render: (r) => (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openDupCompare(r);
+                    }}
+                    style={touchBtnStyle('primary')}
+                  >
+                    Compare Details
+                  </button>
+                ),
+              },
+            ]}
+            rows={dups}
+          />
+        </Panel>
+      ) : (
+        <Panel
+          title="People & Patients"
+          subtitle={`${rows.length} registered members`}
+          right={
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', width: '100%', maxWidth: '420px' }}>
+              <select
+                aria-label="Filter by health group"
+                value={programme}
+                onChange={(e) => updateFilter('programme', e.target.value)}
+                style={{ ...touchInputStyle, flex: '0 1 175px', minWidth: '150px' }}
+              >
+                <option value="">All Groups</option>
+                <option value="MATERNAL">Pregnant Mother</option>
+                <option value="HRP">High-Risk Pregnancy</option>
+                <option value="CHILD">Child (&le;5 yrs)</option>
+                <option value="NCD">Long-Term Care (NCD)</option>
+              </select>
+              <input
+                type="search"
+                placeholder="Search person or building..."
+                value={search}
+                onChange={(e) => updateFilter('q', e.target.value)}
+                style={{ ...touchInputStyle, flex: '1 1 180px', minWidth: '160px' }}
+              />
+            </div>
+          }
+          noPadding
+        >
+          <DataTable
+            loading={loading}
+            error={error}
+            onRetry={load}
+            onRowClick={openDetail}
+            columns={[
+              { key: 'name', label: 'Person', render: (r) => <strong>{r.name}</strong> },
+              { key: 'age', label: 'Age / Sex', render: (r) => `${r.age ?? '—'} / ${r.gender || '—'}` },
+              { key: 'familyHeadName', label: 'Family & Area', render: (r) => `${r.familyHeadName} · ${r.buildingName || r.villageName || '—'}` },
+              {
+                key: 'flags',
+                label: 'Health Priority',
+                render: (r) => (
+                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                    {r.isPregnant && (
+                      <StatusBadge
+                        label={r.isHrp ? 'High-Risk Pregnancy' : 'Pregnant Mother'}
+                        tone={r.isHrp ? 'red' : 'blue'}
+                      />
+                    )}
+                    {r.age != null && Number(r.age) < 5 && <StatusBadge label="Child <5" tone="teal" />}
+                    {r.hasChronicCondition && <StatusBadge label={r.chronicConditionType || 'Long-Term Care'} tone="amber" />}
+                    {r.isAbhaLinked && <StatusBadge label="Health ID Linked" tone="green" />}
+                  </div>
+                ),
+              },
+              {
+                key: 'actions',
+                label: 'Details',
+                render: (r) => (
+                  <button type="button" onClick={() => openDetail(r)} style={touchBtnStyle('secondary')}>
+                    Inspect
+                  </button>
+                ),
+              },
+            ]}
+            rows={rows}
+          />
+        </Panel>
       )}
 
-      <Panel
-        title="People & Patients"
-        subtitle={`${rows.length} people`}
-        right={
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', width: '100%', maxWidth: '420px' }}>
-            <select
-              aria-label="Filter by health group"
-              value={programme}
-              onChange={(e) => updateFilter('programme', e.target.value)}
-              style={{ ...touchInputStyle, flex: '0 1 175px', minWidth: '150px' }}
-            >
-              <option value="">All Groups</option>
-              <option value="MATERNAL">Pregnant Mother</option>
-              <option value="HRP">High-Risk Pregnancy</option>
-              <option value="CHILD">Child (&le;5 yrs)</option>
-              <option value="NCD">Long-Term Care (NCD)</option>
-            </select>
-            <input
-              type="search"
-              placeholder="Search person or building..."
-              value={search}
-              onChange={(e) => updateFilter('q', e.target.value)}
-              style={{ ...touchInputStyle, flex: '1 1 180px', minWidth: '160px' }}
-            />
-          </div>
-        }
-        noPadding
-      >
-        <DataTable
-          loading={loading}
-          error={error}
-          onRetry={load}
-          onRowClick={openDetail}
-          columns={[
-            { key: 'name', label: 'Person', render: (r) => <strong>{r.name}</strong> },
-            { key: 'age', label: 'Age / Sex', render: (r) => `${r.age ?? '—'} / ${r.gender || '—'}` },
-            { key: 'familyHeadName', label: 'Family & Area', render: (r) => `${r.familyHeadName} · ${r.buildingName || r.villageName || '—'}` },
-            {
-              key: 'flags',
-              label: 'Health Priority',
-              render: (r) => (
-                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                  {r.isPregnant && (
-                    <StatusBadge
-                      label={r.isHrp ? 'High-Risk Pregnancy' : 'Pregnant Mother'}
-                      tone={r.isHrp ? 'red' : 'blue'}
-                    />
-                  )}
-                  {r.age != null && Number(r.age) < 5 && <StatusBadge label="Child <5" tone="teal" />}
-                  {r.hasChronicCondition && <StatusBadge label={r.chronicConditionType || 'Long-Term Care'} tone="amber" />}
-                  {r.isAbhaLinked && <StatusBadge label="Health ID Linked" tone="green" />}
-                </div>
-              ),
-            },
-            {
-              key: 'actions',
-              label: 'Details',
-              render: (r) => (
-                <button type="button" onClick={() => openDetail(r)} style={touchBtnStyle('secondary')}>
-                  Inspect
-                </button>
-              ),
-            },
-          ]}
-          rows={rows}
-        />
-      </Panel>
-
+      {/* Mini Comparison Popup for Cross-ASHA Duplicate Review */}
       <ModalDialog
         open={Boolean(dupDialog)}
-        title={dupDialog?.decision === 'ARCHIVE_DUPLICATE' ? 'Merge Duplicate Entry' : 'Keep Entries Separate'}
+        title="Duplicate Record Match Comparison"
+        width="760px"
         onClose={() => setDupDialog(null)}
       >
         {dupDialog && (
-          <form onSubmit={submitDupResolution} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ fontSize: '13px', color: '#334155', lineHeight: 1.45, backgroundColor: '#F8FAFC', padding: '10px 12px', borderRadius: '8px', border: '1px solid #E2E8F0' }}>
-              <div><strong>Entry 1:</strong> {dupDialog.pair.memberAName} ({dupDialog.pair.memberAAge ?? '?'} yrs, {dupDialog.pair.villageA || '—'})</div>
-              <div style={{ marginTop: '4px' }}><strong>Entry 2:</strong> {dupDialog.pair.memberBName} ({dupDialog.pair.memberBAge ?? '?'} yrs, {dupDialog.pair.villageB || '—'})</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '8px',
+                padding: '10px 12px',
+                borderRadius: '10px',
+                backgroundColor: dupDialog.crossAsha ? '#FFFBEB' : '#EFF6FF',
+                border: `1px solid ${dupDialog.crossAsha ? '#FDE68A' : '#BFDBFE'}`,
+              }}
+            >
+              <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+                {dupDialog.crossAsha
+                  ? 'Same person entered under two different ASHA workers'
+                  : 'Possible duplicate record in the same area'}
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <StatusBadge label={`${dupDialog.matchScore ?? 85}% Match Confidence`} tone="blue" raw />
+                {dupDialog.crossAsha && <StatusBadge label="Cross-ASHA Entry" tone="amber" raw />}
+              </div>
             </div>
+
+            {/* Complete Matching Checklist */}
             <div>
-              <label style={labelStyle}>Reason (optional or short note)</label>
-              <input
-                value={dupReason}
-                onChange={(e) => setDupReason(e.target.value)}
-                placeholder={dupDialog.decision === 'ARCHIVE_DUPLICATE' ? 'e.g. Same person registered twice' : 'e.g. Different family members'}
-                style={touchInputStyle}
-              />
+              <div style={{ fontSize: '12px', fontWeight: 800, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
+                Matching Criteria Breakdown
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px' }}>
+                {(dupDialog.matchedCriteria || []).map((c) => {
+                  const isAshaDiff = c.key === 'asha' && c.matched;
+                  const toneBg = isAshaDiff ? '#FFFBEB' : c.matched ? '#ECFDF5' : '#F8FAFC';
+                  const toneBorder = isAshaDiff ? '#FDE68A' : c.matched ? '#A7F3D0' : '#E2E8F0';
+                  const badgeColor = isAshaDiff ? '#B45309' : c.matched ? '#065F46' : '#64748B';
+                  return (
+                    <div
+                      key={c.key}
+                      style={{
+                        padding: '9px 11px',
+                        borderRadius: '9px',
+                        border: `1px solid ${toneBorder}`,
+                        backgroundColor: toneBg,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '3px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>{c.label}</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', fontWeight: 800, color: badgeColor }}>
+                          {c.matched && <Check size={12} />}
+                          {c.badge}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: '#334155' }}>
+                        <strong>A:</strong> {c.valueA} &nbsp;|&nbsp; <strong>B:</strong> {c.valueB}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => setDupDialog(null)} style={touchBtnStyle('secondary')}>Cancel</button>
-              <button type="submit" style={touchBtnStyle(dupDialog.decision === 'ARCHIVE_DUPLICATE' ? 'danger' : 'primary')}>
-                {dupDialog.decision === 'ARCHIVE_DUPLICATE' ? 'Merge Duplicate' : 'Keep Separate'}
-              </button>
+
+            {/* Side-by-Side Primary Selection */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '10px' }}>
+              {[
+                {
+                  key: 'A',
+                  heading: 'Record A',
+                  name: dupDialog.memberAName,
+                  age: dupDialog.memberAAge,
+                  gender: dupDialog.memberAGender,
+                  phone: dupDialog.phoneA,
+                  head: dupDialog.headNameA,
+                  addr: dupDialog.addressA || dupDialog.villageA,
+                  asha: dupDialog.ashaNameA,
+                  facility: dupDialog.facilityA,
+                },
+                {
+                  key: 'B',
+                  heading: 'Record B',
+                  name: dupDialog.memberBName,
+                  age: dupDialog.memberBAge,
+                  gender: dupDialog.memberBGender,
+                  phone: dupDialog.phoneB,
+                  head: dupDialog.headNameB,
+                  addr: dupDialog.addressB || dupDialog.villageB,
+                  asha: dupDialog.ashaNameB,
+                  facility: dupDialog.facilityB,
+                },
+              ].map((rec) => {
+                const selected = keepChoice === rec.key;
+                return (
+                  <label
+                    key={rec.key}
+                    style={{
+                      padding: '12px',
+                      borderRadius: '10px',
+                      border: selected ? '2px solid #0F766E' : '1px solid #CBD5E1',
+                      backgroundColor: selected ? '#F0FDFA' : '#FFFFFF',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '5px',
+                      fontSize: '12.5px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
+                      <strong style={{ fontSize: '13.5px', color: '#0F172A' }}>{rec.heading}: {rec.name}</strong>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', fontWeight: 700, color: selected ? '#0F766E' : '#64748B' }}>
+                        <input
+                          type="radio"
+                          name="keepPrimaryRecord"
+                          checked={selected}
+                          onChange={() => setKeepChoice(rec.key)}
+                          style={{ accentColor: '#0F766E' }}
+                        />
+                        Keep as Primary
+                      </span>
+                    </div>
+                    <div><strong>Age / Sex:</strong> {rec.age ?? '?'} yrs {rec.gender ? `· ${rec.gender}` : ''}</div>
+                    <div><strong>Mobile:</strong> {rec.phone || '—'}</div>
+                    <div><strong>Family Head:</strong> {rec.head || '—'}</div>
+                    <div><strong>Address:</strong> {rec.addr || '—'}</div>
+                    <div><strong>ASHA Worker:</strong> {rec.asha || '—'} ({rec.facility || 'Centre'})</div>
+                  </label>
+                );
+              })}
             </div>
-          </form>
+
+            {hasPerm('HOUSEHOLD_MANAGE') ? (
+              <>
+                <div>
+                  <label style={labelStyle}>Resolution Note (optional)</label>
+                  <input
+                    value={dupReason}
+                    onChange={(e) => setDupReason(e.target.value)}
+                    placeholder="e.g. Verified same person across two ASHA beats — keep history unified"
+                    style={touchInputStyle}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                  <button type="button" onClick={() => setDupDialog(null)} style={touchBtnStyle('secondary')}>
+                    Close
+                  </button>
+                  <button type="button" onClick={() => submitDupResolution('NOT_DUPLICATE')} style={touchBtnStyle('secondary')}>
+                    Keep Both Separate
+                  </button>
+                  <button type="button" onClick={() => submitDupResolution('ARCHIVE_DUPLICATE')} style={touchBtnStyle('primary')}>
+                    Merge &amp; Keep Record {keepChoice}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="button" onClick={() => setDupDialog(null)} style={touchBtnStyle('secondary')}>
+                  Close
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </ModalDialog>
 
       <DetailDrawer
         open={Boolean(detail)}
-        breadcrumbs={['Health Control', 'People & Patients', detail?.beneficiary?.name || 'Record']}
+        breadcrumbs={['Health Control', 'People & Duplicate Check', detail?.beneficiary?.name || 'Record']}
         title={detail?.beneficiary?.name || 'Patient Record'}
-        subtitle={`#${detail?.beneficiary?.id} · ${detail?.beneficiary?.facility_name || 'MBMC'}`}
+        subtitle={`${detail?.beneficiary?.building_name || detail?.beneficiary?.village_name || 'Municipal Area'} · ${detail?.beneficiary?.facility_name || 'Health Centre'}`}
         backLabel="Back"
         onClose={() => setDetail(null)}
       >

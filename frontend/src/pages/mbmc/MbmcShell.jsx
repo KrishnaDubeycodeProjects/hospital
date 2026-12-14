@@ -31,39 +31,39 @@ import { LoadingBlock, MbmcContext, NoticeBanner } from './mbmcUi';
 
 const NAV_GROUPS = [
   {
-    heading: 'Daily Work',
+    heading: 'Command Desk',
     items: [
       { to: '/mbmc', end: true, label: 'Overview', icon: LayoutDashboard, perm: 'OVERVIEW_VIEW' },
-      { to: '/mbmc/reports', label: 'PDF Reports', icon: BarChart3, perm: 'REPORT_VIEW' },
-      { to: '/mbmc/assignments', label: 'ASHA Work', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/assignments', label: 'ASHA Field Work', icon: ClipboardList, perm: 'ASSIGNMENT_VIEW' },
+      { to: '/mbmc/reports', label: 'Reports & PDF', icon: BarChart3, perm: 'REPORT_VIEW' },
     ],
   },
   {
-    heading: 'Workers & Families',
+    heading: 'Workers & Records',
     items: [
       { to: '/mbmc/ashas', label: 'ASHA Workers', icon: UserCheck, perm: 'ASHA_VIEW' },
       { to: '/mbmc/households', label: 'Families & Houses', icon: Home, perm: 'HOUSEHOLD_VIEW' },
-      { to: '/mbmc/beneficiaries', label: 'People & Patients', icon: Users, perm: 'BENEFICIARY_VIEW' },
-      { to: '/mbmc/incentives', label: 'Incentives', icon: Award, perm: 'INCENTIVE_VIEW' },
-      { to: '/mbmc/documents', label: 'Forms & Circulars', icon: FileText, perm: 'DOCUMENT_VIEW' },
-      { to: '/mbmc/organisation', label: 'Centres & Areas', icon: Building2, perm: 'ORG_VIEW' },
+      { to: '/mbmc/beneficiaries', label: 'People & Duplicates', icon: Users, perm: 'BENEFICIARY_VIEW' },
+      { to: '/mbmc/incentives', label: 'Incentive Claims', icon: Award, perm: 'INCENTIVE_VIEW' },
     ],
   },
   {
-    heading: 'Programmes',
+    heading: 'Health Programmes',
     items: [
       { to: '/mbmc/programmes/mch', label: 'Maternal & Child', icon: Baby, perm: 'PROGRAMME_MCH_VIEW' },
       { to: '/mbmc/programmes/immunisation', label: 'Child Vaccines', icon: Syringe, perm: 'PROGRAMME_IMMUNIZATION_VIEW' },
       { to: '/mbmc/programmes/ncd', label: 'BP & Sugar', icon: HeartPulse, perm: 'PROGRAMME_NCD_VIEW' },
       { to: '/mbmc/programmes/tb', label: 'TB Follow-up', icon: ShieldAlert, perm: 'PROGRAMME_TB_VIEW' },
-      { to: '/mbmc/programmes/vector', label: 'Fever & Vector', icon: Bug, perm: 'PROGRAMME_VECTOR_VIEW' },
+      { to: '/mbmc/programmes/vector', label: 'Mosquito & Fever', icon: Bug, perm: 'PROGRAMME_VECTOR_VIEW' },
       { to: '/mbmc/programmes/outreach', label: 'Health Camps', icon: Tent, perm: 'OVERVIEW_VIEW' },
     ],
   },
   {
-    heading: 'Administration',
+    heading: 'Resources & Setup',
     items: [
       { to: '/mbmc/inventory', label: 'Supplies & Kits', icon: Package, perm: 'INVENTORY_VIEW' },
+      { to: '/mbmc/documents', label: 'Forms & Circulars', icon: FileText, perm: 'DOCUMENT_VIEW' },
+      { to: '/mbmc/organisation', label: 'Centres & Wards', icon: Building2, perm: 'ORG_VIEW' },
       { to: '/mbmc/users', label: 'Officers', icon: ShieldCheck, perm: 'USER_VIEW' },
     ],
   },
@@ -305,13 +305,13 @@ export default function MbmcShell() {
           <div style={{ padding: '16px 18px', borderBottom: '1px solid #1E293B', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
               <div style={{ width: '36px', height: '36px', borderRadius: '9px', backgroundColor: '#0F766E', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, color: '#FFF', fontSize: '13px', flexShrink: 0 }}>
-                MB
+                AF
               </div>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 800, fontSize: '14.5px', color: '#FFFFFF', lineHeight: 1.2 }}>
-                  MBMC Health Control
+                  Municipal Health Control
                 </div>
-                <div style={{ fontSize: '11px', color: '#94A3B8' }}>Public Health Department</div>
+                <div style={{ fontSize: '11px', color: '#94A3B8' }}>AarogyaFlow Command Portal</div>
               </div>
             </div>
             <button
@@ -439,7 +439,7 @@ export default function MbmcShell() {
               </button>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  MBMC Health Control
+                  Municipal Health Control
                 </div>
                 <div style={{ fontSize: '12px', color: '#64748B', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {activeNavItem.label} · {activeFacilityName}

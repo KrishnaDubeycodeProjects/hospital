@@ -84,6 +84,7 @@ export function MbmcOrganisationPage() {
   const toast = useToast();
   const [tree, setTree] = useState({ units: [], facilities: [], serviceAreas: [] });
   const [loading, setLoading] = useState(true);
+  const [orgTab, setOrgTab] = useState('centres'); // 'centres' | 'wards' | 'areas'
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [facModal, setFacModal] = useState(false);
@@ -180,34 +181,52 @@ export function MbmcOrganisationPage() {
   return (
     <div>
       <PageHeader
-        title="Centres & Areas"
-        subtitle="Wards, local areas & health centres"
+        title="Centres & Wards"
+        subtitle="Municipal health centres, administrative wards, and ASHA beat areas"
         actions={
           hasPerm('ORG_MANAGE') && (
             <>
-              <button type="button" onClick={() => setUnitModal(true)} style={touchBtnStyle('secondary')}>
-                <Plus size={15} /> Add Ward
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAreaForm((prev) => ({ ...prev, facilityId: prev.facilityId || String(tree.facilities?.[0]?.id || '') }));
-                  setAreaModal(true);
-                }}
-                style={touchBtnStyle('secondary')}
-              >
-                <MapPin size={15} /> Add Area
-              </button>
-              <button type="button" onClick={() => setFacModal(true)} style={touchBtnStyle('primary')}>
-                <Building2 size={15} /> Add Centre
-              </button>
+              {orgTab === 'wards' && (
+                <button type="button" onClick={() => setUnitModal(true)} style={touchBtnStyle('primary')}>
+                  <Plus size={15} /> Add Ward
+                </button>
+              )}
+              {orgTab === 'areas' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAreaForm((prev) => ({ ...prev, facilityId: prev.facilityId || String(tree.facilities?.[0]?.id || '') }));
+                    setAreaModal(true);
+                  }}
+                  style={touchBtnStyle('primary')}
+                >
+                  <MapPin size={15} /> Add Area
+                </button>
+              )}
+              {orgTab === 'centres' && (
+                <button type="button" onClick={() => setFacModal(true)} style={touchBtnStyle('primary')}>
+                  <Building2 size={15} /> Add Centre
+                </button>
+              )}
             </>
           )
         }
       />
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px', marginBottom: '20px' }}>
-        <Panel title="Wards & Zones" subtitle={`${tree.units.length} wards`} noPadding>
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
+        <button type="button" onClick={() => setOrgTab('centres')} style={touchBtnStyle(orgTab === 'centres' ? 'primary' : 'secondary')}>
+          <Building2 size={15} /> Health Centres ({filteredFacs.length})
+        </button>
+        <button type="button" onClick={() => setOrgTab('wards')} style={touchBtnStyle(orgTab === 'wards' ? 'primary' : 'secondary')}>
+          <ShieldCheck size={15} /> Wards &amp; Zones ({tree.units.length})
+        </button>
+        <button type="button" onClick={() => setOrgTab('areas')} style={touchBtnStyle(orgTab === 'areas' ? 'primary' : 'secondary')}>
+          <MapPin size={15} /> Local Areas ({tree.serviceAreas.length})
+        </button>
+      </div>
+
+      {orgTab === 'wards' && (
+        <Panel title="Wards & Zones" subtitle={`${tree.units.length} municipal units`} noPadding>
           <DataTable
             columns={[
               {
@@ -222,8 +241,10 @@ export function MbmcOrganisationPage() {
             rows={tree.units}
           />
         </Panel>
+      )}
 
-        <Panel title="Local Areas" subtitle={`${tree.serviceAreas.length} areas`} noPadding>
+      {orgTab === 'areas' && (
+        <Panel title="Local Areas" subtitle={`${tree.serviceAreas.length} service beats`} noPadding>
           <DataTable
             columns={[
               { key: 'name', label: 'Area', render: (r) => <strong>{r.name}</strong> },
@@ -234,74 +255,76 @@ export function MbmcOrganisationPage() {
             rows={tree.serviceAreas}
           />
         </Panel>
-      </div>
+      )}
 
-      <Panel
-        title="Health Centres"
-        subtitle={`${filteredFacs.length} centres`}
-        right={
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', width: '100%', maxWidth: '380px' }}>
-            <input
-              type="search"
-              placeholder="Search centre or code..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{ ...touchInputStyle, flex: '1 1 170px', minWidth: '150px' }}
-            />
-            <select
-              aria-label="Filter by centre type"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              style={{ ...touchInputStyle, flex: '0 1 150px', minWidth: '130px' }}
-            >
-              <option value="">All Types</option>
-              <option value="UHC">Health Centre (UHC)</option>
-              <option value="UHWC">Wellness Clinic (UHWC)</option>
-              <option value="SUB_CENTRE">Clinic / Sub-Centre</option>
-              <option value="HOSPITAL">Hospital</option>
-            </select>
-          </div>
-        }
-        noPadding
-      >
-        <DataTable
-          columns={[
-            { key: 'code', label: 'Code' },
-            {
-              key: 'name',
-              label: 'Health Centre',
-              render: (r) => (
-                <div>
-                  <strong>{r.name}</strong>
-                  {r.sourceNote && <div style={{ fontSize: '11.5px', color: '#64748B' }}>{r.sourceNote}</div>}
-                </div>
-              ),
-            },
-            {
-              key: 'facilityType',
-              label: 'Type',
-              render: (r) => <StatusBadge label={CENTRE_TYPE_LABELS[r.facilityType] || r.facilityType} tone="blue" />,
-            },
-            { key: 'officerInCharge', label: 'Medical Officer' },
-            { key: 'ashaCount', label: 'ASHAs', align: 'right' },
-            { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
-            ...(hasPerm('ORG_MANAGE')
-              ? [
-                  {
-                    key: 'actions',
-                    label: 'Action',
-                    render: (r) => (
-                      <button type="button" onClick={() => toggleStatus(r)} style={touchBtnStyle('secondary')}>
-                        {r.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                      </button>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-          rows={filteredFacs}
-        />
-      </Panel>
+      {orgTab === 'centres' && (
+        <Panel
+          title="Health Centres"
+          subtitle={`${filteredFacs.length} centres`}
+          right={
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', width: '100%', maxWidth: '380px' }}>
+              <input
+                type="search"
+                placeholder="Search centre or code..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                style={{ ...touchInputStyle, flex: '1 1 170px', minWidth: '150px' }}
+              />
+              <select
+                aria-label="Filter by centre type"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                style={{ ...touchInputStyle, flex: '0 1 150px', minWidth: '130px' }}
+              >
+                <option value="">All Types</option>
+                <option value="UHC">Health Centre (UHC)</option>
+                <option value="UHWC">Wellness Clinic (UHWC)</option>
+                <option value="SUB_CENTRE">Clinic / Sub-Centre</option>
+                <option value="HOSPITAL">Hospital</option>
+              </select>
+            </div>
+          }
+          noPadding
+        >
+          <DataTable
+            columns={[
+              { key: 'code', label: 'Code' },
+              {
+                key: 'name',
+                label: 'Health Centre',
+                render: (r) => (
+                  <div>
+                    <strong>{r.name}</strong>
+                    {r.sourceNote && <div style={{ fontSize: '11.5px', color: '#64748B' }}>{r.sourceNote}</div>}
+                  </div>
+                ),
+              },
+              {
+                key: 'facilityType',
+                label: 'Type',
+                render: (r) => <StatusBadge label={CENTRE_TYPE_LABELS[r.facilityType] || r.facilityType} tone="blue" />,
+              },
+              { key: 'officerInCharge', label: 'Medical Officer' },
+              { key: 'ashaCount', label: 'ASHAs', align: 'right' },
+              { key: 'status', label: 'Status', render: (r) => <StatusBadge label={r.status} /> },
+              ...(hasPerm('ORG_MANAGE')
+                ? [
+                    {
+                      key: 'actions',
+                      label: 'Action',
+                      render: (r) => (
+                        <button type="button" onClick={() => toggleStatus(r)} style={touchBtnStyle('secondary')}>
+                          {r.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                        </button>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+            rows={filteredFacs}
+          />
+        </Panel>
+      )}
 
       <ModalDialog open={facModal} title="Add Health Centre" onClose={() => setFacModal(false)}>
         <form onSubmit={handleCreateFacility} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

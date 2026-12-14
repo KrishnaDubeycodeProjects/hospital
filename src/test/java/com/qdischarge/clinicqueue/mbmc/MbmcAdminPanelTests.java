@@ -696,4 +696,66 @@ class MbmcAdminPanelTests {
                 s.contains("FROM clinicqueue.follow_up_tasks t")
                         && s.contains("COALESCE(t.cho_approved_at, t.completed_at, t.created_at) >= :since OR t.created_at >= :since")));
     }
+
+    @Test
+    void duplicateCandidatesEnrichCrossAshaMatchingAndMergePreservesHistory() throws Exception {
+        authenticateWithToken(jwtService.generateMbmcStaffToken("mho_admin", "DEPT_ADMIN", 1, null, 1));
+        MbmcRegistryController regCtrl = new MbmcRegistryController(jdbc, accessService, auditService, schemaService, seedService);
+
+        Map<String, Object> pairRow = new LinkedHashMap<>();
+        pairRow.put("memberAId", 101);
+        pairRow.put("memberAName", "Pooja Deshmukh");
+        pairRow.put("memberAAge", 28);
+        pairRow.put("memberAGender", "female");
+        pairRow.put("memberARelationship", "Wife");
+        pairRow.put("phoneA", "9876510101");
+        pairRow.put("headNameA", "Prakash Deshmukh");
+        pairRow.put("buildingA", "Navghar Nagar - Building A");
+        pairRow.put("flatA", "204");
+        pairRow.put("villageA", "Navghar Nagar, Bhayandar East");
+        pairRow.put("ashaPhoneA", "+919876543210");
+        pairRow.put("ashaNameA", "Sunita Devi (ASHA)");
+        pairRow.put("facilityA", "Navghar Urban Health Centre");
+        pairRow.put("memberBId", 205);
+        pairRow.put("memberBName", "Pooja Deshmukh");
+        pairRow.put("memberBAge", 28);
+        pairRow.put("memberBGender", "female");
+        pairRow.put("memberBRelationship", "Wife");
+        pairRow.put("phoneB", "+919876510101");
+        pairRow.put("headNameB", "Prakash Deshmukh");
+        pairRow.put("buildingB", "Navghar Nagar - Building A");
+        pairRow.put("flatB", "204");
+        pairRow.put("villageB", "Bhayandar East");
+        pairRow.put("ashaPhoneB", "+919876543209");
+        pairRow.put("ashaNameB", "Kavita Shinde (ASHA)");
+        pairRow.put("facilityB", "Navghar Urban Health Centre");
+
+        when(jdbc.queryForList(contains("FROM clinicqueue.family_members a"), any(SqlParameterSource.class)))
+                .thenReturn(List.of(pairRow));
+
+        ResponseEntity<List<Map<String, Object>>> res = regCtrl.findDuplicateCandidates(null, false);
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        assertEquals(1, res.getBody().size());
+        Map<String, Object> enriched = res.getBody().get(0);
+        assertEquals(Boolean.TRUE, enriched.get("crossAsha"));
+        assertTrue(((Number) enriched.get("matchScore")).intValue() >= 85);
+        assertEquals("******0101", enriched.get("phoneA"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> criteria = (List<Map<String, Object>>) enriched.get("matchedCriteria");
+        assertEquals(6, criteria.size());
+        assertTrue(criteria.stream().anyMatch(c -> "name".equals(c.get("key")) && Boolean.TRUE.equals(c.get("matched"))));
+        assertTrue(criteria.stream().anyMatch(c -> "phone".equals(c.get("key")) && Boolean.TRUE.equals(c.get("matched"))));
+        assertTrue(criteria.stream().anyMatch(c -> "asha".equals(c.get("key")) && Boolean.TRUE.equals(c.get("matched"))));
+
+        ResponseEntity<Map<String, Object>> mergeRes = regCtrl.resolveDuplicate(Map.of(
+                "keepMemberId", 101,
+                "archiveMemberId", 205,
+                "decision", "ARCHIVE_DUPLICATE",
+                "reason", "Same person across two ASHA records"
+        ));
+        assertEquals(HttpStatus.OK, mergeRes.getStatusCode());
+        verify(jdbc).update(contains("UPDATE clinicqueue.follow_up_tasks SET family_member_id = :keepId"), any(SqlParameterSource.class));
+        verify(jdbc).update(contains("UPDATE clinicqueue.visit_logs SET family_member_id = :keepId"), any(SqlParameterSource.class));
+        verify(jdbc).update(contains("UPDATE clinicqueue.family_members SET is_deleted = TRUE"), any(SqlParameterSource.class));
+    }
 }

@@ -5,11 +5,14 @@ import {
   Baby,
   Building2,
   CheckCheck,
+  ChevronRight,
   ClipboardList,
   Clock,
   FileText,
+  GitMerge,
   Home,
   MapPin,
+  Package,
   Printer,
   RefreshCw,
   ShieldCheck,
@@ -38,6 +41,7 @@ export default function MbmcOverviewPage() {
 
   const [data, setData] = useState(null);
   const [workers, setWorkers] = useState(null);
+  const [dupCount, setDupCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [confirmingAll, setConfirmingAll] = useState(false);
   const [error, setError] = useState('');
@@ -46,11 +50,14 @@ export default function MbmcOverviewPage() {
     setLoading(true);
     setError('');
     try {
-      const [ovRes, ashaRes] = await Promise.allSettled([
+      const [ovRes, ashaRes, dupRes] = await Promise.allSettled([
         mbmcApi.overview(selectedFacilityId),
         hasPerm('ASHA_VIEW')
           ? mbmcApi.listAshas(selectedFacilityId ? { facilityId: selectedFacilityId } : undefined)
           : Promise.resolve(null),
+        hasPerm('BENEFICIARY_VIEW')
+          ? mbmcApi.duplicateCandidates()
+          : Promise.resolve([]),
       ]);
 
       if (ovRes.status === 'fulfilled') {
@@ -62,6 +69,9 @@ export default function MbmcOverviewPage() {
         setWorkers(ashaRes.value);
       } else {
         setWorkers(null);
+      }
+      if (dupRes.status === 'fulfilled' && Array.isArray(dupRes.value)) {
+        setDupCount(dupRes.value.length);
       }
     } finally {
       setLoading(false);
@@ -233,6 +243,82 @@ export default function MbmcOverviewPage() {
           </div>
         </div>
       )}
+
+      {/* Presentation Guided Flow Strip */}
+      <div
+        style={{
+          backgroundColor: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: '12px',
+          padding: '12px 14px',
+          marginBottom: '16px',
+          boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+        }}
+      >
+        <div style={{ fontSize: '11px', fontWeight: 800, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '10px' }}>
+          Workflow Walkthrough · Click Any Stage
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: '8px' }}>
+          {[
+            { step: '1', label: 'Field Visits', meta: `${pendingWorkCount} pending`, icon: ClipboardList, to: '/mbmc/assignments', perm: 'ASSIGNMENT_VIEW', highlight: false },
+            { step: '2', label: 'Duplicate Check', meta: dupCount > 0 ? `${dupCount} matches found` : 'Clean registry', icon: GitMerge, to: '/mbmc/beneficiaries?view=duplicates', perm: 'BENEFICIARY_VIEW', highlight: dupCount > 0 },
+            { step: '3', label: 'High-Risk Care', meta: `${kpis.highRiskPregnancies ?? 0} high-risk`, icon: Baby, to: '/mbmc/programmes/mch', perm: 'PROGRAMME_MCH_VIEW', highlight: Number(kpis.highRiskPregnancies || 0) > 0 },
+            { step: '4', label: 'Supplies & Kits', meta: 'Stock & issues', icon: Package, to: '/mbmc/inventory', perm: 'INVENTORY_VIEW', highlight: false },
+            { step: '5', label: 'Reports & Payouts', meta: 'PDF & approvals', icon: Printer, to: '/mbmc/reports', perm: 'REPORT_VIEW', highlight: false },
+          ]
+            .filter((item) => hasPerm(item.perm))
+            .map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.step}
+                  type="button"
+                  onClick={() => navigate(item.to)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    padding: '10px 12px',
+                    minHeight: '52px',
+                    borderRadius: '10px',
+                    border: item.highlight ? '1.5px solid #F59E0B' : '1px solid #E2E8F0',
+                    backgroundColor: item.highlight ? '#FFFBEB' : '#F8FAFC',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
+                    <div
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '8px',
+                        backgroundColor: item.highlight ? '#FEF3C7' : '#F0FDFA',
+                        color: item.highlight ? '#B45309' : '#0F766E',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Icon size={15} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {item.step}. {item.label}
+                      </div>
+                      <div style={{ fontSize: '11px', fontWeight: 600, color: item.highlight ? '#B45309' : '#64748B' }}>
+                        {item.meta}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight size={15} color="#94A3B8" style={{ flexShrink: 0 }} />
+                </button>
+              );
+            })}
+        </div>
+      </div>
 
       {/* Primary Actionable Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))', gap: '12px', marginBottom: '20px' }}>
