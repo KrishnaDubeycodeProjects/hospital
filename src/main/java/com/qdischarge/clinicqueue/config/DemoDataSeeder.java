@@ -471,14 +471,19 @@ public class DemoDataSeeder implements ApplicationRunner {
                 try { jdbc.getJdbcTemplate().execute(ddl); } catch (Exception ignored) {}
             }
 
-            // 1. Bhayandar East / Navghar buildings assigned to Sunita Devi (+919876543210)
+            // 1. Bhayandar East & Bhayandar West buildings assigned to Sunita Devi (+919876543210)
             Object[][] bldgs = {
                 {"bhayandar-bldg-01", "Navghar Nagar, Bhayandar East", "BUILDING", "Navghar Nagar", "Navghar Nagar - Building A", "A", 19.3014, 72.8586, 12.0},
                 {"bhayandar-bldg-02", "Navghar Nagar, Bhayandar East", "BUILDING", "Navghar Nagar", "Sai Residency", "B", 19.3021, 72.8594, 14.0},
                 {"bhayandar-bldg-03", "Jesal Park, Bhayandar East", "BUILDING", "Jesal Park", "Shivaji Heights", "A", 19.3032, 72.8572, 15.0},
                 {"bhayandar-bldg-04", "BP Road Ward 04, Bhayandar East", "BUILDING", "BP Road", "Laxmi Apartment", "C", 19.2995, 72.8565, 16.0},
                 {"bhayandar-bldg-05", "Indralok, Bhayandar East", "SLUM_CLUSTER", "Indralok Phase 2", "Indralok Chawl Cluster", null, 19.3002, 72.8618, 18.0},
-                {"bhayandar-bldg-06", "Station Road, Bhayandar West", "BUILDING", "Station Road", "Shanti Sagar CHS", "A", 19.2984, 72.8479, 13.0}
+                {"bhayandar-bldg-06", "Station Road, Bhayandar West", "BUILDING", "Station Road", "Shanti Sagar CHS", "A", 19.2984, 72.8479, 13.0},
+                // Clustered within 500m of Dr. Babasaheb Ambedkar Nagar Bhavan (MBMC Ward 02), Phatak Rd, Bhayandar West (19.2993, 72.8480)
+                {"bhayandar-bldg-07", "Ambedkar Nagar, Bhayandar West", "BUILDING", "Ambedkar Nagar Bhavan", "Ambedkar Bhavan Parisar CHS", "A", 19.29935, 72.84805, 11.0},
+                {"bhayandar-bldg-08", "Phatak Road, Bhayandar West", "BUILDING", "Mandali Talao", "Mandali Talao Heights", "B", 19.29980, 72.84845, 12.0},
+                {"bhayandar-bldg-09", "Near Ambedkar Bhavan, Bhayandar West", "BUILDING", "Phatak Road", "Samata Sadan CHS", "A", 19.29890, 72.84760, 12.0},
+                {"bhayandar-bldg-10", "Ambedkar Nagar, Bhayandar West", "SLUM_CLUSTER", "Ambedkar Nagar", "Bhimshakti Chawl Cluster", null, 19.30010, 72.84730, 14.0}
             };
             for (Object[] b : bldgs) {
                 jdbc.update("""
@@ -504,7 +509,16 @@ public class DemoDataSeeder implements ApplicationRunner {
                 {"bhayandar-fam-07", "9876510107", "Nitin More", "Bhayandar East", "BP Road Ward 04, Bhayandar East", "BUILDING", "BP Road", "bhayandar-bldg-04", "Laxmi Apartment", "C", "2", "203", "107", 7, 7, 19.29952, 72.85652},
                 {"bhayandar-fam-08", "9876510108", "Vijay Kadam", "Bhayandar East", "Indralok, Bhayandar East", "SLUM_CLUSTER", "Indralok Phase 2", "bhayandar-bldg-05", "Indralok Chawl Cluster", null, "Ground", "G-12", "108", 8, 7, 19.30022, 72.86182},
                 {"bhayandar-fam-09", "9876510109", "Ashok Bhosale", "Bhayandar East", "Indralok, Bhayandar East", "SLUM_CLUSTER", "Indralok Phase 2", "bhayandar-bldg-05", "Indralok Chawl Cluster", null, "Ground", "G-18", "109", 9, 15, 19.30028, 72.86185},
-                {"bhayandar-fam-10", "9876510110", "Suresh Patil", "Bhayandar West", "Station Road, Bhayandar West", "BUILDING", "Station Road", "bhayandar-bldg-06", "Shanti Sagar CHS", "A", "3", "305", "110", 10, 30, 19.29842, 72.84792}
+                {"bhayandar-fam-10", "9876510110", "Suresh Patil", "Bhayandar West", "Station Road, Bhayandar West", "BUILDING", "Station Road", "bhayandar-bldg-06", "Shanti Sagar CHS", "A", "3", "305", "110", 10, 30, 19.29842, 72.84792},
+                // 8 households near Ambedkar Nagar Bhavan (Phatak Road / Mandali Talao), Bhayandar West (within 500m of 19.2993, 72.8480)
+                {"bhayandar-fam-11", "9876510111", "Anjali Kamble", "Bhayandar West", "Ambedkar Nagar, Bhayandar West", "BUILDING", "Ambedkar Nagar Bhavan", "bhayandar-bldg-07", "Ambedkar Bhavan Parisar CHS", "A", "1", "101", "111", 11, 7, 19.29935, 72.84805},
+                {"bhayandar-fam-12", "9876510112", "Sandeep Gaikwad", "Bhayandar West", "Ambedkar Nagar, Bhayandar West", "BUILDING", "Ambedkar Nagar Bhavan", "bhayandar-bldg-07", "Ambedkar Bhavan Parisar CHS", "A", "2", "202", "112", 12, 15, 19.29938, 72.84808},
+                {"bhayandar-fam-13", "9876510113", "Kavita Bansode", "Bhayandar West", "Phatak Road, Bhayandar West", "BUILDING", "Mandali Talao", "bhayandar-bldg-08", "Mandali Talao Heights", "B", "3", "301", "113", 13, 7, 19.29980, 72.84845},
+                {"bhayandar-fam-14", "9876510114", "Rakesh Sonawane", "Bhayandar West", "Phatak Road, Bhayandar West", "BUILDING", "Mandali Talao", "bhayandar-bldg-08", "Mandali Talao Heights", "B", "4", "403", "114", 14, 30, 19.29983, 72.84848},
+                {"bhayandar-fam-15", "9876510115", "Pratibha Waghmare", "Bhayandar West", "Near Ambedkar Bhavan, Bhayandar West", "BUILDING", "Phatak Road", "bhayandar-bldg-09", "Samata Sadan CHS", "A", "1", "104", "115", 15, 15, 19.29890, 72.84760},
+                {"bhayandar-fam-16", "9876510116", "Deepak Shirsath", "Bhayandar West", "Near Ambedkar Bhavan, Bhayandar West", "BUILDING", "Phatak Road", "bhayandar-bldg-09", "Samata Sadan CHS", "A", "2", "205", "116", 16, 30, 19.29893, 72.84763},
+                {"bhayandar-fam-17", "9876510117", "Sunanda Salve", "Bhayandar West", "Ambedkar Nagar, Bhayandar West", "SLUM_CLUSTER", "Ambedkar Nagar", "bhayandar-bldg-10", "Bhimshakti Chawl Cluster", null, "Ground", "G-04", "117", 17, 7, 19.30010, 72.84730},
+                {"bhayandar-fam-18", "9876510118", "Nilesh Meshram", "Bhayandar West", "Ambedkar Nagar, Bhayandar West", "SLUM_CLUSTER", "Ambedkar Nagar", "bhayandar-bldg-10", "Bhimshakti Chawl Cluster", null, "Ground", "G-09", "118", 18, 15, 19.30013, 72.84734}
             };
 
             for (Object[] f : fams) {
@@ -651,6 +665,35 @@ public class DemoDataSeeder implements ApplicationRunner {
             case "bhayandar-fam-08" -> {
                 insertAshaMember("bhayandar-mem-08-a", famId, headName, 61, "male", "Head", phone, false, false, true, "Hypertension & Diabetes", null);
                 insertAshaMember("bhayandar-mem-08-b", famId, "Laxmi Kadam", 56, "female", "Wife", null, false, false, true, "Hypertension", null);
+            }
+            case "bhayandar-fam-11" -> {
+                insertAshaMember("bhayandar-mem-11-a", famId, headName, 26, "female", "Head", phone, true, true, false, null,
+                        "{\"lmpDate\":\"2026-04-22\",\"eddDate\":\"2027-01-27\",\"hb\":8.1,\"bp\":\"136/86\"}");
+                insertAshaMember("bhayandar-mem-11-b", famId, "Rahul Kamble", 30, "male", "Husband", null, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-11-c", famId, "Aarohi Kamble", 3, "female", "Daughter", null, false, false, false, null, null);
+            }
+            case "bhayandar-fam-12" -> {
+                insertAshaMember("bhayandar-mem-12-a", famId, headName, 33, "male", "Head", phone, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-12-b", famId, "Snehal Gaikwad", 29, "female", "Wife", null, false, false, false, null, null);
+                insertAshaMember("bhayandar-mem-12-c", famId, "Reyansh Gaikwad", 1, "male", "Son", null, false, false, false, null, null);
+            }
+            case "bhayandar-fam-13" -> {
+                insertAshaMember("bhayandar-mem-13-a", famId, headName, 27, "female", "Head", phone, true, false, false, null,
+                        "{\"lmpDate\":\"2026-06-05\",\"eddDate\":\"2027-03-12\",\"hb\":10.8,\"bp\":\"118/76\"}");
+                insertAshaMember("bhayandar-mem-13-b", famId, "Siddharth Bansode", 31, "male", "Husband", null, false, false, false, null, null);
+            }
+            case "bhayandar-fam-15" -> {
+                insertAshaMember("bhayandar-mem-15-a", famId, headName, 54, "female", "Head", phone, false, false, true, "Type 2 Diabetes", null);
+                insertAshaMember("bhayandar-mem-15-b", famId, "Milind Waghmare", 59, "male", "Husband", null, false, false, true, "Hypertension", null);
+            }
+            case "bhayandar-fam-17" -> {
+                insertAshaMember("bhayandar-mem-17-a", famId, headName, 25, "female", "Head", phone, true, false, false, null,
+                        "{\"lmpDate\":\"2026-07-12\",\"eddDate\":\"2027-04-18\",\"hb\":10.4,\"bp\":\"116/74\"}");
+                insertAshaMember("bhayandar-mem-17-b", famId, "Kiran Salve", 1, "female", "Daughter", null, false, false, false, null, null);
+            }
+            case "bhayandar-fam-18" -> {
+                insertAshaMember("bhayandar-mem-18-a", famId, headName, 57, "male", "Head", phone, false, false, true, "Hypertension", null);
+                insertAshaMember("bhayandar-mem-18-b", famId, "Usha Meshram", 52, "female", "Wife", null, false, false, false, null, null);
             }
             default -> {
                 insertAshaMember(famUuid + "-m1", famId, headName, 38, "male", "Head", phone, false, false, false, null, null);
